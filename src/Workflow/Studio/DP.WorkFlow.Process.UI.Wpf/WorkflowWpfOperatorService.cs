@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using ModernUI.Wpf;
 using System.Windows.Threading;
 
 namespace DP.WorkFlow.OperatorUI.Wpf;
@@ -89,15 +90,15 @@ public sealed class WorkflowWpfOperatorService : IWorkflowOperatorService, IDisp
 
     private Window CreateWindow(WorkflowOperatorPrompt prompt)
     {
-        var window = new Window
+        var window = new ModernWindow
         {
             Name = "WorkflowOperatorPrompt", Owner = _owner,
             Title = string.IsNullOrWhiteSpace(prompt.Title) ? "人工处理" : prompt.Title,
-            Width = 580, Height = 340, MinWidth = 440, MinHeight = 260, FontSize = 14,
+            Width = 580, Height = 340, MinWidth = 440, MinHeight = 260,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            ShowInTaskbar = false, ResizeMode = ResizeMode.CanResizeWithGrip
+            ShowInTaskbar = false, ShowMinimize = false
         };
-        var panel = new DockPanel { Margin = new Thickness(16) };
+        var panel = new DockPanel { Margin = new Thickness(20, 16, 20, 16) };
         var buttons = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
         var buttonScroll = new ScrollViewer
         {
@@ -111,22 +112,30 @@ public sealed class WorkflowWpfOperatorService : IWorkflowOperatorService, IDisp
             Text = "仅提交人工选择或确认，不替代设备状态检查。关闭窗口不会默认同意。",
             TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0)
         };
+        footer.SetResourceReference(TextBlock.StyleProperty, "Modern.Caption");
         DockPanel.SetDock(footer, Dock.Bottom);
         panel.Children.Add(footer);
         var message = new TextBox
         {
             Name = "OperatorMessage", Text = prompt.Message, IsReadOnly = true,
             TextWrapping = TextWrapping.Wrap, AcceptsReturn = true,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto, BorderThickness = new Thickness(0)
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto, BorderThickness = new Thickness(0),
+            Background = System.Windows.Media.Brushes.Transparent, Padding = new Thickness(0)
         };
+        var icon = new Icon { Kind = "warning", Width = 22, Height = 22, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, 12, 0) };
+        icon.SetResourceReference(Icon.ForegroundProperty, ModernKeys.Warning);
+        DockPanel.SetDock(icon, Dock.Left);
+        panel.Children.Add(icon);
         panel.Children.Add(message);
         void AddButton(string text, string key, Func<bool> respond)
         {
             var button = new Button
             {
                 Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap }, Tag = key, MinWidth = 120, MinHeight = 36,
-                Margin = new Thickness(4), Padding = new Thickness(12, 4, 12, 4), IsDefault = false
+                Margin = new Thickness(0, 4, 8, 4), Padding = new Thickness(12, 4, 12, 4), IsDefault = false
             };
+            // 确认（只有一个按钮）用主按钮；多选一的各项同等，不突出任何一项。
+            if (prompt.Kind == WorkflowOperatorPromptKind.Confirmation) button.SetResourceReference(FrameworkElement.StyleProperty, "Modern.PrimaryButton");
             button.Click += (_, _) =>
             {
                 if (respond()) foreach (UIElement item in buttons.Children) item.IsEnabled = false;

@@ -407,7 +407,7 @@ class Demo
     }
 
     [Fact]
-    public void WpfScriptWorkspace_UsesDarkCommandsAndCompactDiagnostics()
+    public void WpfScriptWorkspace_UsesThemedCommandsAndCompactDiagnostics()
     {
         RunInSta(() =>
         {
@@ -419,35 +419,23 @@ class Demo
             window.UpdateLayout();
 
             var elements = LogicalDescendants(window).ToArray();
-            var scriptLayout = elements.OfType<System.Windows.Controls.Grid>()
-                .Single(grid => grid.Children.OfType<ScriptEngine.Wpf.RoslynScriptEditorControl>().Any());
-            var compile = elements.OfType<System.Windows.Controls.Button>()
+            var workspace = elements.OfType<DP.WorkFlow.UI.Wpf.WorkflowCSharpScriptEditorControl>().Single();
+            var workspaceElements = LogicalDescendants(workspace).ToArray();
+            Assert.Single(workspaceElements.OfType<ScriptEngine.Wpf.RoslynScriptEditorControl>());
+            // 命令是 ModernUI 按钮（颜色取主题资源，随主题切换），编译是主按钮。
+            var compile = workspaceElements.OfType<System.Windows.Controls.Button>()
                 .Single(button => string.Equals(button.Content as string, "编译", StringComparison.Ordinal));
-            var commandColor = Assert.IsType<SolidColorBrush>(compile.Background).Color;
-            var feedback = elements.OfType<System.Windows.Controls.Border>()
+            Assert.NotNull(compile.ReadLocalValue(System.Windows.FrameworkElement.StyleProperty));
+            Assert.DoesNotContain(workspaceElements, element => element is System.Windows.Controls.ToolBar);
+            var feedback = workspaceElements.OfType<System.Windows.Controls.Border>()
                 .Single(border => border.Name == "ScriptFeedback");
             var feedbackElements = LogicalDescendants(feedback).ToArray();
-
-            Assert.Contains(feedbackElements, element => element is System.Windows.Controls.ListBox list && list.Name == "ScriptDiagnostics");
+            var diagnostics = feedbackElements.OfType<System.Windows.Controls.ListBox>().Single(list => list.Name == "ScriptDiagnostics");
             Assert.Contains(feedbackElements, element => element is System.Windows.Controls.TextBlock);
-            var toolbar = elements.OfType<System.Windows.Controls.ToolBar>().Single();
-            Assert.False(toolbar.HasOverflowItems);
+            // 没有诊断时诊断列表收起，只留一行状态。
+            Assert.Equal(System.Windows.Visibility.Collapsed, diagnostics.Visibility);
+            Assert.True(diagnostics.MaxHeight <= 160, $"诊断列表最大高度过高：{diagnostics.MaxHeight}px。");
             Assert.True(window.Height <= 760, $"脚本窗口默认高度过高：{window.Height}px。");
-            Assert.True(scriptLayout.RowDefinitions[2].Height.Value <= 40,
-                $"无诊断时诊断区域过高：{scriptLayout.RowDefinitions[2].Height.Value}px。");
-            Assert.True(commandColor.R < 100 && commandColor.G < 100 && commandColor.B < 100,
-                $"脚本命令仍使用浅色系统按钮：{commandColor}。");
-
-            var referenceWindow = new ScriptEngine.Wpf.RoslynScriptReferenceManagerWindow(window, Array.Empty<string>());
-            referenceWindow.Measure(new System.Windows.Size(900, 500));
-            referenceWindow.Arrange(new System.Windows.Rect(0, 0, 900, 500));
-            referenceWindow.UpdateLayout();
-            var referenceColor = Assert.IsType<SolidColorBrush>(referenceWindow.Background).Color;
-            var referenceButton = LogicalDescendants(referenceWindow).OfType<System.Windows.Controls.Button>().First();
-            var referenceButtonColor = Assert.IsType<SolidColorBrush>(referenceButton.Background).Color;
-            Assert.True(referenceColor.R < 100 && referenceButtonColor.R < 100,
-                $"WPF DLL 引用窗口未继承深色主题：窗口 {referenceColor}，按钮 {referenceButtonColor}。");
-            referenceWindow.Close();
             window.Close();
         });
     }
