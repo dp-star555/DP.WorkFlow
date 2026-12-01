@@ -226,15 +226,15 @@ public sealed class RoslynScriptEditorCompatibilityTests
     [InlineData("\r\n")]
     public void InputBehavior_SnippetExpansionPreservesDocumentLineEnding(string newline)
     {
-        var behavior = new ScriptEngine.WinForms.ScriptEditorInputBehavior();
+        var behavior = new ScriptEngine.ScriptEditorInputBehavior();
         var source = "    if" + newline + "// existing";
 
         var armed = behavior.ProcessTab(source, 6, 0, control: false, alt: false, shift: false);
         var expand = behavior.ProcessTab(source, 6, 0, control: false, alt: false, shift: false);
         var created = behavior.TryCreateSnippetEdit("if", source, expand.Start, expand.End, string.Empty, out var edit);
 
-        Assert.Equal(ScriptEngine.WinForms.ScriptSnippetDecisionKind.Armed, armed.Kind);
-        Assert.Equal(ScriptEngine.WinForms.ScriptSnippetDecisionKind.Expand, expand.Kind);
+        Assert.Equal(ScriptEngine.ScriptSnippetDecisionKind.Armed, armed.Kind);
+        Assert.Equal(ScriptEngine.ScriptSnippetDecisionKind.Expand, expand.Kind);
         Assert.True(created);
         Assert.Contains(newline + "    {" + newline + "        " + newline + "    }", edit.NewText, StringComparison.Ordinal);
         Assert.DoesNotContain(newline == "\n" ? "\r\n" : "\n\n", edit.NewText, StringComparison.Ordinal);
@@ -387,7 +387,7 @@ public sealed class RoslynScriptEditorCompatibilityTests
     }
 
     [Fact]
-    public void WpfEditor_ExposesSameEditingSurfaceThroughWindowsFormsHost()
+    public void WpfEditor_NativeEditorFormatsFindsAndFolds()
     {
         RunInSta(() =>
         {
@@ -415,7 +415,7 @@ public sealed class RoslynScriptEditorCompatibilityTests
     }
 
     [Fact]
-    public void WpfProjectEditor_HostsSameMultiFileProjectSurface()
+    public void WpfProjectEditor_ManagesMultiFileProject()
     {
         RunInSta(() =>
         {

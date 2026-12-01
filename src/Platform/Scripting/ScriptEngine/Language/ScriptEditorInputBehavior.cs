@@ -1,8 +1,8 @@
-namespace ScriptEngine.WinForms;
+namespace ScriptEngine;
 
 /// <summary>
 /// 将代码片段状态、换行保持和成对字符决策集中到一个可独立验证的输入行为模块。
-/// 模块不依赖窗口句柄，Scintilla 控件只负责执行返回的文本编辑。
+/// 模块不依赖窗口句柄，编辑器控件只负责执行返回的文本编辑。
 /// </summary>
 internal sealed class ScriptEditorInputBehavior
 {

@@ -1,4 +1,4 @@
-namespace ScriptEngine.WinForms;
+namespace ScriptEngine;
 
 /// <summary>脚本编辑器定义跳转请求。</summary>
 public sealed class ScriptDefinitionRequestedEventArgs : EventArgs

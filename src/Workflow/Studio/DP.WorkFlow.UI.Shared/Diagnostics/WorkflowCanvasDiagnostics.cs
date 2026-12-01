@@ -1,6 +1,5 @@
-using DP.WorkFlow.UI;
 
-namespace DP.WorkFlow.UI.WinForms;
+namespace DP.WorkFlow.UI;
 
 /// <summary>
 /// 画布诊断：编辑时持续检查当前画布（结构、绑定、领域检查），结果直接画在画布上（出错节点标红并带角标，悬停看原因），
