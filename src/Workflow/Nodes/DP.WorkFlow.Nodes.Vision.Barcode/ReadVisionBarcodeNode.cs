@@ -24,9 +24,9 @@ public enum EWorkflowBarcodeOrder
 [WorkflowOutputPorts(WorkflowPorts.Success, FailurePort = true)]
 public sealed class ReadVisionBarcodeNodeModel : AnalyzeVisionFrameNodeModel, IWorkflowVisionAlgorithmNode
 {
-    /// <summary>明确的引擎选择；不会自动切换到其他读码器。</summary>
+    /// <summary>明确的引擎选择，默认 OpenCV QR 读码（其它码制选 halcon.code）；不会自动切换到其他读码器。</summary>
     [Browsable(false)]
-    public VisionAlgorithmSelection Algorithm { get; set; } = new() { ImplementationId = "zxing.code" };
+    public VisionAlgorithmSelection Algorithm { get; set; } = new() { ImplementationId = "opencv.qr-code" };
     /// <inheritdoc/>
     public override string NodeType => "Vision.ReadBarcode";
     /// <inheritdoc/>
