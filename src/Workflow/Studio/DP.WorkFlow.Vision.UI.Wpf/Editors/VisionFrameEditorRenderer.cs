@@ -204,13 +204,19 @@ internal sealed class VisionFrameEditorControl : DockPanel, IDisposable
         if (index >= 0) _source.SelectedIndex = index;
     }
 
-    private static System.Windows.Shapes.Path Icon(string data) => new()
+    private static System.Windows.Shapes.Path Icon(string data)
     {
-        Data = System.Windows.Media.Geometry.Parse(data), Width = 18, Height = 18, Stretch = System.Windows.Media.Stretch.Uniform,
-        StrokeThickness = 1.5, StrokeLineJoin = System.Windows.Media.PenLineJoin.Round,
-        StrokeStartLineCap = System.Windows.Media.PenLineCap.Round, StrokeEndLineCap = System.Windows.Media.PenLineCap.Round,
-        Stroke = SystemColors.ControlTextBrush, VerticalAlignment = VerticalAlignment.Center
-    };
+        var path = new System.Windows.Shapes.Path
+        {
+            Data = System.Windows.Media.Geometry.Parse(data), Width = 18, Height = 18, Stretch = System.Windows.Media.Stretch.Uniform,
+            StrokeThickness = 1.5, StrokeLineJoin = System.Windows.Media.PenLineJoin.Round,
+            StrokeStartLineCap = System.Windows.Media.PenLineCap.Round, StrokeEndLineCap = System.Windows.Media.PenLineCap.Round,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        // 跟随 ModernUI 主题的正文色，换主题时自动更新。
+        path.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, ModernUI.Wpf.ModernKeys.Text);
+        return path;
+    }
 
     private static object ToolItem(RoiToolChoice choice)
     {

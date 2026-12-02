@@ -1,4 +1,4 @@
-namespace ScriptEngine.WinForms;
+namespace ScriptEngine;
 
 /// <summary>请求对光标所在符号执行项目级操作。</summary>
 public sealed class ScriptSymbolRequestedEventArgs : EventArgs

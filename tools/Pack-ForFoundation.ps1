@@ -5,6 +5,7 @@
     版本取根目录 Directory.Build.props 的 <Version>。改了这些库后：先把版本加一，再运行本脚本，
     然后在 DP.Foundation 里同步引用版本、vendor\README.md 的哈希，并 dotnet restore --force-evaluate 刷新锁文件。
     DP.Plugins.Runtime 来自同级的 DP.Vision 仓库，一起打包（版本与 Workflow 相同）。
+    WinForms 和 WPF 两套界面包（ScriptEngine.WinForms/Wpf、UI.WinForms/Wpf）都打；WPF 包依赖 ModernUI.Wpf（Foundation vendor 里已有）和 nuget.org 上的 AvalonEdit。
 #>
 param(
     [ValidateSet('Debug', 'Release')][string]$Configuration = 'Release',
@@ -23,8 +24,10 @@ $projects = @(
     'src/Workflow/Nodes/DP.WorkFlow.Nodes.Process/DP.WorkFlow.Nodes.Process.csproj',
     'src/Platform/Scripting/ScriptEngine/ScriptEngine.csproj',
     'src/Platform/Scripting/ScriptEngine.WinForms/ScriptEngine.WinForms.csproj',
+    'src/Platform/Scripting/ScriptEngine.Wpf/ScriptEngine.Wpf.csproj',
     'src/Workflow/Studio/DP.WorkFlow.UI.Shared/DP.WorkFlow.UI.Shared.csproj',
     'src/Workflow/Studio/DP.WorkFlow.UI.WinForms/DP.WorkFlow.UI.WinForms.csproj',
+    'src/Workflow/Studio/DP.WorkFlow.UI.Wpf/DP.WorkFlow.UI.Wpf.csproj',
     '../DP.Vision/src/DP.Plugins.Runtime/DP.Plugins.Runtime.csproj'
 )
 $version = [regex]::Match([IO.File]::ReadAllText((Join-Path $root 'Directory.Build.props')), '<Version>([^<]+)</Version>').Groups[1].Value

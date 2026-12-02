@@ -1,7 +1,8 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
+using System.Windows.Documents;
+using ModernUI.Wpf;
 using System.Windows.Threading;
 using DP.LabelInspection.Contracts;
 using DP.LabelInspection.Runtime;
@@ -31,16 +32,22 @@ public sealed class LabelInspectionWpfExtension : IWorkflowWpfStudioExtension
             .RegisterRenderer(new LabelReportWpfRenderer());
     }
 
-    internal static Brush Background => Frozen(Color.FromRgb(30, 30, 30));
-    internal static Brush Surface => Frozen(Color.FromRgb(37, 37, 38));
-    internal static Brush Text => Brushes.Gainsboro;
-    internal static Brush Muted => Frozen(Color.FromRgb(160, 160, 160));
-    internal static Button Button(string text) => new()
+    /// <summary>文字跟随 ModernUI 主题的正文色或次要色。</summary>
+    internal static T Tone<T>(T element, string key) where T : FrameworkElement
     {
-        Content = text, Margin = new Thickness(0, 0, 6, 0), Padding = new Thickness(10, 4, 10, 4),
-        Background = Frozen(Color.FromRgb(45, 45, 48)), Foreground = Text, BorderBrush = Brushes.DimGray
+        element.SetResourceReference(TextElement.ForegroundProperty, key);
+        return element;
+    }
+
+    internal static Button Button(string text, string icon) => new()
+    {
+        Content = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Children = { new Icon { Kind = icon, Width = 14, Height = 14, Margin = new Thickness(0, 0, 6, 0) }, new TextBlock { Text = text } }
+        },
+        Margin = new Thickness(0, 0, 8, 0)
     };
-    private static Brush Frozen(Color color) { var brush = new SolidColorBrush(color); brush.Freeze(); return brush; }
 }
 
 /// <summary>WPF配方页：导入、导出配方JSON并显示摘要；确认前只改隔离节点。</summary>
@@ -56,15 +63,16 @@ public sealed class LabelRecipeWpfRenderer : IWorkflowWpfNodeEditorPageRenderer
     private sealed class RecipeView : DockPanel
     {
         private readonly LabelInspectionEditorPageModel _model;
-        private readonly TextBlock _summary = new() { Margin = new Thickness(10), TextWrapping = TextWrapping.Wrap, Foreground = LabelInspectionWpfExtension.Text };
-        private readonly TextBlock _status = new() { Margin = new Thickness(10, 4, 10, 6), TextWrapping = TextWrapping.Wrap, Foreground = LabelInspectionWpfExtension.Muted };
+        private readonly TextBlock _summary = LabelInspectionWpfExtension.Tone(new TextBlock { Margin = new Thickness(12), TextWrapping = TextWrapping.Wrap }, ModernKeys.Text);
+        private readonly TextBlock _status = LabelInspectionWpfExtension.Tone(new TextBlock { Margin = new Thickness(12, 4, 12, 8), TextWrapping = TextWrapping.Wrap }, ModernKeys.TextMuted);
 
         internal RecipeView(LabelInspectionEditorPageModel model)
         {
-            _model = model; Background = LabelInspectionWpfExtension.Background;
-            var toolbar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(10, 8, 10, 4) };
-            var import = LabelInspectionWpfExtension.Button("导入配方");
-            var export = LabelInspectionWpfExtension.Button("导出配方");
+            _model = model;
+            SetResourceReference(BackgroundProperty, ModernKeys.Surface);
+            var toolbar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(12, 10, 12, 4) };
+            var import = LabelInspectionWpfExtension.Button("导入配方", "upload");
+            var export = LabelInspectionWpfExtension.Button("导出配方", "download");
             import.Click += (_, _) => Guard(Import);
             export.Click += (_, _) => Guard(Export);
             toolbar.Children.Add(import); toolbar.Children.Add(export);
@@ -133,14 +141,14 @@ public sealed class LabelReportWpfRenderer : IWorkflowWpfNodeEditorPageRenderer
 
     private sealed class ReportView : DockPanel
     {
-        private readonly TreeView _evidence = new() { Background = LabelInspectionWpfExtension.Surface, Foreground = LabelInspectionWpfExtension.Text, BorderThickness = new Thickness(0) };
-        private readonly TextBlock _summary = new() { Margin = new Thickness(10, 6, 10, 6), TextWrapping = TextWrapping.Wrap, Foreground = LabelInspectionWpfExtension.Muted };
+        private readonly TreeView _evidence = new() { BorderThickness = new Thickness(0) };
+        private readonly TextBlock _summary = LabelInspectionWpfExtension.Tone(new TextBlock { Margin = new Thickness(12, 6, 12, 8), TextWrapping = TextWrapping.Wrap }, ModernKeys.TextMuted);
         private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(500) };
         private long _sequence = -1;
 
         internal ReportView(LabelInspectionResultPageModel model)
         {
-            Background = LabelInspectionWpfExtension.Background;
+            SetResourceReference(BackgroundProperty, ModernKeys.Surface);
             SetDock(_summary, Dock.Bottom); Children.Add(_summary); Children.Add(_evidence);
             _summary.Text = "尚无已提交的标签报告；试检测不进入此页。";
             _timer.Tick += (_, _) => Refresh(model);
@@ -178,6 +186,6 @@ public sealed class LabelReportWpfRenderer : IWorkflowWpfNodeEditorPageRenderer
             }
         }
 
-        private static TreeViewItem Item(string text) => new() { Header = text, IsExpanded = true, Foreground = LabelInspectionWpfExtension.Text };
+        private static TreeViewItem Item(string text) => new() { Header = text, IsExpanded = true };
     }
 }

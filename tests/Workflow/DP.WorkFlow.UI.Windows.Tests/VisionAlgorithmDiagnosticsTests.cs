@@ -53,10 +53,10 @@ public sealed class VisionAlgorithmDiagnosticsTests
                 using var forms = new DP.WorkFlow.Vision.UI.WinForms.WorkflowVisionAlgorithmPanel(diagnostics, () => document, () => session);
                 var wpf = new DP.WorkFlow.Vision.UI.Wpf.WorkflowVisionAlgorithmPanel(diagnostics, () => document, () => session);
                 Assert.NotNull(wpf.Content); Assert.Equal(3, forms.Controls.Count);
-                using var formsDiagnostics = new DP.WorkFlow.UI.WinForms.WorkflowCanvasDiagnostics { Session = session, EntryNodeId = "start", Provider = diagnostics };
-                var wpfDiagnostics = new DP.WorkFlow.UI.Wpf.WorkflowDiagnosticsControl { Session = session, EntryNodeId = "start", Provider = diagnostics };
-                Assert.True(formsDiagnostics.CanRun); Assert.True(wpfDiagnostics.CanRun);
-                wpfDiagnostics.Provider = null;
+                // 画布诊断是两套界面共用的无界面模型（WinForms / WPF 都直接用它）。
+                using var canvasDiagnostics = new DP.WorkFlow.UI.WorkflowCanvasDiagnostics { Session = session, EntryNodeId = "start", Provider = diagnostics };
+                Assert.True(canvasDiagnostics.CanRun);
+                canvasDiagnostics.Provider = null;
                 diagnostics.Invalidate();
             }
             catch (Exception error) { failure = error; }
