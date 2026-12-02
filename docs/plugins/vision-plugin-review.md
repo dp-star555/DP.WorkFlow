@@ -70,7 +70,7 @@ dotnet run --project samples/DP.WorkFlow.WinForms.Sample/WinFormsApp_test.csproj
 dotnet run --project samples/Legacy/WpfApptest/WpfApptest.csproj --no-build -- --barcode-demo
 ```
 
-输出目录包含plugins/dp.vision.opencv、dp.vision.zxing、dp.vision.ppocr，以及workflow.vision.barcode、workflow.vision.ocr-line、workflow.vision.geometry。节点包只含节点DLL和deps.json；引擎包含私有托管/原生依赖。不要把宿主契约替换为其他构建的同名DLL。更新、移除或恢复包后重启，当前不支持热更新。测试移除时把整包移到plugins之外，不能只改目录名留在plugins内；构建会重新投放包，因此故障复核使用已构建程序。
+输出目录包含plugins/dp.vision.opencv、dp.vision.managed、dp.vision.ppocr，以及workflow.vision.barcode、workflow.vision.ocr-line、workflow.vision.geometry。节点包只含节点DLL和deps.json；引擎包含私有托管/原生依赖。不要把宿主契约替换为其他构建的同名DLL。更新、移除或恢复包后重启，当前不支持热更新。测试移除时把整包移到plugins之外，不能只改目录名留在plugins内；构建会重新投放包，因此故障复核使用已构建程序。
 
 “插件与算法”清单列出当前成功登记的实现和来源。清单出现表示入口已发现，不意味着某个模型/许可已初始化。失败模块和来源详情在诊断中；可导出 algorithm-review.json 用于对照。
 
@@ -85,7 +85,7 @@ dotnet run --project samples/Legacy/WpfApptest/WpfApptest.csproj --no-build -- -
 | 精确区域 | 条码节点添加包含/排除 ROI 或绑定 Mask | 准备要求 masked；区域外像素不参与读码 |
 | 完整排除 | 同一范围同时包含和排除 | 正常得到 not_decoded，不能从整图偷偷读出条码 |
 | 多码/无码 | 使用对应测试图 | 保留 ambiguous/not_decoded 及观测，不把证据自动当产品 NG |
-| 引擎缺失 | 移出 dp.vision.zxing 包并重启、打开已保存条码配方 | 节点和原选择保留；ALG_IMPLEMENTATION_MISSING 指向节点，首节点前拒绝运行 |
+| 引擎缺失 | 移出 dp.vision.opencv 包并重启、打开已保存条码配方 | 节点和原选择保留；ALG_IMPLEMENTATION_MISSING 指向节点，首节点前拒绝运行 |
 | 节点缺失 | 移出 workflow.vision.barcode 包并重启、打开配方再保存 | 未知节点保留原配置；恢复包后重启、重开，选择与参数可恢复 |
 | 同能力选择 | 节点属性选择另一个已登记且兼容的实现 | 仅该节点使用所选引擎；缺失选择不会自动换成别的实现 |
 | 设置错误 | 设置未知字段、不支持的 SettingsVersion、非法范围 | 静态检查列出错误；不会先加载模型再等执行报错 |

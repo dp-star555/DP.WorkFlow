@@ -1,6 +1,7 @@
 using DP.Vision;
 using DP.Vision.Algorithms;
 using DP.Vision.OpenCv;
+using DP.Vision.Tools;
 using DP.Vision.UI;
 using DP.WorkFlow.Persistence.Json;
 using DP.WorkFlow.UI;
