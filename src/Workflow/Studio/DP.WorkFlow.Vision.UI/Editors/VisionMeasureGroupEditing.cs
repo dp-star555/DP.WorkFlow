@@ -1,5 +1,6 @@
 using DP.Vision;
 using DP.Vision.Algorithms;
+using DP.Vision.Tools;
 using DP.WorkFlow.UI;
 
 namespace DP.WorkFlow.Vision.UI;
