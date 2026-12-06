@@ -204,8 +204,17 @@ public static class WorkflowVisionOutputNames
         ["L"] = "L*", ["A"] = "a*", ["B"] = "b*", ["Hue"] = "色相(°)", ["Saturation"] = "饱和度", ["Value"] = "明度"
     };
 
+    private static readonly IReadOnlyDictionary<string, string> QualityNames = new Dictionary<string, string>(Names, StringComparer.Ordinal)
+    {
+        ["Passed"] = "合格", ["Reasons"] = "不合格原因", ["PixelCount"] = "像素数", ["Mean"] = "平均灰度", ["StandardDeviation"] = "灰度标准差",
+        ["Minimum"] = "最小灰度", ["Maximum"] = "最大灰度", ["BrightFraction"] = "过曝比例", ["DarkFraction"] = "欠曝比例", ["Sharpness"] = "清晰度",
+        ["LaplacianVariance"] = "拉普拉斯方差", ["Tenengrad"] = "Tenengrad值"
+    };
+
     private static readonly Lazy<bool> Registered = new(() =>
     {
+        foreach (var type in new[] { typeof(ImageQualityResult), typeof(SharpnessResult) })
+            WorkflowOutputDisplayNames.Register(type, QualityNames);
         foreach (var type in new[] { typeof(ColorJudgeResult), typeof(ColorCandidate), typeof(LabColor), typeof(HsvColor) })
             WorkflowOutputDisplayNames.Register(type, ColorNames);
         foreach (var type in new[] { typeof(LinearBarcodeGradeResult), typeof(BarcodeGradeParameter) })

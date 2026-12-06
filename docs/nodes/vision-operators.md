@@ -13,7 +13,7 @@
 
 2026-10-02独立几何及坐标包提供9节点：本帧坐标构建（自带坐标系定义）、点生成/选择、点和直线转换、生成直线、点点/点线/线线距离。模板仅是坐标来源之一，卡尺/Blob/拟合可接入同一几何链路。图像获取已融合为AcquireFrame：内置20＋独立12，共32种注册类型，工具箱隐藏四种兼容取图类型后展示28种；见[取图说明](new-vision-file-pipeline.md#acquisition-入口与图像来源)、[几何测量](vision-geometry-measurement.md)和[业务坐标](vision-coordinate-systems.md)。下文早期数量和验证数字保留为历史记录。
 
-算子扩展时增加了8个节点，`WorkflowImageRuntimePluginModule` 目前共注册32个节点。算法属于独立DP.Vision；其中26个算法节点已按节点配置选择引擎，运行前统一准备。两个示例从插件包发现实现，编译期不引用具体引擎。相机现场工作按用户安排延期，不阻塞这些算子。默认选择、配置归属及部署方式见[算法插件文档](../../../DP.Vision/ALGORITHM_PLUGINS.md)。
+算子扩展时增加了8个节点，`WorkflowImageRuntimePluginModule` 目前共注册34个节点。算法属于独立DP.Vision；其中28个算法节点已按节点配置选择引擎，运行前统一准备。两个示例从插件包发现实现，编译期不引用具体引擎。相机现场工作按用户安排延期，不阻塞这些算子。默认选择、配置归属及部署方式见[算法插件文档](../../../DP.Vision/ALGORITHM_PLUGINS.md)。
 
 | NodeType | 标准输出 | 已实现语义 |
 |---|---|---|
@@ -25,12 +25,14 @@
 | Vision.ExtractColor | RegionAnalysisResult | “颜色提取”：范围∩掩码内 HSV 落在给定范围的像素组成精确区域。色相用度（红0、绿120、蓝240），最小大于最大表示跨过 0°（红 340..20）；饱和度、明度 0..255。默认 `opencv.color-extract`，可选 `halcon.color-extract`（两者在阈值边界半级以内可能差 1 级） |
 | Vision.FilterImage | ImageFrame | “频带滤波”：(低通σ平滑 − 高通σ平滑)×增益+偏置。只设低通σ为平滑；只设高通σ（偏置128）为去背景/去光照不均；两者都设为带通。大σ由引擎近似（误差≤2灰度级），16MP σ=50 约 40 ms；输出新帧 |
 | Vision.ColorChannel | ImageFrame | “颜色通道”：把彩色图的红/绿/蓝/色相/饱和度/明度取成灰度新帧，让阈值、测量、匹配在对比度最好的通道上工作（色相 0..255 对应 0..360°）；整图，输出新帧 |
+| Vision.AverageImages | ImageFrame | “多帧平均”：同一静止画面的 2..8 帧（同尺寸 Gray8，输入图像与图像2必须绑定，图像3..8可选）逐像素平均，结果四舍五入（.5 向上），噪声约降为 1/√N；输出新帧。默认 `opencv.average`，可选 `halcon.average` |
 | Vision.FlatFieldCorrect | ImageFrame | “平场校正”：白参考图（均匀空场）＋可选暗参考图，按 (g−暗)×min(增益上限, 目标/(白−暗)) 消除暗角和照明不均；参考图首次执行时读取制作模型，文件不变时复用（按路径、修改时间缓存）；输出新帧 |
 | Vision.UndistortImage | ImageFrame | “图像去畸变”：相机参数（11个数：宽 高 fx fy cx cy k1 k2 p1 p2 k3）直接填写，或给标定板图像文件夹（棋盘格/圆点阵，≥3张找得到板的图）由节点标定，误差超过上限报错；标定结果按文件清单缓存；焦距缩放、插值、边界灰度可选；输出新帧，之后再接N点标定做像素→毫米 |
 | Vision.ComputeAlignment | VisionAlignmentResult | “对位计算”：绑定“求解仿射标定”结果（需含旋转中心），当前与目标特征（单点+角度，或两点）都按图像坐标输入并经标定映射到机械坐标，输出XYθ补偿（先绕旋转中心转再平移）、两点距离差（可设上限）以及可选的UVW/XXY各轴位移；θ轴反向可选 |
 | Vision.ExtractContours | ContourExtractionResult | “亚像素轮廓”：范围（矩形∩区域）内按边缘强度（3×3 Sobel |Gx|+|Gy|）滞后阈值提取边缘，连成有序亚像素轮廓（原图坐标，闭合标记），短轮廓按最少点数丢弃；输出轮廓列表、数量、总长度 |
 | Vision.GradeBarcode | WorkflowVisionBarcodeGradeFact | 一维码等级（ISO/IEC 15416 相对等级）：框选一个码，输出总等级、各参数和“合格”（不低于最低等级且内容符合期望）；读不到或多码不合格。默认 `opencv.barcode-grade`，可选 `halcon.barcode-grade`。读一维码内容用“读取条码”选 `opencv.barcode` |
 | Vision.JudgeColor | ColorJudgeResult | “颜色判定”：范围内 RGB 均值换算 Lab，与“参考颜色”（名称=R,G,B;…，从同一相机同一光源的良品取样）比色差（ΔE2000 或 ΔE76），最近且不超过最大色差者为结果颜色（OK），否则 no_match（NG）；输出颜色、色差、Lab、HSV 和各参考色差。默认 `opencv.color`，可选 `halcon.color`、`managed.color` |
+| Vision.CheckImageQuality | ImageQualityResult | “成像质量”：范围内平均灰度、标准差、过曝/欠曝比例（直方图），可选清晰度（拉普拉斯方差、Tenengrad，Gray8）；限值取平凡值（0、255、100%）表示不判，超限 NG 并列出原因。清晰度只在同一场景下可比，先在清晰样图上读数再设下限。默认 `opencv.histogram` + `opencv.sharpness` |
 | Vision.ClassifyTemplates | TemplateClassificationResult | 模板分类：“类别”按模板顺序写类别名（同名即同一类别的多个模板），每个模板在算法属性里选模板清单；各模板分别匹配，有模板达到最小分数且领先第二名“最小分差”的类别胜出，否则 no_match / ambiguous。所有模板须用同一个匹配实现（OpenCV 或 HALCON） |
 | Vision.VerifyCharacters | WorkflowVisionCharacterVerificationFact | 字符验证（OCV）：轴对齐矩形框一行字，给出期望文本（可绑定）和参考字形文件夹（A.png、U+0061.png），经文字质量组合（分割 + 配对 + 单字比较）逐字比较缺墨/多墨，输出逐字状态与合格。分割和单字比较目前只有 OpenCV 实现 |
 | Vision.MorphRegion | RegionAnalysisResult | 膨胀、腐蚀、开闭、填孔；方形/离散椭圆/十字核 |
