@@ -105,7 +105,8 @@ public sealed class WorkflowVisionFrameScope : IWorkflowVisionFrameScope, IWorkf
 
     private static IWorkflowNodeOutputProjection? Stage(IWorkflowNodeExecutionContext context, ImageFrame frame, object? facts, bool ownsFrame)
     {
-        if (facts is null && context.Node is AnalyzeVisionFrameNodeModel and not PreprocessVisionImageNodeModel)
+        // 以新帧为输出的节点（预处理、几何变换、图像运算）没有事实；其余分析节点必须有。
+        if (facts is null && !ownsFrame && context.Node is AnalyzeVisionFrameNodeModel)
             throw new InvalidOperationException("视觉分析能力返回了空结果。");
         var identity = facts switch
         {
