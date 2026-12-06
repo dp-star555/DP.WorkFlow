@@ -185,8 +185,16 @@ public static class WorkflowVisionOutputNames
         ["Center"] = "中心"
     };
 
+    private static readonly IReadOnlyDictionary<string, string> GradeNames = new Dictionary<string, string>(Names, StringComparer.Ordinal)
+    {
+        ["Status"] = "状态", ["ReasonCode"] = "原因", ["Symbol"] = "码", ["OverallGrade"] = "等级分", ["OverallLetter"] = "等级",
+        ["Parameters"] = "参数", ["ScanCount"] = "扫描线数", ["Id"] = "参数Id", ["Name"] = "名称", ["Value"] = "实测值", ["Grade"] = "等级分", ["Letter"] = "等级"
+    };
+
     private static readonly Lazy<bool> Registered = new(() =>
     {
+        foreach (var type in new[] { typeof(LinearBarcodeGradeResult), typeof(BarcodeGradeParameter) })
+            WorkflowOutputDisplayNames.Register(type, GradeNames);
         foreach (var type in new[]
         {
             typeof(ImageFrame), typeof(BlobAnalysisResult), typeof(BlobObservation), typeof(BlobShapeFeatures), typeof(ColorAnalysisResult),
