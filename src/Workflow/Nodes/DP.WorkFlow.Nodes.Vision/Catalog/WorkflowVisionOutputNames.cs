@@ -197,8 +197,17 @@ public static class WorkflowVisionOutputNames
         ["Classes"] = "各类别", ["Match"] = "匹配", ["Found"] = "达标", ["Best"] = "最佳匹配", ["DisplayGeometry"] = "显示几何"
     };
 
+    private static readonly IReadOnlyDictionary<string, string> ColorNames = new Dictionary<string, string>(Names, StringComparer.Ordinal)
+    {
+        ["Status"] = "状态", ["ReasonCode"] = "原因", ["Label"] = "颜色", ["DeltaE"] = "色差", ["Metric"] = "色差公式", ["MaximumDeltaE"] = "最大色差",
+        ["Measured"] = "RGB均值", ["Lab"] = "Lab色值", ["Hsv"] = "HSV色值", ["Candidates"] = "各参考色差", ["Name"] = "参考名称",
+        ["L"] = "L*", ["A"] = "a*", ["B"] = "b*", ["Hue"] = "色相(°)", ["Saturation"] = "饱和度", ["Value"] = "明度"
+    };
+
     private static readonly Lazy<bool> Registered = new(() =>
     {
+        foreach (var type in new[] { typeof(ColorJudgeResult), typeof(ColorCandidate), typeof(LabColor), typeof(HsvColor) })
+            WorkflowOutputDisplayNames.Register(type, ColorNames);
         foreach (var type in new[] { typeof(LinearBarcodeGradeResult), typeof(BarcodeGradeParameter) })
             WorkflowOutputDisplayNames.Register(type, GradeNames);
         foreach (var type in new[] { typeof(TemplateClassificationResult), typeof(TemplateClassScore) })
