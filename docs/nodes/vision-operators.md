@@ -13,7 +13,7 @@
 
 2026-10-02独立几何及坐标包提供9节点：本帧坐标构建（自带坐标系定义）、点生成/选择、点和直线转换、生成直线、点点/点线/线线距离。模板仅是坐标来源之一，卡尺/Blob/拟合可接入同一几何链路。图像获取已融合为AcquireFrame：内置20＋独立12，共32种注册类型，工具箱隐藏四种兼容取图类型后展示28种；见[取图说明](new-vision-file-pipeline.md#acquisition-入口与图像来源)、[几何测量](vision-geometry-measurement.md)和[业务坐标](vision-coordinate-systems.md)。下文早期数量和验证数字保留为历史记录。
 
-算子扩展时增加了8个节点，`WorkflowImageRuntimePluginModule` 目前共注册22个节点。算法属于独立DP.Vision；其中17个算法节点已按节点配置选择引擎，运行前统一准备。两个示例从插件包发现实现，编译期不引用具体引擎。相机现场工作按用户安排延期，不阻塞这些算子。默认选择、配置归属及部署方式见[算法插件文档](../../../DP.Vision/ALGORITHM_PLUGINS.md)。
+算子扩展时增加了8个节点，`WorkflowImageRuntimePluginModule` 目前共注册23个节点。算法属于独立DP.Vision；其中18个算法节点已按节点配置选择引擎，运行前统一准备。两个示例从插件包发现实现，编译期不引用具体引擎。相机现场工作按用户安排延期，不阻塞这些算子。默认选择、配置归属及部署方式见[算法插件文档](../../../DP.Vision/ALGORITHM_PLUGINS.md)。
 
 | NodeType | 标准输出 | 已实现语义 |
 |---|---|---|
@@ -26,6 +26,7 @@
 | Vision.FlatFieldCorrect | ImageFrame | “平场校正”：白参考图（均匀空场）＋可选暗参考图，按 (g−暗)×min(增益上限, 目标/(白−暗)) 消除暗角和照明不均；参考图首次执行时读取制作模型，文件不变时复用（按路径、修改时间缓存）；输出新帧 |
 | Vision.MorphRegion | RegionAnalysisResult | 膨胀、腐蚀、开闭、填孔；方形/离散椭圆/十字核 |
 | Vision.SelectBlobs | BlobAnalysisResult | 面积、栅格圆度、面积矩长短轴比筛选；可按面积/质心X/质心Y/圆度排序，`First`为排序首个；保留精确Region |
+| Vision.InspectVariation | VisionDefectSet | “差异模型检测”：良品图文件夹（1张=单张金样，允许偏差取8邻域最大差；≥2张=逐像素均值和标准差）建模，按 max(绝对容差, 相对容差×偏差) 判定偏亮/偏暗，8连通分块、最小面积过滤后转统一缺陷（类别“偏亮”/“偏暗”，可测对比度），接“缺陷判定”。良品图与检测图须同样对齐、同尺寸（会动的产品先摆正）；模型按文件清单缓存 |
 | Vision.JudgeDefects | VisionDefectJudgement | “缺陷判定”：连通域或缺陷集合转成统一缺陷（可测平均灰度与对比度），按等级表（严重的在前；最小面积/长度/宽度/对比度/分数，允许个数，允许总面积）判定；合格走 OK，不合格或无法判定走 NG，执行错误走失败出口 |
 | Vision.MeasureCaliper | VisionCaliperMeasurement | 直线或圆弧卡尺：双线性带采样、灰度剖面、极性、梯度峰抛物线插值、间距抑制 |
 | Vision.FitRobustLine | RobustLineResult | 聚合同帧卡尺边缘，确定性RANSAC＋正交TLS，输出内点索引与RMS |
