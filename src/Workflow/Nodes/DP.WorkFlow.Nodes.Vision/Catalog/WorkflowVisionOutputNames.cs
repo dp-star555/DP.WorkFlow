@@ -156,7 +156,31 @@ public static class WorkflowVisionOutputNames
         ["Id"] = "标识",
         ["Name"] = "名称",
         ["Version"] = "版本",
-        ["Signature"] = "语义签名"
+        ["Signature"] = "语义签名",
+        ["Verdict"] = "判定结论",
+        ["Passed"] = "是否合格",
+        ["Reason"] = "原因",
+        ["Reasons"] = "原因列表",
+        ["Grades"] = "等级统计",
+        ["Defects"] = "缺陷列表",
+        ["Code"] = "类别",
+        ["Grade"] = "等级",
+        ["AreaPixels"] = "面积",
+        ["Length"] = "长度",
+        ["MeanGray"] = "平均灰度",
+        ["Contrast"] = "对比度",
+        ["TotalArea"] = "总面积",
+        ["MaximumArea"] = "最大面积",
+        ["AllowedCount"] = "允许个数",
+        ["AllowedTotalArea"] = "允许总面积",
+        ["Exceeded"] = "是否超限"
+    };
+
+    // 同名成员在缺陷类型里含义不同：分数是来源给出的异常分数，不是匹配分数。
+    private static readonly IReadOnlyDictionary<string, string> DefectNames = new Dictionary<string, string>(Names, StringComparer.Ordinal)
+    {
+        ["Score"] = "异常分数",
+        ["Center"] = "中心"
     };
 
     private static readonly Lazy<bool> Registered = new(() =>
@@ -169,6 +193,8 @@ public static class WorkflowVisionOutputNames
             typeof(GeometricDistanceResult), typeof(VisionCoordinateSystemResult), typeof(VisionCoordinateDefinition), typeof(VisionDisplayItem)
         })
             WorkflowOutputDisplayNames.Register(type, Names);
+        foreach (var type in new[] { typeof(VisionDefect), typeof(VisionDefectSet), typeof(VisionDefectJudgement), typeof(VisionDefectGradeSummary) })
+            WorkflowOutputDisplayNames.Register(type, DefectNames);
         return true;
     });
 

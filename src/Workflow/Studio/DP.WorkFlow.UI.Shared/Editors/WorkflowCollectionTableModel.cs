@@ -67,7 +67,9 @@ public sealed class WorkflowCollectionTableModel
                 .Where(property => property.CanRead && property.CanWrite && IsScalar(property.PropertyType))
                 .ToArray();
         if (!IsScalar(itemType) && properties.Length == 0) { table = null; return false; }
-        var columns = properties.Length == 0 ? new[] { "Value" } : properties.Select(property => property.Name).ToArray();
+        // 列标题优先用 [DisplayName]（中文），否则用属性名；写回按列序，不依赖标题。
+        var columns = properties.Length == 0 ? new[] { "Value" } : properties.Select(property =>
+            property.GetCustomAttribute<System.ComponentModel.DisplayNameAttribute>()?.DisplayName is { Length: > 0 } name ? name : property.Name).ToArray();
         var rows = ((IEnumerable?)entry.Value)?.Cast<object?>().Select(item =>
             (IReadOnlyList<string>)(properties.Length == 0
                 ? new[] { Convert.ToString(item, CultureInfo.InvariantCulture) ?? string.Empty }
