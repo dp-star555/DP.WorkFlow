@@ -22,9 +22,14 @@ internal static class WorkflowVisionAlgorithmInvocation
 
     public static Task<TResult> InvokeAsync<T, TResult>(IWorkflowNodeExecutionContext context, VisionAlgorithmSelection selection,
         string legacyImplementation, Func<T, CancellationToken, Task<TResult>> invoke, CancellationToken token) where T : class
+        => InvokeAsync(context, "algorithm", selection, legacyImplementation, invoke, token);
+
+    /// <summary>异步调用节点声明的指定槽位。</summary>
+    public static Task<TResult> InvokeAsync<T, TResult>(IWorkflowNodeExecutionContext context, string slot, VisionAlgorithmSelection selection,
+        string legacyImplementation, Func<T, CancellationToken, Task<TResult>> invoke, CancellationToken token) where T : class
     {
         if (context.Services.GetService(typeof(IWorkflowVisionAlgorithmBindings)) is IWorkflowVisionAlgorithmBindings bindings)
-            return bindings.InvokeAsync(context, "algorithm", invoke, token);
+            return bindings.InvokeAsync(context, slot, invoke, token);
         RequireLegacySelection(selection, legacyImplementation);
         return invoke(context.GetRequiredCapability<T>(), token);
     }
