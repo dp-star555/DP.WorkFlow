@@ -191,10 +191,18 @@ public static class WorkflowVisionOutputNames
         ["Parameters"] = "参数", ["ScanCount"] = "扫描线数", ["Id"] = "参数Id", ["Name"] = "名称", ["Value"] = "实测值", ["Grade"] = "等级分", ["Letter"] = "等级"
     };
 
+    private static readonly IReadOnlyDictionary<string, string> ClassNames = new Dictionary<string, string>(Names, StringComparer.Ordinal)
+    {
+        ["Status"] = "状态", ["ReasonCode"] = "原因", ["Label"] = "类别", ["Score"] = "分数", ["Margin"] = "领先分差",
+        ["Classes"] = "各类别", ["Match"] = "匹配", ["Found"] = "达标", ["Best"] = "最佳匹配", ["DisplayGeometry"] = "显示几何"
+    };
+
     private static readonly Lazy<bool> Registered = new(() =>
     {
         foreach (var type in new[] { typeof(LinearBarcodeGradeResult), typeof(BarcodeGradeParameter) })
             WorkflowOutputDisplayNames.Register(type, GradeNames);
+        foreach (var type in new[] { typeof(TemplateClassificationResult), typeof(TemplateClassScore) })
+            WorkflowOutputDisplayNames.Register(type, ClassNames);
         foreach (var type in new[]
         {
             typeof(ImageFrame), typeof(BlobAnalysisResult), typeof(BlobObservation), typeof(BlobShapeFeatures), typeof(ColorAnalysisResult),
