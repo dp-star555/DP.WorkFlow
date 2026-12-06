@@ -179,39 +179,39 @@ public static class WorkflowVisionOutputNames
     };
 
     // 同名成员在缺陷类型里含义不同：分数是来源给出的异常分数，不是匹配分数。
-    private static readonly IReadOnlyDictionary<string, string> DefectNames = new Dictionary<string, string>(Names, StringComparer.Ordinal)
+    private static readonly IReadOnlyDictionary<string, string> DefectNames = new Dictionary<string, string>((IDictionary<string, string>)Names, StringComparer.Ordinal)
     {
         ["Score"] = "异常分数",
         ["Center"] = "中心"
     };
 
-    private static readonly IReadOnlyDictionary<string, string> GradeNames = new Dictionary<string, string>(Names, StringComparer.Ordinal)
+    private static readonly IReadOnlyDictionary<string, string> GradeNames = new Dictionary<string, string>((IDictionary<string, string>)Names, StringComparer.Ordinal)
     {
         ["Status"] = "状态", ["ReasonCode"] = "原因", ["Symbol"] = "码", ["OverallGrade"] = "等级分", ["OverallLetter"] = "等级",
         ["Parameters"] = "参数", ["ScanCount"] = "扫描线数", ["Id"] = "参数Id", ["Name"] = "名称", ["Value"] = "实测值", ["Grade"] = "等级分", ["Letter"] = "等级"
     };
 
-    private static readonly IReadOnlyDictionary<string, string> ClassNames = new Dictionary<string, string>(Names, StringComparer.Ordinal)
+    private static readonly IReadOnlyDictionary<string, string> ClassNames = new Dictionary<string, string>((IDictionary<string, string>)Names, StringComparer.Ordinal)
     {
         ["Status"] = "状态", ["ReasonCode"] = "原因", ["Label"] = "类别", ["Score"] = "分数", ["Margin"] = "领先分差",
         ["Classes"] = "各类别", ["Match"] = "匹配", ["Found"] = "达标", ["Best"] = "最佳匹配", ["DisplayGeometry"] = "显示几何"
     };
 
-    private static readonly IReadOnlyDictionary<string, string> ColorNames = new Dictionary<string, string>(Names, StringComparer.Ordinal)
+    private static readonly IReadOnlyDictionary<string, string> ColorNames = new Dictionary<string, string>((IDictionary<string, string>)Names, StringComparer.Ordinal)
     {
         ["Status"] = "状态", ["ReasonCode"] = "原因", ["Label"] = "颜色", ["DeltaE"] = "色差", ["Metric"] = "色差公式", ["MaximumDeltaE"] = "最大色差",
         ["Measured"] = "RGB均值", ["Lab"] = "Lab色值", ["Hsv"] = "HSV色值", ["Candidates"] = "各参考色差", ["Name"] = "参考名称",
         ["L"] = "L*", ["A"] = "a*", ["B"] = "b*", ["Hue"] = "色相(°)", ["Saturation"] = "饱和度", ["Value"] = "明度"
     };
 
-    private static readonly IReadOnlyDictionary<string, string> QualityNames = new Dictionary<string, string>(Names, StringComparer.Ordinal)
+    private static readonly IReadOnlyDictionary<string, string> QualityNames = new Dictionary<string, string>((IDictionary<string, string>)Names, StringComparer.Ordinal)
     {
         ["Passed"] = "合格", ["Reasons"] = "不合格原因", ["PixelCount"] = "像素数", ["Mean"] = "平均灰度", ["StandardDeviation"] = "灰度标准差",
         ["Minimum"] = "最小灰度", ["Maximum"] = "最大灰度", ["BrightFraction"] = "过曝比例", ["DarkFraction"] = "欠曝比例", ["Sharpness"] = "清晰度",
         ["LaplacianVariance"] = "拉普拉斯方差", ["Tenengrad"] = "Tenengrad值"
     };
 
-    private static readonly IReadOnlyDictionary<string, string> DeepNames = new Dictionary<string, string>(Names, StringComparer.Ordinal)
+    private static readonly IReadOnlyDictionary<string, string> DeepNames = new Dictionary<string, string>((IDictionary<string, string>)Names, StringComparer.Ordinal)
     {
         ["Status"] = "状态", ["ReasonCode"] = "原因", ["Label"] = "类别", ["Score"] = "分数", ["MinimumScore"] = "最低分数", ["Classes"] = "各类别",
         ["Detections"] = "目标", ["Count"] = "目标数", ["X"] = "左上X", ["Y"] = "左上Y", ["Center"] = "中心", ["Box"] = "目标框",

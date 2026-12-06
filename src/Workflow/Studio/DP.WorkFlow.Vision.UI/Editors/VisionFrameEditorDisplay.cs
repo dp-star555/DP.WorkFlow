@@ -1,0 +1,76 @@
+using DP.Vision;
+using DP.Vision.Algorithms;
+
+namespace DP.WorkFlow.Vision.UI;
+
+/// <summary>帧编辑页的通用显示部分：显示开关、结果表格和表格点选高亮。所有视觉节点共用，节点不需要写任何代码。</summary>
+public sealed partial class VisionFrameEditorPageModel
+{
+    private object? _tableFacts;
+    private bool _tableBuilt;
+
+    /// <summary>画布显示开关（按角色和图上文字）；只影响本窗口绘制。</summary>
+    public VisionDisplayToggles Display { get; } = new();
+
+    /// <summary>当前结果表格；随运行结果或“运行本节点”的结果刷新。</summary>
+    public VisionResultTable ResultTable { get; private set; } = VisionResultTable.Empty;
+
+    /// <summary>表格中选中的行；未选中为 -1。</summary>
+    public int SelectedResultRow { get; private set; } = -1;
+
+    /// <summary>结果表格换了新结果时发生（可能在后台线程，平台视图自行切回 UI 线程）。</summary>
+    public event EventHandler? ResultTableChanged;
+
+    /// <summary>修改一项显示开关并重绘。</summary>
+    /// <param name="id">开关标识。</param><param name="visible">是否显示。</param>
+    public void SetDisplay(string id, bool visible)
+    {
+        lock (_gate) if (Display.Set(id, visible)) _lastKey = null;
+    }
+
+    /// <summary>选中结果表格的一行：画布高亮该实例，状态栏显示该行说明；-1 取消选中。</summary>
+    /// <param name="row">行号。</param>
+    public void SelectResultRow(int row)
+    {
+        lock (_gate)
+        {
+            if (row < -1 || row >= ResultTable.Rows.Count) throw new ArgumentOutOfRangeException(nameof(row));
+            if (row == SelectedResultRow) return;
+            SelectedResultRow = row; _lastKey = null;
+        }
+    }
+
+    /// <summary>选中行的说明；未选中为空。</summary>
+    public string SelectedResultDetail
+    {
+        get { lock (_gate) return SelectedResultRow >= 0 && SelectedResultRow < ResultTable.Rows.Count ? ResultTable.Rows[SelectedResultRow].Detail : ""; }
+    }
+
+    private void UpdateResultTable(object? facts)
+    {
+        if (_tableBuilt && ReferenceEquals(facts, _tableFacts)) return;
+        _tableBuilt = true; _tableFacts = facts;
+        ResultTable = VisionResultTable.From(facts);
+        SelectedResultRow = -1;
+        ResultTableChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    // 选中实例用醒目的品红色再画一遍；点画成比普通标记大一倍的 ×。
+    private IReadOnlyList<Visual> SelectionVisuals(double unit)
+    {
+        if (SelectedResultRow < 0 || SelectedResultRow >= ResultTable.Rows.Count) return Array.Empty<Visual>();
+        var row = ResultTable.Rows[SelectedResultRow];
+        const uint highlight = 0xFFFF2BD6;
+        if (row.Highlight is { } geometry) return new[] { new Visual("selected", geometry, highlight, $"#{SelectedResultRow + 1}") };
+        if (row.Marker is { } p)
+        {
+            double r = 10 * Math.Max(1e-6, unit);
+            return new[]
+            {
+                new Visual("selected", new ContourGeometry(new[] { new PointD(p.X - r, p.Y - r), new PointD(p.X + r, p.Y + r) }), highlight, $"#{SelectedResultRow + 1}"),
+                new Visual("selected-x", new ContourGeometry(new[] { new PointD(p.X - r, p.Y + r), new PointD(p.X + r, p.Y - r) }), highlight)
+            };
+        }
+        return Array.Empty<Visual>();
+    }
+}

@@ -162,7 +162,9 @@ public static class WorkflowNodeIcons
         ("text", "M5 7V5h14v2M12 5v14M9 19h6"),
         ("calibration", "M4 4h16v16H4zM12 4v16M4 12h16" + Circle(12, 12, 2.5)),
         ("tag", "M4 12V5h7l9 9-7 7z" + Circle(8, 9, 1.3)),
-        ("color", Circle(12, 12, 8) + "M12 4v16M4.7 8.5l14.6 7M4.7 15.5l14.6-7")
+        ("color", Circle(12, 12, 8) + "M12 4v16M4.7 8.5l14.6 7M4.7 15.5l14.6-7"),
+        ("save", "M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6"),
+        ("histogram", "M4 20h16M6 20v-5M9 20V9M12 20v-8M15 20V6M18 20v-4")
     };
 
     private static IEnumerable<(string Category, string Key)> BuiltInCategories() => new[]

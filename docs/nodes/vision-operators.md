@@ -33,6 +33,10 @@
 | Vision.GradeBarcode | WorkflowVisionBarcodeGradeFact | 一维码等级（ISO/IEC 15416 相对等级）：框选一个码，输出总等级、各参数和“合格”（不低于最低等级且内容符合期望）；读不到或多码不合格。默认 `opencv.barcode-grade`，可选 `halcon.barcode-grade`。读一维码内容用“读取条码”选 `opencv.barcode` |
 | Vision.JudgeColor | ColorJudgeResult | “颜色判定”：范围内 RGB 均值换算 Lab，与“参考颜色”（名称=R,G,B;…，从同一相机同一光源的良品取样）比色差（ΔE2000 或 ΔE76），最近且不超过最大色差者为结果颜色（OK），否则 no_match（NG）；输出颜色、色差、Lab、HSV 和各参考色差。默认 `opencv.color`，可选 `halcon.color`、`managed.color` |
 | Vision.CheckImageQuality | ImageQualityResult | “成像质量”：范围内平均灰度、标准差、过曝/欠曝比例（直方图），可选清晰度（拉普拉斯方差、Tenengrad，Gray8）；限值取平凡值（0、255、100%）表示不判，超限 NG 并列出原因。清晰度只在同一场景下可比，先在清晰样图上读数再设下限。默认 `opencv.histogram` + `opencv.sharpness` |
+| Vision.GrayStatistics | WorkflowVisionGrayStatistics | “灰度统计”：范围（矩形/ROI/上游掩膜）内平均灰度、标准差、最小/最大/中位灰度、灰度范围和 256 级直方图；彩色按亮度转灰，16 位不支持。用于有无判断、亮度监控。默认 `opencv.histogram`（有掩膜时按游程计数，5MP 约 2 ms），可选 `halcon.histogram` |
+| Vision.RegionSetOperation | RegionAnalysisResult | “区域运算”：两个同帧 Region 的并集、交集、差集(A−B)、对称差，或 A 在图内的补集；直接在游程上归并，无引擎差异（31 万游程约 15 ms） |
+| Vision.FitRobustCircle | RobustCircleResult | “鲁棒拟合圆”：同帧卡尺边缘点 RANSAC 拟合圆，剔除离群点后几何细化；与“鲁棒拟合直线”成对。`managed.robust-circle` |
+| Vision.SaveImage | WorkflowVisionImageSaveResult | “图像存储”：保存目录 + 文件名模板（{date} {time} {ms} {seq} {result} {node} {frame}，“/”分子目录），PNG/BMP/JPEG/TIFF；可按 OK/NG 条件存；磁盘剩余低于下限时不存并给原因。默认后台保存（队列满时等待不丢图，后台失败在下一次执行时报错走失败端口）。默认 `opencv.image-write`，可选 `halcon.image-write` |
 | Vision.ClassifyTemplates | TemplateClassificationResult | 模板分类：“类别”按模板顺序写类别名（同名即同一类别的多个模板），每个模板在算法属性里选模板清单；各模板分别匹配，有模板达到最小分数且领先第二名“最小分差”的类别胜出，否则 no_match / ambiguous。所有模板须用同一个匹配实现（OpenCV 或 HALCON） |
 | Vision.VerifyCharacters | WorkflowVisionCharacterVerificationFact | 字符验证（OCV）：轴对齐矩形框一行字，给出期望文本（可绑定）和参考字形文件夹（A.png、U+0061.png），经文字质量组合（分割 + 配对 + 单字比较）逐字比较缺墨/多墨，输出逐字状态与合格。分割和单字比较目前只有 OpenCV 实现 |
 | Vision.DeepClassify | DeepClassificationResult | “深度学习分类”：矩形范围送入分类网络（ONNX），输出最高类别、分数和各类别分数；最高分低于“最低分数”记为未完成（low_score）。模型文件、输入尺寸、缩放（拉伸/等比填充）、通道（RGB/BGR/灰度）、像素比例、均值、标准差按模型填写；Softmax 用于原始分数输出。默认 `onnx.dl-network`，可选 `opencv.dl-network`、`halcon.dl-network`（HALCON 需深度学习许可） |

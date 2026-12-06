@@ -25,6 +25,8 @@ public sealed class VisionFrameEditorRenderer : IWorkflowWpfNodeEditorPageRender
             yield return new WorkflowWpfNodeEditorSidePanel("Roi", "ROI列表", new VisionRoiListControl(roi));
         if (page.Model is VisionFrameEditorPageModel { MeasureGroup: not null } group)
             yield return new WorkflowWpfNodeEditorSidePanel("MeasureItems", "测量项", new VisionMeasureItemListControl(group));
+        if (page.Model is VisionFrameEditorPageModel { IsTemplateEditor: false } results)
+            yield return new WorkflowWpfNodeEditorSidePanel("ResultTable", "结果表格", new VisionResultTableControl(results));
     }
 }
 
@@ -146,6 +148,18 @@ internal sealed class VisionFrameEditorControl : DockPanel, IDisposable
             if (!model.ShowMask) showMask.Content = Icon(VisionToolIcons.EyeOff);
             _toolbar.Items.Add(showMask);
         }
+        // 显示开关：所有节点共用，按显示角色和图上文字开关，只影响本窗口绘制。
+        var display = new Menu { Background = System.Windows.Media.Brushes.Transparent, VerticalAlignment = VerticalAlignment.Center };
+        var displayRoot = new MenuItem { Header = Icon(VisionToolIcons.Eye), ToolTip = "显示：按类型开关结果图形和图上文字", Height = 30 };
+        foreach (var toggle in model.Display.Items)
+        {
+            var item = new MenuItem { Header = toggle.Text, IsCheckable = true, IsChecked = toggle.Visible, StaysOpenOnClick = true, Tag = toggle.Id };
+            item.Checked += (_, _) => { model.SetDisplay((string)item.Tag, true); RefreshPreview(); };
+            item.Unchecked += (_, _) => { model.SetDisplay((string)item.Tag, false); RefreshPreview(); };
+            displayRoot.Items.Add(item);
+        }
+        display.Items.Add(displayRoot);
+        _toolbar.Items.Add(display);
         var fit = new Button { ToolTip = "自适应：适应窗口", Content = Icon(VisionToolIcons.FitWindow), Width = 32, Height = 30 };
         fit.Click += (_, _) => _canvas.FitToWindow();
         _toolbar.Items.Add(fit);

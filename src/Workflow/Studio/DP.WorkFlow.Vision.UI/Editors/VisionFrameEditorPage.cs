@@ -351,12 +351,13 @@ public sealed partial class VisionFrameEditorPageModel : IDisposable, IWorkflowN
             if (Caliper is not null) Caliper.Coordinates = CoordinateEditingReady ? _displayCoordinates : null;
             var analysis = _node as AnalyzeVisionFrameNodeModel;
             using var maskPreview = analysis?.Mask.Binding is { IsPublicData: false } maskBinding ? _frames?.Capture(maskBinding.NodeId) : null;
-            string key = $"{view}:{frame.FrameId}:{current?.Sequence}:{maskPreview?.Sequence}:{analysis?.Mask.Source}:{analysis?.Mask.Binding}:{analysis?.FullImage}:{analysis?.X}:{analysis?.Y}:{analysis?.Width}:{analysis?.Height}:{ShowMask}:{Caliper?.Key}:{_imagePixelsPerScreenPixel:0.###}:{_trialVersion}:{trial is not null}:{manualInput is not null}:{MeasureKey}";
+            string key = $"{view}:{frame.FrameId}:{current?.Sequence}:{maskPreview?.Sequence}:{analysis?.Mask.Source}:{analysis?.Mask.Binding}:{analysis?.FullImage}:{analysis?.X}:{analysis?.Y}:{analysis?.Width}:{analysis?.Height}:{ShowMask}:{Caliper?.Key}:{_imagePixelsPerScreenPixel:0.###}:{_trialVersion}:{trial is not null}:{manualInput is not null}:{MeasureKey}:{Display.Version}:{SelectedResultRow}";
             if (_lastKey == key) return null;
             NotifyMeasureResults(current?.Sequence);
             var facts = view == 1 ? trial is not null ? trial.Facts : current?.Facts : null;
+            if (view is 0 or 1) UpdateResultTable(trial is not null ? trial.Facts : current?.Facts);
             _lastKey = key; // 失败的显示包不在定时器中反复分配；切换来源或新帧才重试。
-            var shown = Visuals(facts, Describe(facts, frame), _imagePixelsPerScreenPixel).Take(10001).ToArray();
+            var shown = Visuals(facts, Describe(facts, frame), _imagePixelsPerScreenPixel, Display).Take(10001).ToArray();
             var visuals = shown.Select(v => v.Visual).ToArray();
             if (visuals.Length > 10000) throw new InvalidOperationException("结果超过画布显示预算；未截断运行事实，当前结果不显示叠加。");
             // 显示预算不是算法结果裁剪；大结果明确拒绝显示并保留完整运行事实。
@@ -378,6 +379,8 @@ public sealed partial class VisionFrameEditorPageModel : IDisposable, IWorkflowN
                 { maskStatus = " 无法预览掩膜：" + error.Message; }
             }
             layers.Add(new CanvasLayer("facts", ELayerKind.Annotation, visuals));
+            if (view == 1 && SelectionVisuals(_imagePixelsPerScreenPixel) is { Count: > 0 } selection)
+                layers.Add(new CanvasLayer("selection", ELayerKind.Annotation, selection, 20, name: "选中结果"));
             if (MeasureGroup is not null && ShowsEditableOverlays(view))
                 layers.Add(new CanvasLayer("measure-items", ELayerKind.Annotation, OtherMeasureItemVisuals(), 5, name: "测量项"));
             if (Caliper is { IsEditable: true } && ShowsEditableOverlays(view))
@@ -394,6 +397,7 @@ public sealed partial class VisionFrameEditorPageModel : IDisposable, IWorkflowN
             else if (CanEdit && view == 1) Status += " 切换到“输入图像”可查看和编辑ROI。";
             if (_node is AnalyzeVisionFrameNodeModel { Coordinates: { } binding })
                 Status += CoordinateEditingReady ? $" {(SupportsRegions ? "ROI" : "几何表达")}使用坐标来源 {binding.System.Binding?.NodeId} 的本帧坐标系 {_displayCoordinates?.Definition.Name} 显示。" : " 当前视图只读，不使用其他帧的定位。";
+            if (view == 1 && SelectedResultRow >= 0) Status = "选中 " + SelectedResultDetail + "\r\n" + Status;
             return canvas;
         }
     }
@@ -444,7 +448,7 @@ public sealed partial class VisionFrameEditorPageModel : IDisposable, IWorkflowN
     /// 把结果的显示项画成图层：几何按显式颜色、判定状态、角色的顺序着色，标记点画成约 10 屏幕像素的 ×，图上只写显示项的短标签；
     /// 点击说明取显示项自带说明，没有时为结果摘要。只有显示几何的旧结果按“主结果”画。
     /// </summary>
-    private static IEnumerable<(Visual Visual, string Detail)> Visuals(object? facts, string summary, double unit)
+    private static IEnumerable<(Visual Visual, string Detail)> Visuals(object? facts, string summary, double unit, VisionDisplayToggles toggles)
     {
         var items = facts switch
         {
@@ -456,13 +460,15 @@ public sealed partial class VisionFrameEditorPageModel : IDisposable, IWorkflowN
         for (int i = 0; i < items.Count; i++)
         {
             var item = items[i];
+            if (!toggles.Shows(item.Role)) continue;
             var (color, detail) = (ItemColor(item), item.Detail ?? summary);
+            var label = toggles.ShowLabels ? item.Label : null;
             if (item.Marker is { } p)
             {
-                yield return (new Visual($"item-{i}", new ContourGeometry(new[] { new PointD(p.X - r, p.Y - r), new PointD(p.X + r, p.Y + r) }), color, item.Label), detail);
+                yield return (new Visual($"item-{i}", new ContourGeometry(new[] { new PointD(p.X - r, p.Y - r), new PointD(p.X + r, p.Y + r) }), color, label), detail);
                 yield return (new Visual($"item-{i}-x", new ContourGeometry(new[] { new PointD(p.X - r, p.Y + r), new PointD(p.X + r, p.Y - r) }), color), detail);
             }
-            else yield return (new Visual($"item-{i}", item.Geometry!, color, item.Label), detail);
+            else yield return (new Visual($"item-{i}", item.Geometry!, color, label), detail);
         }
     }
 
