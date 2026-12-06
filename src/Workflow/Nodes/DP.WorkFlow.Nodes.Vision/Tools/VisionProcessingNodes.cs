@@ -67,7 +67,32 @@ public sealed class PreprocessVisionImageNodeHandler : WorkflowSideEffectFreeNod
     }
 }
 
-/// <summary>灰度闭区间产生可绑定精确Region。</summary>
+/// <summary>阈值分割方式。</summary>
+public enum EVisionThresholdMode
+{
+    /// <summary>固定灰度闭区间。</summary>
+    [System.ComponentModel.Description("固定区间")]
+    Fixed,
+    /// <summary>按范围内直方图自动求阈值（Otsu/三角法）。</summary>
+    [System.ComponentModel.Description("自动阈值")]
+    Auto,
+    /// <summary>与局部均值比较（光照不均的表面）。</summary>
+    [System.ComponentModel.Description("动态阈值")]
+    Dynamic
+}
+
+/// <summary>自动阈值取哪一类。</summary>
+public enum EVisionAutoThresholdSelect
+{
+    /// <summary>灰度 ≤ 阈值。</summary>
+    [System.ComponentModel.Description("暗类")]
+    Dark,
+    /// <summary>灰度 &gt; 阈值。</summary>
+    [System.ComponentModel.Description("亮类")]
+    Light
+}
+
+/// <summary>阈值分割产生可绑定精确Region：固定区间、自动阈值或动态阈值。</summary>
 [WorkflowNode("Vision.ThresholdRegion", DisplayName = "阈值分割区域", Category = WorkflowVisionCategories.Region, OutputType = typeof(DP.Vision.Algorithms.RegionAnalysisResult))]
 [WorkflowOutputPorts(WorkflowPorts.Success, FailurePort = true)]
 public sealed class ThresholdVisionRegionNodeModel : AnalyzeVisionFrameNodeModel, IWorkflowVisionAlgorithmNode
@@ -75,25 +100,78 @@ public sealed class ThresholdVisionRegionNodeModel : AnalyzeVisionFrameNodeModel
     /// <summary>节点专属实现选择；旧配方缺字段时保持原实现。</summary>
     [System.ComponentModel.Browsable(false)]
     public VisionAlgorithmSelection Algorithm { get; set; } = new() { ImplementationId = "opencv.region" };
+    /// <summary>自动阈值的直方图实现。</summary>
+    [System.ComponentModel.Browsable(false)]
+    public VisionAlgorithmSelection HistogramAlgorithm { get; set; } = new() { ImplementationId = "opencv.histogram" };
+    /// <summary>动态阈值实现。</summary>
+    [System.ComponentModel.Browsable(false)]
+    public VisionAlgorithmSelection DynamicAlgorithm { get; set; } = new() { ImplementationId = "opencv.dynamic-threshold" };
 
     /// <inheritdoc/>
-    public IReadOnlyList<WorkflowVisionAlgorithmSlot> GetAlgorithmSlots() => new[] { new WorkflowVisionAlgorithmSlot("algorithm", typeof(IRegionProcessor), Algorithm) };
+    public IReadOnlyList<WorkflowVisionAlgorithmSlot> GetAlgorithmSlots() => Mode switch
+    {
+        EVisionThresholdMode.Auto => new[]
+        {
+            new WorkflowVisionAlgorithmSlot("algorithm", typeof(IRegionProcessor), Algorithm),
+            new WorkflowVisionAlgorithmSlot("histogram", typeof(IImageHistogramProvider), HistogramAlgorithm)
+        },
+        EVisionThresholdMode.Dynamic => new[] { new WorkflowVisionAlgorithmSlot("dynamic", typeof(IRegionDynamicThreshold), DynamicAlgorithm) },
+        _ => new[] { new WorkflowVisionAlgorithmSlot("algorithm", typeof(IRegionProcessor), Algorithm) }
+    };
 
     /// <inheritdoc/>
     public override string NodeType => "Vision.ThresholdRegion";
     /// <inheritdoc/>
     public override EWorkflowVisionRange RangeCapability => EWorkflowVisionRange.Region;
+    /// <summary>分割方式。</summary>
+    [WorkflowProperty("分割方式", "固定区间：给定灰度范围；自动阈值：按范围内的直方图求阈值，适合亮度会整体漂移的场景；动态阈值：与周围平均灰度比较，适合光照不均的表面找亮点/暗点。", Category = "分割")]
+    public EVisionThresholdMode Mode { get; set; }
     /// <summary>包含的灰度下界。</summary>
     [WorkflowProperty("最小灰度", "分割灰度闭区间下界。", Category = "分割")]
+    [WorkflowPropertyVisibleWhen(nameof(Mode), nameof(EVisionThresholdMode.Fixed))]
     public int MinimumGray { get; set; }
     /// <summary>包含的灰度上界。</summary>
     [WorkflowProperty("最大灰度", "分割灰度闭区间上界。", Category = "分割")]
+    [WorkflowPropertyVisibleWhen(nameof(Mode), nameof(EVisionThresholdMode.Fixed))]
     public int MaximumGray { get; set; } = 127;
+    /// <summary>自动阈值方法。</summary>
+    [WorkflowProperty("阈值方法", "最大类间方差：前景、背景两个峰都明显；三角法：大片背景加少量目标。", Category = "分割")]
+    [WorkflowPropertyVisibleWhen(nameof(Mode), nameof(EVisionThresholdMode.Auto))]
+    public EAutoThresholdMethod AutoMethod { get; set; }
+    /// <summary>自动阈值取哪一类。</summary>
+    [WorkflowProperty("选取", "暗类：灰度 ≤ 阈值；亮类：灰度 > 阈值。", Category = "分割")]
+    [WorkflowPropertyVisibleWhen(nameof(Mode), nameof(EVisionThresholdMode.Auto))]
+    public EVisionAutoThresholdSelect AutoSelect { get; set; }
+    /// <summary>动态阈值窗口半径。</summary>
+    [WorkflowProperty("窗口半径", "像素，1..255，窗口边长 2r+1；应明显大于要找的缺陷。", Category = "分割")]
+    [WorkflowPropertyVisibleWhen(nameof(Mode), nameof(EVisionThresholdMode.Dynamic))]
+    public int DynamicRadius { get; set; } = 15;
+    /// <summary>动态阈值偏差。</summary>
+    [WorkflowProperty("偏差", "比周围平均亮/暗至少多少灰度才选取，1..255。", Category = "分割")]
+    [WorkflowPropertyVisibleWhen(nameof(Mode), nameof(EVisionThresholdMode.Dynamic))]
+    public int DynamicOffset { get; set; } = 20;
+    /// <summary>动态阈值选取。</summary>
+    [WorkflowProperty("缺陷类型", "亮于背景、暗于背景或两者。", Category = "分割")]
+    [WorkflowPropertyVisibleWhen(nameof(Mode), nameof(EVisionThresholdMode.Dynamic))]
+    public EDynamicThresholdPolarity DynamicPolarity { get; set; } = EDynamicThresholdPolarity.Dark;
     /// <inheritdoc/>
     public override IReadOnlyList<string> ValidateConfiguration()
     {
         var errors = base.ValidateConfiguration().ToList();
-        if (MinimumGray < 0 || MaximumGray > 255 || MinimumGray > MaximumGray) errors.Add("灰度闭区间必须在0..255。");
+        switch (Mode)
+        {
+            case EVisionThresholdMode.Fixed:
+                if (MinimumGray < 0 || MaximumGray > 255 || MinimumGray > MaximumGray) errors.Add("灰度闭区间必须在0..255。");
+                break;
+            case EVisionThresholdMode.Auto:
+                if (!Enum.IsDefined(typeof(EAutoThresholdMethod), AutoMethod) || !Enum.IsDefined(typeof(EVisionAutoThresholdSelect), AutoSelect)) errors.Add("自动阈值设置无效。");
+                break;
+            case EVisionThresholdMode.Dynamic:
+                if (DynamicRadius < 1 || DynamicRadius > 255) errors.Add("窗口半径必须为1..255。");
+                if (DynamicOffset < 1 || DynamicOffset > 255) errors.Add("偏差必须为1..255。");
+                break;
+            default: errors.Add("分割方式无效。"); break;
+        }
         return errors;
     }
 }
@@ -102,17 +180,41 @@ public sealed class ThresholdVisionRegionNodeModel : AnalyzeVisionFrameNodeModel
 public sealed class ThresholdVisionRegionNodeHandler : WorkflowSideEffectFreeNodeHandler<ThresholdVisionRegionNodeModel>
 {
     /// <inheritdoc />
-    protected override IEnumerable<WorkflowRuntimeCapabilityRequirement> GetRequiredCapabilities(ThresholdVisionRegionNodeModel node) =>
-        new[] { WorkflowRuntimeCapabilityRequirement.Require<IRegionProcessor>() };
+    protected override IEnumerable<WorkflowRuntimeCapabilityRequirement> GetRequiredCapabilities(ThresholdVisionRegionNodeModel node) => node.Mode switch
+    {
+        EVisionThresholdMode.Auto => new[] { WorkflowRuntimeCapabilityRequirement.Require<IRegionProcessor>(), WorkflowRuntimeCapabilityRequirement.Require<IImageHistogramProvider>() },
+        EVisionThresholdMode.Dynamic => new[] { WorkflowRuntimeCapabilityRequirement.Require<IRegionDynamicThreshold>() },
+        _ => new[] { WorkflowRuntimeCapabilityRequirement.Require<IRegionProcessor>() }
+    };
 
     /// <inheritdoc/>
     protected override ValueTask<NodeExecutionResult> ExecuteAsync(ThresholdVisionRegionNodeModel node, IWorkflowNodeExecutionContext context, CancellationToken cancellationToken)
     {
         var frame = context.ResolveInput(node.Frame) ?? throw new InvalidOperationException("输入帧为空。");
         var range = node.ResolveRange(frame, context, cancellationToken); var coordinates = range.Coordinates;
-        var result = WorkflowVisionAlgorithmInvocation.Invoke(context, node.Algorithm, "opencv.region",
-            (IRegionProcessor algorithm) => algorithm.Threshold(frame, range.Bounds, node.MinimumGray, node.MaximumGray,
-                range.Region, cancellationToken), cancellationToken) ?? throw new InvalidOperationException("分割返回空结果。");
+        RegionAnalysisResult result;
+        if (node.Mode == EVisionThresholdMode.Dynamic)
+            result = WorkflowVisionAlgorithmInvocation.Invoke(context, "dynamic", node.DynamicAlgorithm, "opencv.dynamic-threshold",
+                (IRegionDynamicThreshold algorithm) => algorithm.Threshold(frame, range.Bounds, node.DynamicRadius, node.DynamicOffset, node.DynamicPolarity,
+                    range.Region, cancellationToken), cancellationToken) ?? throw new InvalidOperationException("动态阈值返回空结果。");
+        else
+        {
+            int minimum = node.MinimumGray, maximum = node.MaximumGray;
+            if (node.Mode == EVisionThresholdMode.Auto)
+            {
+                var histogram = WorkflowVisionAlgorithmInvocation.Invoke(context, "histogram", node.HistogramAlgorithm, "opencv.histogram",
+                    (IImageHistogramProvider algorithm) => algorithm.Compute(frame.Image, range.Bounds, range.Region, cancellationToken), cancellationToken)
+                    ?? throw new InvalidOperationException("直方图返回空结果。");
+                int threshold = histogram.Threshold(node.AutoMethod);
+                (minimum, maximum) = node.AutoSelect == EVisionAutoThresholdSelect.Dark ? (0, threshold) : (threshold + 1, 255);
+            }
+            // 范围内没有像素或亮类为空时阈值区间为空，直接给出空Region。
+            result = minimum > maximum || minimum < 0
+                ? new RegionAnalysisResult(frame.FrameId, frame.Image.Info.Width, frame.Image.Info.Height, new RegionGeometry(Array.Empty<RegionRun>()))
+                : WorkflowVisionAlgorithmInvocation.Invoke(context, node.Algorithm, "opencv.region",
+                    (IRegionProcessor algorithm) => algorithm.Threshold(frame, range.Bounds, minimum, maximum, range.Region, cancellationToken), cancellationToken)
+                    ?? throw new InvalidOperationException("分割返回空结果。");
+        }
         result.ValidateFrame(frame);
         if (coordinates is not null) result = result.InCoordinates(coordinates);
         var projection = WorkflowVisionFrameScope.Stage(context, frame, result);

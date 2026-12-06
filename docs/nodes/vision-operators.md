@@ -13,7 +13,7 @@
 
 2026-10-02独立几何及坐标包提供9节点：本帧坐标构建（自带坐标系定义）、点生成/选择、点和直线转换、生成直线、点点/点线/线线距离。模板仅是坐标来源之一，卡尺/Blob/拟合可接入同一几何链路。图像获取已融合为AcquireFrame：内置20＋独立12，共32种注册类型，工具箱隐藏四种兼容取图类型后展示28种；见[取图说明](new-vision-file-pipeline.md#acquisition-入口与图像来源)、[几何测量](vision-geometry-measurement.md)和[业务坐标](vision-coordinate-systems.md)。下文早期数量和验证数字保留为历史记录。
 
-算子扩展时增加了8个节点，`WorkflowImageRuntimePluginModule` 目前共注册20个节点。算法属于独立DP.Vision；其中15个算法节点已按节点配置选择引擎，运行前统一准备。两个示例从插件包发现实现，编译期不引用具体引擎。相机现场工作按用户安排延期，不阻塞这些算子。默认选择、配置归属及部署方式见[算法插件文档](../../../DP.Vision/ALGORITHM_PLUGINS.md)。
+算子扩展时增加了8个节点，`WorkflowImageRuntimePluginModule` 目前共注册22个节点。算法属于独立DP.Vision；其中17个算法节点已按节点配置选择引擎，运行前统一准备。两个示例从插件包发现实现，编译期不引用具体引擎。相机现场工作按用户安排延期，不阻塞这些算子。默认选择、配置归属及部署方式见[算法插件文档](../../../DP.Vision/ALGORITHM_PLUGINS.md)。
 
 | NodeType | 标准输出 | 已实现语义 |
 |---|---|---|
@@ -21,7 +21,9 @@
 | Vision.PreprocessImage | ImageFrame | 灰度、反相、Gaussian、中值、固定增益/偏置、显式Gray16→Gray8 |
 | Vision.TransformImage | ImageFrame | “图像几何变换”：摆正/裁剪（中心、方向可绑定模板定位结果，按放大倍数截取固定尺寸并转正）、整图旋转、整图缩放、极坐标展开（圆心/半径可绑定找圆，列为角度、行为半径，顺时针为正）；双线性/最近邻插值，图外填充灰度；输出新帧 |
 | Vision.CombineImages | ImageFrame | “图像运算”：两幅同尺寸灰度图相加、相减、差的绝对值、相乘、取小、取大，结果 = 运算值×比例+偏置后饱和到0..255；图像B必须绑定；输出新帧 |
-| Vision.ThresholdRegion | RegionAnalysisResult | 0..255灰度闭区间分割，原图矩形及精确ROI/绑定掩码交集 |
+| Vision.ThresholdRegion | RegionAnalysisResult | 分割方式三选一：固定区间（0..255灰度闭区间）；自动阈值（范围∩掩码内的直方图用最大类间方差或三角法求阈值 t，取暗类 ≤ t 或亮类 > t，阈值规则与引擎无关）；动态阈值（与 (2r+1)² 窗口平均灰度比较，亮于/暗于/偏离背景至少“偏差”，光照不均也能找点状缺陷）。原图矩形及精确ROI/绑定掩码交集；旧配方默认固定区间 |
+| Vision.FilterImage | ImageFrame | “频带滤波”：(低通σ平滑 − 高通σ平滑)×增益+偏置。只设低通σ为平滑；只设高通σ（偏置128）为去背景/去光照不均；两者都设为带通。大σ由引擎近似（误差≤2灰度级），16MP σ=50 约 40 ms；输出新帧 |
+| Vision.FlatFieldCorrect | ImageFrame | “平场校正”：白参考图（均匀空场）＋可选暗参考图，按 (g−暗)×min(增益上限, 目标/(白−暗)) 消除暗角和照明不均；参考图首次执行时读取制作模型，文件不变时复用（按路径、修改时间缓存）；输出新帧 |
 | Vision.MorphRegion | RegionAnalysisResult | 膨胀、腐蚀、开闭、填孔；方形/离散椭圆/十字核 |
 | Vision.SelectBlobs | BlobAnalysisResult | 面积、栅格圆度、面积矩长短轴比筛选；可按面积/质心X/质心Y/圆度排序，`First`为排序首个；保留精确Region |
 | Vision.JudgeDefects | VisionDefectJudgement | “缺陷判定”：连通域或缺陷集合转成统一缺陷（可测平均灰度与对比度），按等级表（严重的在前；最小面积/长度/宽度/对比度/分数，允许个数，允许总面积）判定；合格走 OK，不合格或无法判定走 NG，执行错误走失败出口 |
