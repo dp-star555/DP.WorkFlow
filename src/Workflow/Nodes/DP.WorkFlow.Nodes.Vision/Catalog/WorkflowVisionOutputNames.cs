@@ -211,8 +211,17 @@ public static class WorkflowVisionOutputNames
         ["LaplacianVariance"] = "拉普拉斯方差", ["Tenengrad"] = "Tenengrad值"
     };
 
+    private static readonly IReadOnlyDictionary<string, string> DeepNames = new Dictionary<string, string>(Names, StringComparer.Ordinal)
+    {
+        ["Status"] = "状态", ["ReasonCode"] = "原因", ["Label"] = "类别", ["Score"] = "分数", ["MinimumScore"] = "最低分数", ["Classes"] = "各类别",
+        ["Detections"] = "目标", ["Count"] = "目标数", ["X"] = "左上X", ["Y"] = "左上Y", ["Center"] = "中心", ["Box"] = "目标框",
+        ["Segments"] = "各类别区域", ["Area"] = "面积(像素)"
+    };
+
     private static readonly Lazy<bool> Registered = new(() =>
     {
+        foreach (var type in new[] { typeof(DeepClassificationResult), typeof(DeepClassScore), typeof(DeepDetectionResult), typeof(DeepDetection), typeof(DeepSegmentationResult), typeof(DeepSegment) })
+            WorkflowOutputDisplayNames.Register(type, DeepNames);
         foreach (var type in new[] { typeof(ImageQualityResult), typeof(SharpnessResult) })
             WorkflowOutputDisplayNames.Register(type, QualityNames);
         foreach (var type in new[] { typeof(ColorJudgeResult), typeof(ColorCandidate), typeof(LabColor), typeof(HsvColor) })
