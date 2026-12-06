@@ -13,7 +13,7 @@
 
 2026-10-02独立几何及坐标包提供9节点：本帧坐标构建（自带坐标系定义）、点生成/选择、点和直线转换、生成直线、点点/点线/线线距离。模板仅是坐标来源之一，卡尺/Blob/拟合可接入同一几何链路。图像获取已融合为AcquireFrame：内置20＋独立12，共32种注册类型，工具箱隐藏四种兼容取图类型后展示28种；见[取图说明](new-vision-file-pipeline.md#acquisition-入口与图像来源)、[几何测量](vision-geometry-measurement.md)和[业务坐标](vision-coordinate-systems.md)。下文早期数量和验证数字保留为历史记录。
 
-算子扩展时增加了8个节点，`WorkflowImageRuntimePluginModule` 目前共注册27个节点。算法属于独立DP.Vision；其中21个算法节点已按节点配置选择引擎，运行前统一准备。两个示例从插件包发现实现，编译期不引用具体引擎。相机现场工作按用户安排延期，不阻塞这些算子。默认选择、配置归属及部署方式见[算法插件文档](../../../DP.Vision/ALGORITHM_PLUGINS.md)。
+算子扩展时增加了8个节点，`WorkflowImageRuntimePluginModule` 目前共注册29个节点。算法属于独立DP.Vision；其中23个算法节点已按节点配置选择引擎，运行前统一准备。两个示例从插件包发现实现，编译期不引用具体引擎。相机现场工作按用户安排延期，不阻塞这些算子。默认选择、配置归属及部署方式见[算法插件文档](../../../DP.Vision/ALGORITHM_PLUGINS.md)。
 
 | NodeType | 标准输出 | 已实现语义 |
 |---|---|---|
@@ -28,6 +28,8 @@
 | Vision.ComputeAlignment | VisionAlignmentResult | “对位计算”：绑定“求解仿射标定”结果（需含旋转中心），当前与目标特征（单点+角度，或两点）都按图像坐标输入并经标定映射到机械坐标，输出XYθ补偿（先绕旋转中心转再平移）、两点距离差（可设上限）以及可选的UVW/XXY各轴位移；θ轴反向可选 |
 | Vision.ExtractContours | ContourExtractionResult | “亚像素轮廓”：范围（矩形∩区域）内按边缘强度（3×3 Sobel |Gx|+|Gy|）滞后阈值提取边缘，连成有序亚像素轮廓（原图坐标，闭合标记），短轮廓按最少点数丢弃；输出轮廓列表、数量、总长度 |
 | Vision.GradeBarcode | WorkflowVisionBarcodeGradeFact | 一维码等级（ISO/IEC 15416 相对等级）：框选一个码，输出总等级、各参数和“合格”（不低于最低等级且内容符合期望）；读不到或多码不合格。默认 `opencv.barcode-grade`，可选 `halcon.barcode-grade`。读一维码内容用“读取条码”选 `opencv.barcode` |
+| Vision.ClassifyTemplates | TemplateClassificationResult | 模板分类：“类别”按模板顺序写类别名（同名即同一类别的多个模板），每个模板在算法属性里选模板清单；各模板分别匹配，有模板达到最小分数且领先第二名“最小分差”的类别胜出，否则 no_match / ambiguous。所有模板须用同一个匹配实现（OpenCV 或 HALCON） |
+| Vision.VerifyCharacters | WorkflowVisionCharacterVerificationFact | 字符验证（OCV）：轴对齐矩形框一行字，给出期望文本（可绑定）和参考字形文件夹（A.png、U+0061.png），经文字质量组合（分割 + 配对 + 单字比较）逐字比较缺墨/多墨，输出逐字状态与合格。分割和单字比较目前只有 OpenCV 实现 |
 | Vision.MorphRegion | RegionAnalysisResult | 膨胀、腐蚀、开闭、填孔；方形/离散椭圆/十字核 |
 | Vision.SelectBlobs | BlobAnalysisResult | 面积、栅格圆度、面积矩长短轴比筛选；可按面积/质心X/质心Y/圆度排序，`First`为排序首个；保留精确Region |
 | Vision.InspectVariation | VisionDefectSet | “差异模型检测”：良品图文件夹（1张=单张金样，允许偏差取8邻域最大差；≥2张=逐像素均值和标准差）建模，按 max(绝对容差, 相对容差×偏差) 判定偏亮/偏暗，8连通分块、最小面积过滤后转统一缺陷（类别“偏亮”/“偏暗”，可测对比度），接“缺陷判定”。良品图与检测图须同样对齐、同尺寸（会动的产品先摆正）；模型按文件清单缓存 |
