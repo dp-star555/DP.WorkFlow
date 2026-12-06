@@ -115,7 +115,7 @@ public sealed class WorkflowNodeResultPageTests
 
         WorkflowNodeResultPageModel.AddOutput(items, result);
 
-        Assert.Equal(new[] { "是否找到", "匹配分数", "中心X", "中心Y", "角度(°)", "缩放", "参考点X", "参考点Y", "参考方向(°)", "摘要" }, items.Select(item => item.Name));
+        Assert.Equal(new[] { "是否找到", "匹配分数", "中心X", "中心Y", "角度(°)", "缩放", "参考点X", "参考点Y", "参考方向(°)", "数量", "全部匹配", "摘要" }, items.Select(item => item.Name));
         Assert.Equal("90", items.Single(item => item.Name == "角度(°)").Value);
     }
 

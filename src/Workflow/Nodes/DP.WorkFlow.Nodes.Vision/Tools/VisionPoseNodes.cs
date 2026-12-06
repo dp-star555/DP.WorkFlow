@@ -84,15 +84,21 @@ public sealed class LocateVisionTemplatePoseNodeModel : AnalyzeVisionFrameNodeMo
     /// <summary>保守工作量预算。</summary>
     [WorkflowProperty("比较预算", "最多20亿；OpenCV约束像素比较量，HALCON约束候选ROI验证量。超限失败，不截断候选。", Category = "搜索")]
     public long MaximumWork { get; set; } = 200000000;
-    /// <summary>原生搜索最多返回的候选数。</summary>
-    [WorkflowProperty("最大候选数", "1..1024。HALCON按分数从高到低最多返回这么多个候选，再逐个检查模板是否完整落在搜索区域内；调小可减少搜索耗时和内存。OpenCV逐位置比较，不使用此参数。", Category = "搜索")]
+    /// <summary>搜索内部保留的候选数。</summary>
+    [WorkflowProperty("最大候选数", "1..1024，只影响搜索耗时和召回，不决定输出个数（内部取它与最大匹配数中较大者）。HALCON为原生返回数，逐个检查模板是否完整落在搜索区域内；OpenCV金字塔为顶层保留数；OpenCV平方差逐位置比较，不使用此参数。", Category = "搜索")]
     public int MaximumCandidates { get; set; } = 32;
+    /// <summary>最多输出的匹配个数。</summary>
+    [WorkflowProperty("最大匹配数", "1..1024，默认1。大于1时输出“全部匹配”，第一个为最佳，与中心、角度等单个结果相同；各引擎用同一条重叠和分数规则筛选。", Category = "搜索")]
+    public int MaximumMatches { get; set; } = 1;
+    /// <summary>两个匹配允许的最大重叠比例。</summary>
+    [WorkflowProperty("最大重叠", "0..1，默认0.5：两个匹配框（按位姿旋转的模板矩形）重叠面积超过较小框的这个比例时只保留分数高的。目标紧挨着时调大，误把同一目标报多次时调小。", Category = "搜索")]
+    public double MaximumOverlap { get; set; } = .5;
     internal TemplatePoseOptions Options(VisionCoordinateSystem? parent = null)
     {
         double rotation = parent == null ? 0 : Math.Atan2(Math.Sin(parent.RotationRadians), Math.Cos(parent.RotationRadians));
         double scale = parent?.SimilarityScale ?? 1;
         return new(MinimumAngleRadians + rotation, MaximumAngleRadians + rotation, MinimumScale * scale, MaximumScale * scale,
-            MinimumScore, MaximumWork, AngleStepRadians, ScaleStep * scale, MaximumCandidates);
+            MinimumScore, MaximumWork, AngleStepRadians, ScaleStep * scale, MaximumCandidates, MaximumMatches, MaximumOverlap);
     }
     /// <summary>制作界面沿用运行搜索区间、采样步长和比较预算。</summary>
     public TemplatePoseOptions OptionsForPreview(VisionCoordinateSystem? parent = null) => Options(parent);
@@ -134,7 +140,7 @@ public sealed class LocateVisionTemplatePoseNodeHandler : WorkflowSideEffectFree
             (ITemplatePoseLocator algorithm) => algorithm.Locate(frame, template, range.Bounds, node.Options(range.Coordinates), cancellationToken, range.Region), cancellationToken)
             ?? throw new InvalidOperationException("姿态定位返回空结果。");
         if (result.TemplateFrameId != template.FrameId) throw new InvalidOperationException("定位模板身份不一致。");
-        if (result.Transform is { } pose && (pose.TemplateWidth != template.Image.Info.Width || pose.TemplateHeight != template.Image.Info.Height))
+        if (result.Matches.Any(m => m.Transform.TemplateWidth != template.Image.Info.Width || m.Transform.TemplateHeight != template.Image.Info.Height))
             throw new InvalidOperationException("定位变换的模板尺寸不一致。");
         var projection = WorkflowVisionFrameScope.Stage(context, frame, result);
         return Polyfill.FromResult(NodeExecutionResult.Continue(output: result, projection: projection));
