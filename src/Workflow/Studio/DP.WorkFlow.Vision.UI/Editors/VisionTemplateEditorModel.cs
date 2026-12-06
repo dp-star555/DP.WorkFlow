@@ -298,7 +298,13 @@ public sealed partial class VisionTemplateEditorModel : IDisposable
         if (ShowMask && (trial ? _trialMask : PreviewMask(frame)) is { } mask)
             layers.Add(new CanvasLayer("effective-mask", ELayerKind.Annotation,
                 new[] { new Visual("effective-mask", mask, 0x4022DD88, $"{(trial ? "测试" : "模板")}有效掩膜：{mask.AreaPixels}像素") }, -10, name: "有效掩膜"));
-        if (trial && _trial?.Transform is { } p) visuals.Add(new Visual("trial", new RectangleGeometry(p.Center, p.TemplateWidth * p.Scale, p.TemplateHeight * p.Scale, p.AngleRadians), 0xFF33BBFF, "试匹配"));
+        if (trial && _trial != null)
+            foreach (var match in _trial.Matches)
+            {
+                var p = match.Transform;
+                visuals.Add(new Visual(match.Index == 0 ? "trial" : $"trial-{match.Index}", new RectangleGeometry(p.Center, p.TemplateWidth * p.Scale, p.TemplateHeight * p.Scale, p.AngleRadians),
+                    0xFF33BBFF, _trial.Count > 1 ? $"试匹配 #{match.Index} · 分数 {match.Score:F5}" : "试匹配"));
+            }
         if (!trial)
         {
             if (BuildVerificationResult is { Transform: { } verified } result && result.FrameId == frame.FrameId)

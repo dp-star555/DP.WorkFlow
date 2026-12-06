@@ -41,6 +41,8 @@ public static class WorkflowVisionOutputNames
         ["ModelGeometry"] = "模型轮廓",
         ["Bounds"] = "外接矩形",
         ["Count"] = "数量",
+        ["Matches"] = "全部匹配",
+        ["Index"] = "序号",
         ["Blobs"] = "Blob 列表",
         ["MeasuredCentroids"] = "质心",
         ["LocatedCentroids"] = "质心(双坐标)",
@@ -162,7 +164,7 @@ public static class WorkflowVisionOutputNames
         foreach (var type in new[]
         {
             typeof(ImageFrame), typeof(BlobAnalysisResult), typeof(BlobObservation), typeof(BlobShapeFeatures), typeof(ColorAnalysisResult),
-            typeof(TemplatePoseResult), typeof(AffineCalibration), typeof(Coordinate2D),
+            typeof(TemplatePoseResult), typeof(TemplatePoseMatch), typeof(AffineCalibration), typeof(Coordinate2D),
             typeof(RegionAnalysisResult), typeof(CaliperResult), typeof(VisionCaliperMeasurement), typeof(VisionCaliperEdge), typeof(VisionCaliperEdgePair), typeof(VisionFindLineResult), typeof(VisionFindCircleResult), typeof(VisionFindRectangleResult), typeof(VisionMeasureGroupResult), typeof(VisionMeasureItemResult), typeof(VisionCaliperScan), typeof(VisionFoundEdgePair), typeof(RobustCircleResult), typeof(RobustLineResult), typeof(VisionPoint), typeof(VisionLine),
             typeof(GeometricDistanceResult), typeof(VisionCoordinateSystemResult), typeof(VisionCoordinateDefinition), typeof(VisionDisplayItem)
         })

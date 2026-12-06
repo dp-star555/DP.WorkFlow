@@ -63,6 +63,6 @@ public sealed partial class VisionTemplateEditorModel
     public void ResetTrial() { _trial = null; _trialMask = null; _trialSearchSummary = ""; _trialFrame?.Dispose(); _trialFrame = null; _failure = null; }
     /// <summary>测试结果的分数、位置、角度和尺度。</summary>
     public string TestSummary => _trial == null ? "生成模型后选择测试图像，再进行试匹配。"
-        : _trial.Transform is { } pose ? $"分数 {_trial.Score:F5} · 位置 ({pose.Center.X:F2}, {pose.Center.Y:F2})\n角度 {pose.AngleRadians * 180 / Math.PI:F2}° · 尺度 {pose.Scale:F4}"
+        : _trial.Transform is { } pose ? (_trial.Count > 1 ? $"找到 {_trial.Count} 个 · 最佳" : "") + $"分数 {_trial.Score:F5} · 位置 ({pose.Center.X:F2}, {pose.Center.Y:F2})\n角度 {pose.AngleRadians * 180 / Math.PI:F2}° · 尺度 {pose.Scale:F4}"
         : $"分数 {_trial.Score:F5}；搜索完成，但没有达到阈值的目标。";
 }

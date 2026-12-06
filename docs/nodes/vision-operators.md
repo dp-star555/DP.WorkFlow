@@ -28,7 +28,7 @@
 | Vision.FindCircle | VisionFindCircleResult | 期望圆周上排布N把径向卡尺（由内向外/由外向内，可只扫圆弧），鲁棒拟合圆；输出圆心、半径、直径、边缘点 |
 | Vision.FindRectangle | VisionFindRectangleResult | 期望矩形（可旋转）四边各排布N把卡尺，垂直于边扫描（由内向外/由外向内），每边鲁棒拟合直线（忽略点数按边计），相邻边求交；输出四个角点、中心、宽高、角度、最大直角偏差、各边直线及各边找线结果。某条边内点不足或相邻边接近平行时失败并指明哪条边/哪个角 |
 | Vision.MeasureGroup | VisionMeasureGroupResult | “测量组”：同一张图、同一坐标系下多个找线/找圆/找矩形测量项；每项产出与对应单节点相同的结果。下游按 `Items.<测量项标识>.成员` 绑定（设计器显示为“项名 · 成员”），失败策略为全部必须成功或允许部分失败 |
-| Vision.LocateTemplatePose | TemplatePoseResult | “模板定位”：显式角度／尺度区间，都固定时即平移定位；OpenCV按步长采样，HALCON资源模型原生范围搜索；单个最佳姿态 |
+| Vision.LocateTemplatePose | TemplatePoseResult | “模板定位”：显式角度／尺度区间，都固定时即平移定位；OpenCV按步长采样，HALCON资源模型原生范围搜索；“最大匹配数”大于1时输出“全部匹配”（按分数降序，第一个与中心/角度等单个成员相同），“最大重叠”控制同一目标不重复计入，两个引擎用同一条筛选规则 |
 
 卡尺、圆弧卡尺和找线/找圆/找矩形的取点、拟合与结果类型由 DP.Vision 工具层（`DP.Vision.Tools`）提供，节点只负责搜索ROI、坐标系换算、参数校验和算法槽位；所以这些结果类型的命名空间是 `DP.Vision.Tools`。
 
