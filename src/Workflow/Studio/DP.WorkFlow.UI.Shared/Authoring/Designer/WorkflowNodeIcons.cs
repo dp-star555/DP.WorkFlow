@@ -162,14 +162,16 @@ public static class WorkflowNodeIcons
         ("text", "M5 7V5h14v2M12 5v14M9 19h6"),
         ("calibration", "M4 4h16v16H4zM12 4v16M4 12h16" + Circle(12, 12, 2.5)),
         ("tag", "M4 12V5h7l9 9-7 7z" + Circle(8, 9, 1.3)),
-        ("color", Circle(12, 12, 8) + "M12 4v16M4.7 8.5l14.6 7M4.7 15.5l14.6-7")
+        ("color", Circle(12, 12, 8) + "M12 4v16M4.7 8.5l14.6 7M4.7 15.5l14.6-7"),
+        ("verdict", "M5 5h14v14H5zM8.5 12.5l2.5 2.5 4.5-5.5"),
+        ("record", "M6 3h9l4 4v14H6zM15 3v4h4M9 11h7M9 15h7M9 19h4")
     };
 
     private static IEnumerable<(string Category, string Key)> BuiltInCategories() => new[]
     {
         ("1.Base", "play"),
         ("2.Function/判断", "decision"), ("2.Function/执行", "bolt"), ("2.Function/等待", "hourglass"),
-        ("2.Function/脚本", "code"), ("2.Function/转换", "convert"),
+        ("2.Function/脚本", "code"), ("2.Function/转换", "convert"), ("2.Function/数据", "record"),
         ("3.Control/信号", "signal"), ("3.Control/流程控制", "split"), ("3.Control/队列", "queue"), ("Control", "layers"),
         ("4.Motion/Axis", "axis"), ("4.Motion/CodeReader", "barcode"), ("4.Motion/IO", "plug"), ("4.Motion/Pneumatic", "cylinder"),
         ("8.Process/ProductFlow", "box"), ("8.Process/WaferRobot", "robot"), ("8.Process/异常恢复", "warning"),

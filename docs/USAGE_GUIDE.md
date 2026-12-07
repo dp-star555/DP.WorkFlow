@@ -295,6 +295,10 @@ context.PublicDataCenter.Signals.Write("MachineReady", true);
 | Decision | 条件来源、`FunctionKey` 或 `Condition` | `True` / `False` |
 | ValueCompare | 左右输入、比较操作和容差 | `True` / `False` |
 | StringCompare | 左右输入、Ordinal 比较或 Like | `True` / `False` |
+| ResultJudge（结果判定） | 判定表（数值范围/为真/为假/文本相等/非空）+ 判定值1..8 绑定，全部或任一合格 | `OK` / `NG` |
+| Switch（多分支） | 输入值、匹配方式（文本/数值/区间/通配符）、分支“出口=值1\|值2” | 每个分支一个出口 + `Default` |
+| FormatText（文本格式化） | 模板 `{0:F3}`…`{7}`、`{date:yyyyMMdd}`，参数1..8 绑定，InvariantCulture | `Success` |
+| WriteCsv（数据记录） | 文件路径（可含 `{date:…}`）、列名、记录时间、小数位，值1..8 绑定；UTF-8 BOM，新文件写表头 | `Success`，可选 `Failed` |
 | WaitFunction | `FunctionKey`、超时和轮询间隔 | `Success` / `Timeout` |
 | Delay | 延迟时间 | `Success` |
 | Loop | 循环配置 | `Loop` / `Completed` |
