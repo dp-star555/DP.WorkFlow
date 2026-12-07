@@ -28,15 +28,18 @@
 | Vision.AverageImages | ImageFrame | “多帧平均”：同一静止画面的 2..8 帧（同尺寸 Gray8，输入图像与图像2必须绑定，图像3..8可选）逐像素平均，结果四舍五入（.5 向上），噪声约降为 1/√N；输出新帧。默认 `opencv.average`，可选 `halcon.average` |
 | Vision.FlatFieldCorrect | ImageFrame | “平场校正”：白参考图（均匀空场）＋可选暗参考图，按 (g−暗)×min(增益上限, 目标/(白−暗)) 消除暗角和照明不均；参考图首次执行时读取制作模型，文件不变时复用（按路径、修改时间缓存）；输出新帧 |
 | Vision.UndistortImage | ImageFrame | “图像去畸变”：相机参数（11个数：宽 高 fx fy cx cy k1 k2 p1 p2 k3）直接填写，或给标定板图像文件夹（棋盘格/圆点阵，≥3张找得到板的图）由节点标定，误差超过上限报错；标定结果按文件清单缓存；焦距缩放、插值、边界灰度可选；输出新帧，之后再接N点标定做像素→毫米 |
-| Vision.ComputeAlignment | VisionAlignmentResult | “对位计算”：绑定“求解仿射标定”结果（需含旋转中心），当前与目标特征（单点+角度，或两点）都按图像坐标输入并经标定映射到机械坐标，输出XYθ补偿（先绕旋转中心转再平移）、两点距离差（可设上限）以及可选的UVW/XXY各轴位移；θ轴反向可选 |
+| Vision.ComputeAlignment | VisionAlignmentResult | “对位计算”：绑定“标定（像素→世界）”或“求解仿射标定”结果（需含旋转中心），当前与目标特征（单点+角度，或两点）都按图像坐标输入并经标定映射到机械坐标，输出XYθ补偿（先绕旋转中心转再平移）、两点距离差（可设上限）以及可选的UVW/XXY各轴位移；θ轴反向可选 |
+| Vision.Calibrate | VisionCalibration | “标定（像素→世界）”：一台相机的原图像素标到一个世界/机械坐标（名称、单位、相机标识、适用图像尺寸都随结果走）。模型相似（≥2点，允许镜像）/仿射（≥3）/透视（≥4），由 opencv/halcon/托管 IPointCalibrator 求解；点来自表格、“标定点采集”写的点文件（文件变了自动重标）或输入图像中的标定板（板面毫米坐标，相机与尺寸取自图像）；可填镜头参数在点上去畸变（不重采样整图）；旋转轨迹点（≥3）求旋转中心供对位；可设 RMS 上限 |
+| Vision.CollectCalibrationPoint | WorkflowCalibrationCollectResult | “标定点采集”：每执行一次往点文件追加“P,图像X,图像Y,世界X,世界Y”或旋转轨迹点“R,图像X,图像Y”，配合循环/运动/定位做九点标定；“清空后写入”为真时开始新一轮；相对路径按程序目录 |
+| Vision.MapToWorld | VisionWorldMapResult | “映射到世界坐标”：用标定把数值（X、Y、角度）、点、直线（两端点、长度、方向）或本帧坐标系（原点和 +X 方向）换成世界坐标；角度从图像顺时针换成世界“+X 转向 +Y”；绑定输入图像时检查尺寸、相机身份和几何是否来自这张图 |
 | Vision.ExtractContours | ContourExtractionResult | “亚像素轮廓”：范围（矩形∩区域）内按边缘强度（3×3 Sobel |Gx|+|Gy|）滞后阈值提取边缘，连成有序亚像素轮廓（原图坐标，闭合标记），短轮廓按最少点数丢弃；输出轮廓列表、数量、总长度 |
 | Vision.GradeBarcode | WorkflowVisionBarcodeGradeFact | 一维码等级（ISO/IEC 15416 相对等级）：框选一个码，输出总等级、各参数和“合格”（不低于最低等级且内容符合期望）；读不到或多码不合格。默认 `opencv.barcode-grade`，可选 `halcon.barcode-grade`。读一维码内容用“读取条码”选 `opencv.barcode` |
 | Vision.JudgeColor | ColorJudgeResult | “颜色判定”：范围内 RGB 均值换算 Lab，与“参考颜色”（名称=R,G,B;…，从同一相机同一光源的良品取样）比色差（ΔE2000 或 ΔE76），最近且不超过最大色差者为结果颜色（OK），否则 no_match（NG）；输出颜色、色差、Lab、HSV 和各参考色差。默认 `opencv.color`，可选 `halcon.color`、`managed.color` |
 | Vision.CheckImageQuality | ImageQualityResult | “成像质量”：范围内平均灰度、标准差、过曝/欠曝比例（直方图），可选清晰度（拉普拉斯方差、Tenengrad，Gray8）；限值取平凡值（0、255、100%）表示不判，超限 NG 并列出原因。清晰度只在同一场景下可比，先在清晰样图上读数再设下限。默认 `opencv.histogram` + `opencv.sharpness` |
 | Vision.ClassifyTemplates | TemplateClassificationResult | 模板分类：“类别”按模板顺序写类别名（同名即同一类别的多个模板），每个模板在算法属性里选模板清单；各模板分别匹配，有模板达到最小分数且领先第二名“最小分差”的类别胜出，否则 no_match / ambiguous。所有模板须用同一个匹配实现（OpenCV 或 HALCON；新增模板默认 OpenCV 金字塔形状匹配 `opencv.template-shape-model`） |
-| Vision.VerifyCharacters | WorkflowVisionCharacterVerificationFact | 字符验证（OCV）：轴对齐矩形框一行字，给出期望文本（可绑定）和参考字形文件夹（A.png、U+0061.png），经文字质量组合（分割 + 配对 + 单字比较）逐字比较缺墨/多墨，输出逐字状态与合格。分割和单字比较目前只有 OpenCV 实现 |
-| Vision.DeepClassify | DeepClassificationResult | “深度学习分类”：矩形范围送入分类网络（ONNX），输出最高类别、分数和各类别分数；最高分低于“最低分数”记为未完成（low_score）。模型文件、输入尺寸、缩放（拉伸/等比填充）、通道（RGB/BGR/灰度）、像素比例、均值、标准差按模型填写；Softmax 用于原始分数输出。默认 `onnx.dl-network`，可选 `opencv.dl-network`、`halcon.dl-network`（HALCON 需深度学习许可） |
-| Vision.DeepDetect | DeepDetectionResult | “深度学习检测”：YOLOv8 输出格式（[1,4+C,N] 或 [1,N,4+C]），每框取最高类别，置信度过滤后逐类 NMS，框坐标换回原图；默认 640×640 等比填充，“类别名”必填（决定类别数） |
+| Vision.VerifyCharacters | WorkflowVisionCharacterVerificationFact | 字符验证（OCV）：矩形框一行字（可画一个可旋转矩形并跟随定位，摆正裁出后验证，字符框换回原图），给出期望文本（可绑定）和参考字形文件夹（A.png、U+0061.png），经文字质量组合（分割 + 配对 + 单字比较）逐字比较缺墨/多墨，输出逐字状态与合格。分割和单字比较目前只有 OpenCV 实现 |
+| Vision.DeepClassify | DeepClassificationResult | “深度学习分类”：矩形范围送入分类网络（ONNX），输出最高类别、分数和各类别分数；最高分低于“最低分数”记为未完成（low_score）。模型文件、输入尺寸、缩放（拉伸/等比填充）、通道（RGB/BGR/灰度）、像素比例、均值、标准差按模型填写；Softmax 用于原始分数输出。默认 `onnx.dl-network`，可选 `opencv.dl-network`、`halcon.dl-network`（HALCON 需深度学习许可）；可画一个可旋转矩形并跟随定位：按原图像素间距摆正裁出后送网络，检测框（含方向）换回原图 |
+| Vision.DeepDetect | DeepDetectionResult | “深度学习检测”：YOLOv8 输出格式（[1,4+C,N] 或 [1,N,4+C]），每框取最高类别，置信度过滤后逐类 NMS，框坐标换回原图；默认 640×640 等比填充，“类别名”必填（决定类别数）；可画一个可旋转矩形并跟随定位：按原图像素间距摆正裁出后送网络，检测框（含方向）换回原图 |
 | Vision.DeepSegment | DeepSegmentationResult | “深度学习分割”：输出 [1,C,h,w]，类别0为背景（单通道输出按 logit>0），每个前景类别给出原图坐标的精确区域（与范围∩掩码取交集），可接连通域/缺陷判定 |
 | Vision.MorphRegion | RegionAnalysisResult | 膨胀、腐蚀、开闭、填孔；方形/离散椭圆/十字核 |
 | Vision.SelectBlobs | BlobAnalysisResult | 面积、栅格圆度、面积矩长短轴比筛选；可按面积/质心X/质心Y/圆度排序，`First`为排序首个；保留精确Region |

@@ -66,7 +66,7 @@ public sealed class NewVisionCompletionTests
             new() { SourceX = 1, SourceY = 0, TargetX = 12, TargetY = 20 },
             new() { SourceX = 0, SourceY = 1, TargetX = 10, TargetY = 23 }
         } };
-        var map = new MapVisionCoordinateNodeModel { Id = "map", Calibration = WorkflowInput<AffineCalibration>.FromBinding(new("solve", "$")),
+        var map = new MapVisionCoordinateNodeModel { Id = "map", Calibration = WorkflowInput<IPlaneTransform>.FromBinding(new("solve", "$")),
             X = WorkflowInput<double>.FromLiteral(2), Y = WorkflowInput<double>.FromLiteral(3) };
         var document = Document(solve, map);
         var nodes = new WorkflowNodeCatalog().RegisterImageNodes(); var store = new WorkflowDocumentJsonStore(nodes);

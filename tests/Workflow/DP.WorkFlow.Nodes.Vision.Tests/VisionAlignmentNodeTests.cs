@@ -17,7 +17,7 @@ public sealed class VisionAlignmentNodeTests
 
     private static ComputeVisionAlignmentNodeModel Node(EVisionAlignmentMode mode) => new()
     {
-        Id = "align", Mode = mode, Calibration = WorkflowInput<AffineCalibration>.FromBinding(new WorkflowBindingKey("solve", "$")),
+        Id = "align", Mode = mode, Calibration = WorkflowInput<IPlaneTransform>.FromBinding(new WorkflowBindingKey("solve", "$")),
         X1 = V(220), Y1 = V(310), Angle = V(4), X2 = V(820), Y2 = V(330),
         TargetX1 = V(200), TargetY1 = V(300), TargetAngle = V(1.5), TargetX2 = V(800), TargetY2 = V(300)
     };
