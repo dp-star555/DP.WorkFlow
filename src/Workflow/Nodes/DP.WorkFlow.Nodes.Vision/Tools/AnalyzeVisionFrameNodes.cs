@@ -4,7 +4,7 @@ using DP.Vision.Algorithms;
 namespace DP.WorkFlow;
 
 /// <summary>新版分析节点的强类型帧输入与显式矩形范围配置；不持有活动ROI编辑器。</summary>
-public abstract class AnalyzeVisionFrameNodeModel : WorkflowNodeModel, IWorkflowNodeConfigurationValidator, IWorkflowNodeDocumentConfigurationValidator
+public abstract partial class AnalyzeVisionFrameNodeModel : WorkflowNodeModel, IWorkflowNodeConfigurationValidator, IWorkflowNodeDocumentConfigurationValidator
 {
     /// <summary>上游帧绑定；禁止把运行图像作为Literal序列化到配置。</summary>
     [WorkflowProperty("输入图像", "绑定新版文件读取节点的ImageFrame标准输出。", Category = "输入")]

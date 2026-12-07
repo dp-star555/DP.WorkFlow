@@ -9,6 +9,38 @@ namespace DP.WorkFlow;
 [WorkflowOutputPorts(WorkflowPorts.Success, FailurePort = true)]
 public sealed class MeasureVisionCaliperNodeModel : AnalyzeVisionFrameNodeModel, IWorkflowVisionAlgorithmNode
 {
+    /// <inheritdoc/>
+    public override bool UsesLocalDistances => true;
+    /// <inheritdoc/>
+    public override Action? PrepareCoordinateRemap(VisionLocalRemap remap)
+    {
+        double ratio = remap.Ratio;
+        if (Shape == EVisionCaliperShape.Arc)
+        {
+            // 在原图表达中校验圆弧采样带，避免换算后才发现参数无效。
+            var imageCenter = remap.ToImage(CenterX, CenterY);
+            _ = new VisionArcCaliperOptions(new PointD(imageCenter.X, imageCenter.Y), Radius * remap.FromScale, StartAngle + (remap.From is null ? 0 : remap.From.RotationRadians * 180 / Math.PI), SweepAngle,
+                HalfWidth, MinimumGradient, Polarity, MinimumSeparation * remap.FromScale, BandSampleStep * remap.FromScale);
+            var center = remap.Map(CenterX, CenterY);
+            double rotation = remap.RotationDeltaDegrees;
+            return () =>
+            {
+                CenterX = center.X; CenterY = center.Y; Radius *= ratio; StartAngle += rotation;
+                MinimumSeparation *= ratio; BandSampleStep *= ratio; ScanStep *= ratio; MinimumPairWidth *= ratio; MaximumPairWidth *= ratio;
+            };
+        }
+        // 在原图表达中校验采样带，避免换算后才发现参数无效。
+        var imageStart = remap.ToImage(StartX, StartY); var imageEnd = remap.ToImage(EndX, EndY);
+        _ = new CaliperOptions(new PointD(imageStart.X, imageStart.Y), new PointD(imageEnd.X, imageEnd.Y), HalfWidth, MinimumGradient,
+            Polarity, MinimumSeparation * remap.FromScale, BandSampleStep * remap.FromScale);
+        var start = remap.Map(StartX, StartY); var end = remap.Map(EndX, EndY);
+        return () =>
+        {
+            StartX = start.X; StartY = start.Y; EndX = end.X; EndY = end.Y;
+            MinimumSeparation *= ratio; BandSampleStep *= ratio; ScanStep *= ratio; MinimumPairWidth *= ratio; MaximumPairWidth *= ratio;
+        };
+    }
+
     /// <summary>节点专属实现选择；旧配方缺字段时保持原实现。</summary>
     [System.ComponentModel.Browsable(false)]
     public VisionAlgorithmSelection Algorithm { get; set; } = new() { ImplementationId = "managed.caliper" };
@@ -179,6 +211,15 @@ public sealed class MeasureVisionCaliperNodeHandler : WorkflowSideEffectFreeNode
 [WorkflowOutputPorts(WorkflowPorts.Success, FailurePort = true)]
 public sealed class FitVisionRobustLineNodeModel : AnalyzeVisionFrameNodeModel, IWorkflowVisionAlgorithmNode
 {
+    /// <inheritdoc/>
+    public override bool UsesLocalDistances => true;
+    /// <inheritdoc/>
+    public override Action? PrepareCoordinateRemap(VisionLocalRemap remap)
+    {
+        var ratio = remap.Ratio;
+        return () => DistanceThreshold *= ratio;
+    }
+
     /// <summary>节点专属实现选择；旧配方缺字段时保持原实现。</summary>
     [System.ComponentModel.Browsable(false)]
     public VisionAlgorithmSelection Algorithm { get; set; } = new() { ImplementationId = "managed.robust-line" };

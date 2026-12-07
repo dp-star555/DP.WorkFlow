@@ -79,14 +79,8 @@ public sealed partial class VisionFrameEditorPageModel
     /// “卡尺”下拉的可选布局：卡尺测量可在线/扇环之间切换；找线、找圆、找矩形各自固定一种布局；
     /// 测量组列出全部布局并显示选中项的布局（新增项在“测量项”列表里按类型添加）；没有卡尺的节点为空（隐藏下拉）。
     /// </summary>
-    public IReadOnlyList<VisionCaliperLayoutChoice> CaliperLayouts => MeasureGroup is not null ? VisionCaliperLayoutChoice.All : Caliper switch
-    {
-        VisionCaliperGizmo => new[] { VisionCaliperLayoutChoice.Line, VisionCaliperLayoutChoice.Annulus },
-        VisionFindShapeGizmo when _node is FindVisionCircleNodeModel => new[] { VisionCaliperLayoutChoice.Annulus },
-        VisionFindShapeGizmo when _node is FindVisionRectangleNodeModel => new[] { VisionCaliperLayoutChoice.Rectangle },
-        VisionFindShapeGizmo => new[] { VisionCaliperLayoutChoice.Line },
-        _ => Array.Empty<VisionCaliperLayoutChoice>()
-    };
+    public IReadOnlyList<VisionCaliperLayoutChoice> CaliperLayouts => MeasureGroup is not null ? VisionCaliperLayoutChoice.All
+        : Caliper?.Layouts ?? Array.Empty<VisionCaliperLayoutChoice>();
 
     /// <summary>当前卡尺布局；没有卡尺时为空。</summary>
     public VisionCaliperLayoutChoice? CaliperLayout => MeasureGroup is { } group
@@ -97,19 +91,16 @@ public sealed partial class VisionFrameEditorPageModel
             EVisionMeasureKind.Rectangle => VisionCaliperLayoutChoice.Rectangle,
             _ => null
         }
-        : Caliper is VisionCaliperGizmo caliper
-        ? caliper.Shape == EVisionCaliperShape.Arc ? VisionCaliperLayoutChoice.Annulus : VisionCaliperLayoutChoice.Line
-        : CaliperLayouts.FirstOrDefault();
+        : Caliper?.Layout;
 
     /// <summary>卡尺下拉是否可以切换（只有卡尺测量节点可以）。</summary>
-    public bool CanSwitchCaliperLayout => Caliper is VisionCaliperGizmo && MeasureGroup is null;
+    public bool CanSwitchCaliperLayout => Caliper is { CanSwitchLayout: true } && MeasureGroup is null;
 
     /// <summary>切换卡尺布局（只有卡尺测量节点可切换），保持在图上的位置；变化时返回 true 并通知参数页。</summary>
     /// <param name="layout">目标布局。</param>
     public bool SetCaliperLayout(EVisionCaliperLayout layout)
     {
-        if (Caliper is not VisionCaliperGizmo caliper || layout == EVisionCaliperLayout.Rectangle) return false;
-        if (!caliper.SetShape(layout == EVisionCaliperLayout.Annulus ? EVisionCaliperShape.Arc : EVisionCaliperShape.Line)) return false;
+        if (MeasureGroup is not null || Caliper is not { CanSwitchLayout: true } caliper || !caliper.SetLayout(layout)) return false;
         NotifyConfigurationChanged(); InvalidatePreview();
         return true;
     }

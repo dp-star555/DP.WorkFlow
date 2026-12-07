@@ -70,6 +70,12 @@ public sealed partial class VisionFrameEditorPageModel : IWorkflowNodeEditorProp
         NotifyConfigurationChanged();
     }
 
+    // 测量组默认选中第一个有形状的测量项，画布编辑器随之切换。
+    private void InitializeMeasureGroup()
+    {
+        if (MeasureGroup is { } group && group.Items.FirstOrDefault(i => i.Shape is not null) is { } first) SelectMeasureItemCore(first.Id);
+    }
+
     private void SelectMeasureItemCore(string? id)
     {
         var group = (MeasureVisionGroupNodeModel)_node;

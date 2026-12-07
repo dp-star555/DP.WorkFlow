@@ -83,18 +83,12 @@ public sealed partial class VisionFrameEditorPageModel : IDisposable, IWorkflowN
     {
         IsTemplateEditor = templateEditorOnly; _runner = runner;
         _configurationChanged = configurationChanged;
-        if (!templateEditorOnly && node is MeasureVisionCaliperNodeModel caliper) Caliper = new VisionCaliperGizmo(caliper);
-        if (!templateEditorOnly && node is FindVisionShapeNodeModel find) Caliper = new VisionFindShapeGizmo(find);
         _node = node ?? throw new ArgumentNullException(nameof(node)); _frames = frames; _reader = reader;
-        if (!templateEditorOnly && node is MeasureVisionGroupNodeModel group && group.Items.FirstOrDefault(i => i.Shape is not null) is { } first)
-            SelectMeasureItemCore(first.Id);
+        // 专用图上编辑器由注册表按节点给出，本页面不认识具体节点。
+        if (!templateEditorOnly) Caliper = VisionCanvasGizmos.Create(node);
+        InitializeMeasureGroup();
         Editor = new RoiEditor();
-        if (node is AnalyzeVisionFrameNodeModel { Coordinates: not null }) { /* 等待同帧定位后显示局部ROI，不在原图上误画局部数值。 */ }
-        else if (node is AnalyzeVisionFrameNodeModel { Regions.Count: > 0 } regionNode)
-            Editor.Load(new RoiDocument(regionNode.Regions.Select(r => EditableRoi(regionNode, r, r.ToGeometry()))));
-        else if (node is AnalyzeVisionFrameNodeModel { FullImage: false } analysis && analysis.Width > 0 && analysis.Height > 0)
-            Editor.Load(new RoiDocument(new[] { new RoiDefinition("bounds",
-                new RectangleGeometry(new PointD(analysis.X + analysis.Width / 2d, analysis.Y + analysis.Height / 2d), analysis.Width, analysis.Height), ERoiConstraint.AxisAligned) }));
+        LoadEditorFromNode();
         Editor.DocumentChanged += OnDocumentChanged;
         if (enableTemplateEditing && node is IWorkflowVisionTemplateNode templateNode)
             Template = new VisionTemplateEditorModel(templateNode, templates, () =>
@@ -103,11 +97,22 @@ public sealed partial class VisionFrameEditorPageModel : IDisposable, IWorkflowN
     /// <summary>模板节点的制作草稿，其他节点为空。</summary>
     public VisionTemplateEditorModel? Template { get; }
 
-    /// <summary>节点ROI转为编辑定义；找圆的期望圆保持正圆约束，拖动时不会变成椭圆。</summary>
+    // 按节点当前配置装入ROI编辑器：绑定坐标系时等待同帧定位后再显示局部ROI，不在原图上误画局部数值。
+    private void LoadEditorFromNode()
+    {
+        if (_node is AnalyzeVisionFrameNodeModel { Coordinates: not null }) return;
+        if (_node is AnalyzeVisionFrameNodeModel { Regions.Count: > 0 } regionNode)
+            Editor.Load(new RoiDocument(regionNode.Regions.Select(r => EditableRoi(regionNode, r, r.ToGeometry()))));
+        else if (_node is AnalyzeVisionFrameNodeModel { FullImage: false } analysis && analysis.Width > 0 && analysis.Height > 0)
+            Editor.Load(new RoiDocument(new[] { new RoiDefinition("bounds",
+                new RectangleGeometry(new PointD(analysis.X + analysis.Width / 2d, analysis.Y + analysis.Height / 2d), analysis.Width, analysis.Height), ERoiConstraint.AxisAligned) }));
+    }
+
+    /// <summary>节点ROI转为编辑定义；声明保持正圆的节点（如找圆的期望圆）拖动时不会变成椭圆。</summary>
     private static RoiDefinition EditableRoi(AnalyzeVisionFrameNodeModel node, WorkflowVisionRoi roi, Geometry shape)
     {
         var purpose = roi.Exclude ? ERoiPurpose.Exclude : ERoiPurpose.Include;
-        return node is FindVisionCircleNodeModel && shape is EllipseGeometry e && Math.Abs(e.RadiusX - e.RadiusY) <= 1e-6 * Math.Max(e.RadiusX, e.RadiusY)
+        return node.KeepsCircularRegions && shape is EllipseGeometry e && Math.Abs(e.RadiusX - e.RadiusY) <= 1e-6 * Math.Max(e.RadiusX, e.RadiusY)
             ? new RoiDefinition(roi.Id, shape, purpose, roi.Enabled, ERoiConstraint.Circle)
             : new RoiDefinition(roi.Id, shape, purpose, roi.Enabled);
     }
@@ -170,7 +175,7 @@ public sealed partial class VisionFrameEditorPageModel : IDisposable, IWorkflowN
             var parent = node.Coordinates == null ? null : CaptureCoordinates(node.Coordinates, frame);
             using var mask = node.Mask.Binding is { IsPublicData: false } binding ? _frames?.Capture(binding.NodeId) : null;
             var range = node.ResolvePreviewRange(frame, parent, mask?.Facts as RegionAnalysisResult);
-            var options = ((LocateVisionTemplatePoseNodeModel)_node).OptionsForPreview(parent);
+            var options = ((IWorkflowVisionTemplateNode)_node).OptionsForPreview(parent);
             return Template?.SearchIssue(range.Bounds, options) ?? "";
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { return ex.Message; }
@@ -199,8 +204,8 @@ public sealed partial class VisionFrameEditorPageModel : IDisposable, IWorkflowN
         var definition = Template!.BuiltDefinition ?? throw new InvalidOperationException("请先生成模型。");
         var bounds = roiSelfTest ? new PixelBounds(definition.X, definition.Y, definition.Width, definition.Height)
             : new PixelBounds(0, 0, frame.Image.Info.Width, frame.Image.Info.Height);
-        var pose = (LocateVisionTemplatePoseNodeModel)_node;
-        var options = roiSelfTest ? new TemplatePoseOptions(0d, 0d, 1d, 1d, pose.MinimumScore, pose.MaximumWork, maximumCandidates: pose.MaximumCandidates) : pose.OptionsForPreview();
+        var pose = (IWorkflowVisionTemplateNode)_node;
+        var options = roiSelfTest ? pose.SelfTestOptions() : pose.OptionsForPreview();
         return (bounds, options);
     }
     /// <summary>隔离节点当前保存的模板清单引用。</summary>
@@ -217,7 +222,7 @@ public sealed partial class VisionFrameEditorPageModel : IDisposable, IWorkflowN
         var parent = node.Coordinates == null ? null : CaptureCoordinates(node.Coordinates, frame);
         using var maskPreview = node.Mask.Binding is { IsPublicData: false } maskBinding ? _frames?.Capture(maskBinding.NodeId) : null;
         var range = node.ResolvePreviewRange(frame, parent, maskPreview?.Facts as RegionAnalysisResult);
-        var options = ((LocateVisionTemplatePoseNodeModel)_node).OptionsForPreview(parent);
+        var options = ((IWorkflowVisionTemplateNode)_node).OptionsForPreview(parent);
         await template.TryMatchAsync(frame, range.Bounds, options, range.Region);
     }
     /// <summary>共享ROI编辑器，原图坐标。</summary>
@@ -225,7 +230,7 @@ public sealed partial class VisionFrameEditorPageModel : IDisposable, IWorkflowN
     /// <summary>是否可以修改测量范围。</summary>
     public bool CanEdit => SupportsRegions || _node is AnalyzeVisionFrameNodeModel { RangeCapability: EWorkflowVisionRange.Rectangle };
     /// <summary>根据节点范围能力启用完整面积形状及包含/排除，不维护节点类型白名单；找线/找圆由专用图上编辑器编辑搜索范围。</summary>
-    public bool SupportsRegions => IsTemplateEditor || _node is AnalyzeVisionFrameNodeModel { RangeCapability: EWorkflowVisionRange.Region } and not FindVisionShapeNodeModel;
+    public bool SupportsRegions => IsTemplateEditor || _node is AnalyzeVisionFrameNodeModel { RangeCapability: EWorkflowVisionRange.Region, HasDedicatedRangeEditor: false };
     /// <summary>
     /// “区域类型”下拉框的工具。模板制作样图（画布编辑模板制作区域，结果存为ROI文档）可用全部面积形状及画笔/橡皮；
     /// 节点范围只能保存矩形、椭圆和多边形，有面积范围能力时为选择、矩形、旋转矩形、椭圆、多边形，只支持矩形时为选择和矩形。
@@ -316,7 +321,7 @@ public sealed partial class VisionFrameEditorPageModel : IDisposable, IWorkflowN
             }
             string id = _node.Id;
             if (view == 0 && _node is AnalyzeVisionFrameNodeModel a && a.Frame.Binding is { IsPublicData: false } input) id = input.NodeId;
-            if (view == 2 && _node is LocateVisionTemplatePoseNodeModel p && p.Template.Binding is { IsPublicData: false } poseTemplate) id = poseTemplate.NodeId;
+            if (view == 2 && _node is IWorkflowVisionTemplateNode p && p.TemplateImage.Binding is { IsPublicData: false } poseTemplate) id = poseTemplate.NodeId;
             using var current = view == 3 ? null : _frames?.Capture(id);
             // 本窗口运行的结果在下一次流程运行之前代替“结果图像”；选了文件来源时输入图像为手动图像。
             var trial = view == 1 && _trial is { } t && t.BaseSequence == current?.Sequence ? t : null;
@@ -326,24 +331,17 @@ public sealed partial class VisionFrameEditorPageModel : IDisposable, IWorkflowN
             {
                 RememberShown(null, null);
                 CoordinateEditingReady = false;
-                if (_node is FindVisionShapeNodeModel)
-                    Status = "还没有图像：先运行一次流程取图，再在图上调整搜索范围；新建节点已带默认搜索范围，取到图像后自动居中。";
+                if (_node is AnalyzeVisionFrameNodeModel { NoImageHint: { } hint })
+                    Status = hint;
                 return null;
             }
-            // 新建的找线/找圆带占位搜索范围：首次拿到图像时按图像尺寸居中，并同步到ROI编辑器和参数页。
-            if (view is 0 or 1 && _node is FindVisionShapeNodeModel placeholder
-                && placeholder.FitPlaceholderSearchRoi(frame.Image.Info.Width, frame.Image.Info.Height))
+            // 新建节点的占位范围（如找线/找圆的搜索范围、测量组的测量项）：首次拿到图像时由节点按图像尺寸修正，并同步到ROI编辑器和参数页。
+            if (view is 0 or 1 && !IsTemplateEditor && _node is AnalyzeVisionFrameNodeModel placeholder
+                && placeholder.FitPlaceholderRange(frame.Image.Info.Width, frame.Image.Info.Height))
             {
                 _loading = true;
-                try { Editor.Cancel(); Editor.Load(new RoiDocument(placeholder.Regions.Select(r => EditableRoi(placeholder, r, r.ToGeometry())))); }
+                try { Editor.Cancel(); Editor.Load(new RoiDocument(Array.Empty<RoiDefinition>())); LoadEditorFromNode(); }
                 finally { _loading = false; }
-                _lastKey = null;
-                _configurationChanged?.Invoke();
-            }
-            // 测量组：未绑定坐标系时，新建测量项的占位搜索范围按首张图像居中。
-            if (view is 0 or 1 && MeasureGroup is { Coordinates: null } placeholders
-                && placeholders.Items.Select(i => i.Shape?.FitPlaceholderSearchRoi(frame.Image.Info.Width, frame.Image.Info.Height) == true).ToArray().Any(changed => changed))
-            {
                 _lastKey = null;
                 _configurationChanged?.Invoke();
             }
@@ -365,14 +363,14 @@ public sealed partial class VisionFrameEditorPageModel : IDisposable, IWorkflowN
             // 显示预算不是算法结果裁剪；大结果明确拒绝显示并保留完整运行事实。
             var layers = new List<CanvasLayer>();
             string maskStatus = "";
-            if (ShowMask && analysis?.RangeCapability == EWorkflowVisionRange.Region && analysis is not FindVisionShapeNodeModel && ShowsEditableOverlays(view))
+            if (ShowMask && analysis?.RangeCapability == EWorkflowVisionRange.Region && !analysis.HasDedicatedRangeEditor && ShowsEditableOverlays(view))
             {
                 try
                 {
                     // 手动图像有独立帧身份，绑定区域仍严格检查同帧；不把旧掩膜绘制到新图。
                     var range = analysis.ResolvePreviewRange(frame, analysis.Coordinates is null ? null : _displayCoordinates, maskPreview?.Facts as RegionAnalysisResult);
                     var effective = range.ToRegion();
-                    if (!analysis.FullImage || analysis.Regions.Count > 0 || analysis.Mask.Binding is not null || analysis is CreateVisionRegionNodeModel)
+                    if (!analysis.FullImage || analysis.Regions.Count > 0 || analysis.Mask.Binding is not null || analysis.AlwaysShowsEffectiveMask)
                         layers.Add(new CanvasLayer("effective-mask", ELayerKind.Annotation,
                             new[] { new Visual("effective-mask", effective, 0x4022DD88, $"有效掩膜：{effective.AreaPixels}像素") }, -10, name: "有效掩膜"));
                     maskStatus = $" 有效掩膜 {effective.AreaPixels}像素；包含并集减排除，再与上游掩膜和矩形范围取交集。";

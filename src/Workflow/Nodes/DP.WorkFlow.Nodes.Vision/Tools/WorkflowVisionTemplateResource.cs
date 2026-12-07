@@ -30,6 +30,13 @@ public interface IWorkflowVisionTemplateNode
     VisionTemplateDefinition? TemplateReferenceDefinition { get; set; }
     /// <summary>制作时记录的样图内容身份，仅用于编辑重建与来源追踪。</summary>
     string TemplateSourceHash { get; set; }
+    /// <summary>运行时绑定的模板图像输入（不使用模板资源时）。</summary>
+    WorkflowInput<ImageFrame> TemplateImage { get; }
+    /// <summary>图像页试匹配使用的选项（与运行一致）。</summary>
+    /// <param name="parent">父坐标系，可为空。</param>
+    TemplatePoseOptions OptionsForPreview(VisionCoordinateSystem? parent = null);
+    /// <summary>模板制作区域自检（在样图原位置匹配）使用的选项：不旋转不缩放，其余与运行一致。</summary>
+    TemplatePoseOptions SelfTestOptions();
 }
 
 /// <summary>共同模型调用，运行前已捕获资源和租约。</summary>

@@ -28,6 +28,13 @@
 
 只在通用部分表达不了交互时加：图上拖动的几何参数（卡尺、搜索范围）、需要制作资源的流程（模板、差异模型训练）、多子项编辑（测量组）。专用部分通过 `IVisionCanvasGizmo`、页面提供器或渲染器的左侧分页贡献，不改统一窗口。
 
+通用图像页（`VisionFrameEditorPageModel`）不按节点类型判断，只读两类声明：
+
+- **图上编辑器**：`VisionCanvasGizmos.Register(node => ...)` 按节点给出 `IVisionCanvasGizmo`（内置：卡尺测量、找线/找圆/找矩形）。编辑器自己声明“卡尺”下拉的布局（`Layouts`、`Layout`、`CanSwitchLayout`、`SetLayout`）。
+- **节点声明**（`AnalyzeVisionFrameNodeModel` 上的可覆盖成员）：`HasDedicatedRangeEditor`（范围由专用编辑器编辑，不用通用ROI工具和掩膜预览）、`AlwaysShowsEffectiveMask`、`KeepsCircularRegions`、`NoImageHint`、`FitPlaceholderRange`（首张图修正占位范围）、`UsesLocalDistances` 与 `PrepareCoordinateRemap`（换绑坐标系时换算自有的端点/长度/角度，先校验后写入）。模板节点通过 `IWorkflowVisionTemplateNode`（`TemplateImage`、`OptionsForPreview`、`SelfTestOptions`）。
+
+新节点需要不同的编辑行为时覆盖这些成员或注册编辑器，不改通用页面。仍保留在页面里的专用部分只有测量组（多子项列表 + 子项编辑器切换，`VisionMeasureGroupEditing` 分部）和模板制作（`Template` 草稿，按 `IWorkflowVisionTemplateNode` 启用）。
+
 ## 第二版（已做）
 
 - **结果表格**：点列头排序（数值按大小，再点切换升降序，“#”列保留原序号便于对照图上标签）；结果里有多个实例列表时可切换；导出 CSV（UTF-8 带 BOM，Excel 直接打开）。

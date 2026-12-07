@@ -44,6 +44,15 @@ public sealed class VisionFindShapeGizmo : IVisionCanvasGizmo
     public VisionCoordinateSystem? Coordinates { get => _coordinates; set => _coordinates = value; }
 
     /// <inheritdoc/>
+    public IReadOnlyList<VisionCaliperLayoutChoice> Layouts => [Layout!];
+    /// <inheritdoc/>
+    public VisionCaliperLayoutChoice? Layout => IsCircle ? VisionCaliperLayoutChoice.Annulus : IsRectangle ? VisionCaliperLayoutChoice.Rectangle : VisionCaliperLayoutChoice.Line;
+    /// <inheritdoc/>
+    public bool CanSwitchLayout => false;
+    /// <inheritdoc/>
+    public bool SetLayout(EVisionCaliperLayout layout) => false;
+
+    /// <inheritdoc/>
     public bool IsEditable => Roi is not null && (!Bound || Similarity is not null);
 
     /// <inheritdoc/>

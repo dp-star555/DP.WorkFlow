@@ -11,6 +11,25 @@ namespace DP.WorkFlow;
 /// </summary>
 public abstract class FindVisionShapeNodeModel : AnalyzeVisionFrameNodeModel, IWorkflowVisionAlgorithmNode
 {
+    /// <inheritdoc/>
+    public override bool HasDedicatedRangeEditor => true;
+    /// <inheritdoc/>
+    public override bool UsesLocalDistances => true;
+    /// <inheritdoc/>
+    public override string? NoImageHint => "还没有图像：先运行一次流程取图，再在图上调整搜索范围；新建节点已带默认搜索范围，取到图像后自动居中。";
+    /// <inheritdoc/>
+    public override bool FitPlaceholderRange(int imageWidth, int imageHeight) => FitPlaceholderSearchRoi(imageWidth, imageHeight);
+    /// <inheritdoc/>
+    public override Action? PrepareCoordinateRemap(VisionLocalRemap remap) => () => ScaleLocal(remap);
+
+    /// <summary>换算卡尺与拟合的长度参数；搜索ROI随 Regions 由调用方换算。派生类追加自己的长度和角度参数。</summary>
+    /// <param name="remap">换算规则。</param>
+    protected internal virtual void ScaleLocal(VisionLocalRemap remap)
+    {
+        var ratio = remap.Ratio;
+        BandSampleStep *= ratio; MinimumSeparation *= ratio; DistanceThreshold *= ratio; MinimumPairWidth *= ratio; MaximumPairWidth *= ratio;
+    }
+
     /// <summary>卡尺实现选择。</summary>
     [Browsable(false)]
     public VisionAlgorithmSelection CaliperAlgorithm { get; set; } = new() { ImplementationId = "managed.caliper" };
@@ -224,6 +243,16 @@ public sealed class FindVisionLineNodeModel : FindVisionShapeNodeModel
 [WorkflowOutputPorts(WorkflowPorts.Success, FailurePort = true)]
 public sealed class FindVisionCircleNodeModel : FindVisionShapeNodeModel
 {
+    /// <inheritdoc/>
+    public override bool KeepsCircularRegions => true;
+    /// <inheritdoc/>
+    protected internal override void ScaleLocal(VisionLocalRemap remap)
+    {
+        base.ScaleLocal(remap);
+        SearchLength *= remap.Ratio;
+        StartAngle += remap.RotationDeltaDegrees;
+    }
+
     private const string CircleMessage = "请在图像页绘制一个圆形ROI作为期望圆（只能有一个，宽高相等，且不能是排除ROI）。";
     /// <summary>新建时带一个占位期望圆，首次拿到图像时自动居中。</summary>
     public FindVisionCircleNodeModel() => Regions = new() { PlaceholderRoi() };
@@ -294,6 +323,9 @@ public sealed class FindVisionCircleNodeModel : FindVisionShapeNodeModel
 [WorkflowOutputPorts(WorkflowPorts.Success, FailurePort = true)]
 public sealed class FindVisionRectangleNodeModel : FindVisionShapeNodeModel
 {
+    /// <inheritdoc/>
+    protected internal override void ScaleLocal(VisionLocalRemap remap) { base.ScaleLocal(remap); SearchLength *= remap.Ratio; }
+
     private const string BoxMessage = "请在图像页绘制一个矩形ROI作为期望矩形（可旋转；只能有一个，且不能是排除ROI）。";
     /// <summary>四条边的名称，与卡尺、结果中各边的顺序一致（顺时针，图像Y向下）。</summary>
     public static IReadOnlyList<string> SideNames => VisionFindRectangleResult.SideNames;

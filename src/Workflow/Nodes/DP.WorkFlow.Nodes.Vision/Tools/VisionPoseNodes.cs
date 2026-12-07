@@ -103,6 +103,10 @@ public sealed class LocateVisionTemplatePoseNodeModel : AnalyzeVisionFrameNodeMo
     /// <summary>制作界面沿用运行搜索区间、采样步长和比较预算。</summary>
     public TemplatePoseOptions OptionsForPreview(VisionCoordinateSystem? parent = null) => Options(parent);
     /// <inheritdoc/>
+    public TemplatePoseOptions SelfTestOptions() => new(0d, 0d, 1d, 1d, MinimumScore, MaximumWork, maximumCandidates: MaximumCandidates);
+    /// <inheritdoc/>
+    WorkflowInput<ImageFrame> IWorkflowVisionTemplateNode.TemplateImage => Template;
+    /// <inheritdoc/>
     public override IReadOnlyList<string> ValidateConfiguration()
     {
         var errors = base.ValidateConfiguration().ToList();
