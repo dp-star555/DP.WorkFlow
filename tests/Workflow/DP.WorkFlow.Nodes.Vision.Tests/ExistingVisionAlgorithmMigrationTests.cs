@@ -39,6 +39,20 @@ public sealed class ExistingVisionAlgorithmMigrationTests
     }
 
     [Fact]
+    public void NewTemplatePoseNode_DefaultsToPyramidShape_OldRecipeKeepsSquaredDifference()
+    {
+        var catalog = new WorkflowNodeCatalog().RegisterImageNodes();
+        var node = (LocateVisionTemplatePoseNodeModel)catalog.GetOrThrow("Vision.LocateTemplatePose").Factory(); node.Id = "operator";
+        Assert.Equal("opencv.template-pose-shape", node.Algorithm.ImplementationId);
+        Assert.Equal("opencv.template-shape-model", node.ModelAlgorithm.ImplementationId);
+        var store = new WorkflowDocumentJsonStore(catalog);
+        var kept = (LocateVisionTemplatePoseNodeModel)Assert.Single(store.Deserialize(store.Serialize(Document(node))).Document.Nodes).Node;
+        Assert.Equal("opencv.template-pose-shape", kept.Algorithm.ImplementationId);
+        Assert.Equal("opencv.template-shape-model", new ClassifyVisionTemplatesNodeModel { Labels = "a" }.Templates[0].Model.ImplementationId);
+        Assert.Equal("opencv.template-pose", new LocateVisionTemplatePoseNodeModel().Algorithm.ImplementationId); // 直接构造/旧配方保持兼容默认
+    }
+
+    [Fact]
     public async Task FileAndColorNodes_ChoosePerNodeEngines_WithoutGlobalAlgorithms()
     {
         using var folder = new TemporaryFolder();

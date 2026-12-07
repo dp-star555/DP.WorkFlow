@@ -6,8 +6,10 @@ namespace DP.WorkFlow;
 /// <summary>按角度及尺度区间搜索模板，输出中心、角度、缩放和参考点；角度和尺度区间都固定时即平移定位。坐标系由“构建本帧坐标系”生成。</summary>
 [WorkflowNode("Vision.LocateTemplatePose", DisplayName = "模板定位", Category = WorkflowVisionCategories.Location, OutputType = typeof(DP.Vision.Algorithms.TemplatePoseResult))]
 [WorkflowOutputPorts(WorkflowPorts.Success, FailurePort = true)]
-public sealed class LocateVisionTemplatePoseNodeModel : AnalyzeVisionFrameNodeModel, IWorkflowVisionAlgorithmNode, IWorkflowVisionTemplateNode
+public sealed class LocateVisionTemplatePoseNodeModel : AnalyzeVisionFrameNodeModel, IWorkflowVisionAlgorithmNode, IWorkflowVisionTemplateNode, IWorkflowNewNodeDefaults
 {
+    /// <summary>新建节点的推荐实现：金字塔形状匹配，5MP/16MP 整图大角度范围几十毫秒。</summary>
+    internal const string RecommendedAlgorithm = "opencv.template-pose-shape", RecommendedModel = "opencv.template-shape-model";
     /// <summary>选择动态模板图像绑定或已发布模型资源。</summary>
     [WorkflowProperty("模板来源", "资源模式使用已发布模板，图像绑定保留动态模板。", Category = "模板")]
     public EWorkflowVisionTemplateSource TemplateSource { get; set; }
@@ -44,9 +46,16 @@ public sealed class LocateVisionTemplatePoseNodeModel : AnalyzeVisionFrameNodeMo
     /// <summary>尺度区间不是1至1时需要尺度搜索。</summary>
     [System.ComponentModel.Browsable(false), System.Text.Json.Serialization.JsonIgnore]
     public bool RequiresScale => Math.Abs(MinimumScale - 1) > 1e-9 || Math.Abs(MaximumScale - 1) > 1e-9;
-    /// <summary>动态模板图像模式的节点专属实现选择。</summary>
+    /// <summary>动态模板图像模式的节点专属实现选择；初始值是旧配方缺字段时的原实现，设计器新建节点改用推荐实现。</summary>
     [System.ComponentModel.Browsable(false)]
     public VisionAlgorithmSelection Algorithm { get; set; } = new() { ImplementationId = "opencv.template-pose" };
+
+    /// <summary>设计器新建：两种模板来源都默认金字塔形状匹配（旧的逐像素平方差在整图大范围上是秒级并超预算）。</summary>
+    void IWorkflowNewNodeDefaults.ApplyNewNodeDefaults()
+    {
+        Algorithm = new() { ImplementationId = RecommendedAlgorithm };
+        ModelAlgorithm = new() { ImplementationId = RecommendedModel };
+    }
 
     /// <inheritdoc/>
     public IReadOnlyList<WorkflowVisionAlgorithmSlot> GetAlgorithmSlots() => TemplateSource == EWorkflowVisionTemplateSource.Resource

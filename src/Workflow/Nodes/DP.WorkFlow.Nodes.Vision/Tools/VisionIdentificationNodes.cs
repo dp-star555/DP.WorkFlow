@@ -21,7 +21,7 @@ public sealed class WorkflowVisionTemplateClass
 [WorkflowOutputPorts(WorkflowPorts.Success, FailurePort = true)]
 public sealed class ClassifyVisionTemplatesNodeModel : AnalyzeVisionFrameNodeModel, IWorkflowVisionAlgorithmNode
 {
-    internal const string DefaultModel = "opencv.template-pose-model";
+    internal const string DefaultModel = "opencv.template-shape-model";
 
     /// <summary>各模板（与“类别”一一对应），每个模板的实现和清单在算法属性里设置。</summary>
     [Browsable(false)]
