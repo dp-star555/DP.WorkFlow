@@ -52,7 +52,9 @@ public sealed partial class WorkflowPropertyPanel : UserControl
         };
         Controls.Add(_modernGrid);
         Controls.Add(_advanced);
+        Controls.Add(_modifiedOnly);
         _modernGrid.BringToFront();
+        _modifiedOnly.CheckedChanged += (_, _) => Rebuild();
         _advanced.Checked = s_showAdvanced;
         _advanced.CheckedChanged += (_, _) => { if (s_showAdvanced == _advanced.Checked) return; s_showAdvanced = _advanced.Checked; Rebuild(); };
         _modernGrid.ValidationFailed += (_, eventArgs) => EditError?.Invoke(this, eventArgs.Exception.Message);
@@ -219,6 +221,9 @@ public sealed partial class WorkflowPropertyPanel : UserControl
             _advanced.Visible = advanced > 0;
             _advanced.Text = $"显示高级参数（{advanced}）";
             if (_advanced.Checked != s_showAdvanced) _advanced.Checked = s_showAdvanced;
+            int modified = _model.Entries.Count(entry => entry.IsModified);
+            _modifiedOnly.Visible = modified > 0 || _modifiedOnly.Checked;
+            _modifiedOnly.Text = $"只看已修改（{modified}）";
             var schemaKey = CreateModernSchemaKey();
             if (_modernAdapter is null)
             {
@@ -269,8 +274,13 @@ public sealed partial class WorkflowPropertyPanel : UserControl
     private static bool s_showAdvanced;
     private readonly ModernUI.WinForms.ModernCheckbox _advanced = new() { Text = "显示高级参数", Dock = DockStyle.Top, Height = 30, Visible = false, Theme = WorkflowWinFormsTheme.Modern };
 
+    // “只看已修改”：只列出与新建节点取值不同的参数，便于对照调过哪些参数。
+    private readonly ModernUI.WinForms.ModernCheckbox _modifiedOnly = new() { Text = "只看已修改", Dock = DockStyle.Top, Height = 30, Visible = false, Theme = WorkflowWinFormsTheme.Modern };
+
     private bool IsModernPropertyVisible(WorkflowPropertyEntry entry) =>
-        (!HideScriptProperty || entry.Name != nameof(IWorkflowScriptNode.Script)) && (!entry.IsAdvanced || s_showAdvanced);
+        (!HideScriptProperty || entry.Name != nameof(IWorkflowScriptNode.Script))
+        && (!entry.IsAdvanced || s_showAdvanced || _modifiedOnly.Checked && entry.IsModified)
+        && (!_modifiedOnly.Checked || entry.IsModified);
 
     private string CreateModernSchemaKey() => (_model!.SelectedNode?.Id ?? string.Empty) + "\u001d" + string.Join("\u001f", _model.Entries
         .Where(IsModernPropertyVisible)
@@ -837,7 +847,7 @@ public sealed partial class WorkflowPropertyPanel : UserControl
             {
                 new DisplayNameAttribute(entry.DisplayName),
                 new CategoryAttribute(entry.Category),
-                new DescriptionAttribute(entry.Description)
+                new DescriptionAttribute(entry.HasDefault ? entry.Description + $" 默认值：{entry.DefaultText}。" : entry.Description)
             };
             if (entry.IsReadOnly) attributes.Add(ReadOnlyAttribute.Yes);
             if (entry.NumberMinimum.HasValue || entry.NumberMaximum.HasValue)
@@ -845,6 +855,8 @@ public sealed partial class WorkflowPropertyPanel : UserControl
                     entry.ValueType == typeof(int) || entry.ValueType == typeof(long) ? 1 : 0.1,
                     entry.ValueType == typeof(int) || entry.ValueType == typeof(long) ? 0 : 3));
             if (entry.GroupPath.Count != 0) attributes.Add(new PropertyGroupAttribute(entry.GroupPath.ToArray()));
+            // 组内顺序沿用共享模型（声明顺序）；分组顺序由 ModernPropertyGrid 按分组名排列。
+            attributes.Add(new PropertyOrderAttribute(entry.Order));
             if (!string.IsNullOrWhiteSpace(entry.EditorKey))
                 attributes.Add(new PropertyEditorKeyAttribute(entry.EditorKey));
             return attributes.ToArray();
