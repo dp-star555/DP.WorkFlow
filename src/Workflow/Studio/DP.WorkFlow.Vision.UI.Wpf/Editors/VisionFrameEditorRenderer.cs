@@ -27,6 +27,8 @@ public sealed class VisionFrameEditorRenderer : IWorkflowWpfNodeEditorPageRender
             yield return new WorkflowWpfNodeEditorSidePanel("MeasureItems", "测量项", new VisionMeasureItemListControl(group));
         if (page.Model is VisionFrameEditorPageModel { IsTemplateEditor: false } results)
             yield return new WorkflowWpfNodeEditorSidePanel("ResultTable", "结果表格", new VisionResultTableControl(results));
+        if (page.Model is VisionFrameEditorPageModel { IsTemplateEditor: false } histogram)
+            yield return new WorkflowWpfNodeEditorSidePanel("Histogram", "直方图", new VisionHistogramControl(histogram));
     }
 }
 
@@ -182,6 +184,9 @@ internal sealed class VisionFrameEditorControl : DockPanel, IDisposable
             var caption = model.Pick(_canvas.Viewport.ToImage(new PointD(p.X, p.Y)), 5 / _canvas.Viewport.Scale);
             if (caption is not null) _status.Text = caption;
         };
+        // 直方图页：光标所在像素的值画在直方图上。
+        _canvas.MouseMove += (_, e) => { var p = e.GetPosition(_canvas); model.HoverAt(_canvas.Viewport.ToImage(new PointD(p.X, p.Y))); };
+        _canvas.MouseLeave += (_, _) => model.HoverAt(null);
         if (model.Caliper is not null || model.MeasureGroup is not null) AttachCaliper();
         _source.SelectionChanged += (_, _) => RefreshPreview();
         _timer.Tick += OnTick;
@@ -323,6 +328,8 @@ internal sealed class VisionFrameEditorControl : DockPanel, IDisposable
             _canvas.Editor = view == 4 ? (_picking?.Invoke() == true || _template is { PickOrigin: true } or { PickDirection: true }) ? null : _model.Template?.Editor
                 : VisionFrameEditorPageModel.ShowsEditableOverlays(view) && !_model.IsTemplateEditor && _model.CanEdit && _model.CoordinateEditingReady ? _model.Editor : null;
             SyncToolbar();
+            _model.UpdateHistogram(_canvas.ActualWidth > 0 && _canvas.ActualHeight > 0
+                ? _canvas.Viewport.Visible(_canvas.ActualWidth, _canvas.ActualHeight) : null);
             if (frame is not null) { _canvas.Present(frame); if (_model.IsTemplateEditor && _fittedFrame != frame.FrameId) { _fittedFrame = frame.FrameId; _canvas.FitToWindow(); } _status.Text = view is 4 or 5 ? _model.Template?.Status : _model.Status; }
             else
             {

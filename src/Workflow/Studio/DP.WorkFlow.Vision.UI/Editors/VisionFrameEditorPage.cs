@@ -311,6 +311,7 @@ public sealed partial class VisionFrameEditorPageModel : IDisposable, IWorkflowN
             {
                 // 所有来源投递到同一画布，必须共用页面序号。离开普通预览后也不能沿用其去重键。
                 _lastKey = null;
+                RememberShown(null, null);
                 return Template?.Capture(view == 5, checked(++_sequence));
             }
             string id = _node.Id;
@@ -323,6 +324,7 @@ public sealed partial class VisionFrameEditorPageModel : IDisposable, IWorkflowN
             var frame = view == 3 ? _manual : trial?.Frame ?? manualInput ?? current?.Frame;
             if (frame is null)
             {
+                RememberShown(null, null);
                 CoordinateEditingReady = false;
                 if (_node is FindVisionShapeNodeModel)
                     Status = "还没有图像：先运行一次流程取图，再在图上调整搜索范围；新建节点已带默认搜索范围，取到图像后自动居中。";
@@ -351,7 +353,7 @@ public sealed partial class VisionFrameEditorPageModel : IDisposable, IWorkflowN
             if (Caliper is not null) Caliper.Coordinates = CoordinateEditingReady ? _displayCoordinates : null;
             var analysis = _node as AnalyzeVisionFrameNodeModel;
             using var maskPreview = analysis?.Mask.Binding is { IsPublicData: false } maskBinding ? _frames?.Capture(maskBinding.NodeId) : null;
-            string key = $"{view}:{frame.FrameId}:{current?.Sequence}:{maskPreview?.Sequence}:{analysis?.Mask.Source}:{analysis?.Mask.Binding}:{analysis?.FullImage}:{analysis?.X}:{analysis?.Y}:{analysis?.Width}:{analysis?.Height}:{ShowMask}:{Caliper?.Key}:{_imagePixelsPerScreenPixel:0.###}:{_trialVersion}:{trial is not null}:{manualInput is not null}:{MeasureKey}:{Display.Version}:{SelectedResultRow}";
+            string key = $"{view}:{frame.FrameId}:{current?.Sequence}:{maskPreview?.Sequence}:{analysis?.Mask.Source}:{analysis?.Mask.Binding}:{analysis?.FullImage}:{analysis?.X}:{analysis?.Y}:{analysis?.Width}:{analysis?.Height}:{ShowMask}:{Caliper?.Key}:{_imagePixelsPerScreenPixel:0.###}:{_trialVersion}:{trial is not null}:{manualInput is not null}:{MeasureKey}:{Display.Version}:{SelectedResultRow}:{_rangeVersion}";
             if (_lastKey == key) return null;
             NotifyMeasureResults(current?.Sequence);
             var facts = view == 1 ? trial is not null ? trial.Facts : current?.Facts : null;
@@ -385,8 +387,10 @@ public sealed partial class VisionFrameEditorPageModel : IDisposable, IWorkflowN
                 layers.Add(new CanvasLayer("measure-items", ELayerKind.Annotation, OtherMeasureItemVisuals(), 5, name: "测量项"));
             if (Caliper is { IsEditable: true } && ShowsEditableOverlays(view))
                 layers.Add(new CanvasLayer("caliper", ELayerKind.Annotation, Caliper.Visuals(_imagePixelsPerScreenPixel), 10, name: "卡尺"));
+            if (HistogramRangeLayer(frame.FrameId) is { } histogramRange) layers.Add(histogramRange);
             var overlay = new GeometryOverlay(frame.FrameId, layers);
             var canvas = new CanvasFrame(frame.FrameId, ++_sequence, frame.Image, overlay);
+            RememberShown(frame.Image, frame.FrameId);
             _visuals = visuals; _details = shown.ToDictionary(v => v.Visual.Id, v => v.Detail, StringComparer.Ordinal); _lastKey = key;
             Status = (trial?.Text ?? (manualInput is not null ? $"手动图像 {ImageSourceText}；" : "")) + Describe(facts, frame) + maskStatus;
             // 卡尺尺寸说明放在状态栏，图上不画文字标签。
@@ -478,7 +482,7 @@ public sealed partial class VisionFrameEditorPageModel : IDisposable, IWorkflowN
         lock (_gate)
         {
             if (_disposed) return; _disposed = true;
-            _lifetime.Cancel(); _manual?.Dispose(); _manual = null; _trial?.Frame.Dispose(); _trial = null;
+            _lifetime.Cancel(); DisposeHistogram(); _manual?.Dispose(); _manual = null; _trial?.Frame.Dispose(); _trial = null;
             Template?.Dispose();
             Editor.DocumentChanged -= OnDocumentChanged; Editor.Cancel();
         }
