@@ -121,7 +121,7 @@ public sealed class ColorChannelVisionNodeHandler : WorkflowSideEffectFreeNodeHa
         using var pixels = WorkflowVisionAlgorithmInvocation.Invoke(context, node.Algorithm, "opencv.color-channel",
             (IColorChannelExtractor algorithm) => algorithm.Extract(input.Image, node.Channel, cancellationToken), cancellationToken)
             ?? throw new InvalidOperationException("颜色通道返回空图像。");
-        return Polyfill.FromResult(VisionImageOutput.Publish(context, pixels, cancellationToken));
+        return Polyfill.FromResult(VisionImageOutput.Publish(context, pixels, input.SourceId, cancellationToken));
     }
 }
 

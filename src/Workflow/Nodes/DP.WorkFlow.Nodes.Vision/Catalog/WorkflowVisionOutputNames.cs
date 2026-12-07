@@ -10,6 +10,7 @@ public static class WorkflowVisionOutputNames
     private static readonly IReadOnlyDictionary<string, string> Names = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         ["FrameId"] = "图像标识",
+        ["SourceId"] = "相机标识",
         ["TemplateFrameId"] = "模板标识",
         ["Image"] = "图像",
         ["Status"] = "完成状态",
@@ -179,47 +180,56 @@ public static class WorkflowVisionOutputNames
     };
 
     // 同名成员在缺陷类型里含义不同：分数是来源给出的异常分数，不是匹配分数。
-    private static readonly IReadOnlyDictionary<string, string> DefectNames = new Dictionary<string, string>(Names, StringComparer.Ordinal)
+    private static readonly IReadOnlyDictionary<string, string> DefectNames = new Dictionary<string, string>(Names.ToDictionary(p => p.Key, p => p.Value), StringComparer.Ordinal)
     {
         ["Score"] = "异常分数",
         ["Center"] = "中心"
     };
 
-    private static readonly IReadOnlyDictionary<string, string> GradeNames = new Dictionary<string, string>(Names, StringComparer.Ordinal)
+    private static readonly IReadOnlyDictionary<string, string> GradeNames = new Dictionary<string, string>(Names.ToDictionary(p => p.Key, p => p.Value), StringComparer.Ordinal)
     {
         ["Status"] = "状态", ["ReasonCode"] = "原因", ["Symbol"] = "码", ["OverallGrade"] = "等级分", ["OverallLetter"] = "等级",
         ["Parameters"] = "参数", ["ScanCount"] = "扫描线数", ["Id"] = "参数Id", ["Name"] = "名称", ["Value"] = "实测值", ["Grade"] = "等级分", ["Letter"] = "等级"
     };
 
-    private static readonly IReadOnlyDictionary<string, string> ClassNames = new Dictionary<string, string>(Names, StringComparer.Ordinal)
+    private static readonly IReadOnlyDictionary<string, string> ClassNames = new Dictionary<string, string>(Names.ToDictionary(p => p.Key, p => p.Value), StringComparer.Ordinal)
     {
         ["Status"] = "状态", ["ReasonCode"] = "原因", ["Label"] = "类别", ["Score"] = "分数", ["Margin"] = "领先分差",
         ["Classes"] = "各类别", ["Match"] = "匹配", ["Found"] = "达标", ["Best"] = "最佳匹配", ["DisplayGeometry"] = "显示几何"
     };
 
-    private static readonly IReadOnlyDictionary<string, string> ColorNames = new Dictionary<string, string>(Names, StringComparer.Ordinal)
+    private static readonly IReadOnlyDictionary<string, string> ColorNames = new Dictionary<string, string>(Names.ToDictionary(p => p.Key, p => p.Value), StringComparer.Ordinal)
     {
         ["Status"] = "状态", ["ReasonCode"] = "原因", ["Label"] = "颜色", ["DeltaE"] = "色差", ["Metric"] = "色差公式", ["MaximumDeltaE"] = "最大色差",
         ["Measured"] = "RGB均值", ["Lab"] = "Lab色值", ["Hsv"] = "HSV色值", ["Candidates"] = "各参考色差", ["Name"] = "参考名称",
         ["L"] = "L*", ["A"] = "a*", ["B"] = "b*", ["Hue"] = "色相(°)", ["Saturation"] = "饱和度", ["Value"] = "明度"
     };
 
-    private static readonly IReadOnlyDictionary<string, string> QualityNames = new Dictionary<string, string>(Names, StringComparer.Ordinal)
+    private static readonly IReadOnlyDictionary<string, string> QualityNames = new Dictionary<string, string>(Names.ToDictionary(p => p.Key, p => p.Value), StringComparer.Ordinal)
     {
         ["Passed"] = "合格", ["Reasons"] = "不合格原因", ["PixelCount"] = "像素数", ["Mean"] = "平均灰度", ["StandardDeviation"] = "灰度标准差",
         ["Minimum"] = "最小灰度", ["Maximum"] = "最大灰度", ["BrightFraction"] = "过曝比例", ["DarkFraction"] = "欠曝比例", ["Sharpness"] = "清晰度",
         ["LaplacianVariance"] = "拉普拉斯方差", ["Tenengrad"] = "Tenengrad值"
     };
 
-    private static readonly IReadOnlyDictionary<string, string> DeepNames = new Dictionary<string, string>(Names, StringComparer.Ordinal)
+    private static readonly IReadOnlyDictionary<string, string> DeepNames = new Dictionary<string, string>(Names.ToDictionary(p => p.Key, p => p.Value), StringComparer.Ordinal)
     {
         ["Status"] = "状态", ["ReasonCode"] = "原因", ["Label"] = "类别", ["Score"] = "分数", ["MinimumScore"] = "最低分数", ["Classes"] = "各类别",
-        ["Detections"] = "目标", ["Count"] = "目标数", ["X"] = "左上X", ["Y"] = "左上Y", ["Center"] = "中心", ["Box"] = "目标框",
+        ["Detections"] = "目标", ["Count"] = "目标数", ["X"] = "左上X", ["Y"] = "左上Y", ["Center"] = "中心", ["Box"] = "目标框", ["Angle"] = "框方向(弧度)",
         ["Segments"] = "各类别区域", ["Area"] = "面积(像素)"
+    };
+
+    private static readonly IReadOnlyDictionary<string, string> CalibrationNames = new Dictionary<string, string>(Names.ToDictionary(p => p.Key, p => p.Value), StringComparer.Ordinal)
+    {
+        ["Plane"] = "平面映射", ["Model"] = "映射模型", ["WorldName"] = "世界坐标", ["Unit"] = "单位", ["CameraId"] = "相机",
+        ["ImageWidth"] = "图像宽", ["ImageHeight"] = "图像高", ["Lens"] = "镜头参数", ["MaxError"] = "最大误差", ["IsAffine"] = "可作坐标系",
+        ["Matrix"] = "矩阵", ["Residuals"] = "逐点残差", ["SampleCount"] = "点数"
     };
 
     private static readonly Lazy<bool> Registered = new(() =>
     {
+        foreach (var type in new[] { typeof(VisionCalibration), typeof(PlaneCalibration) })
+            WorkflowOutputDisplayNames.Register(type, CalibrationNames);
         foreach (var type in new[] { typeof(DeepClassificationResult), typeof(DeepClassScore), typeof(DeepDetectionResult), typeof(DeepDetection), typeof(DeepSegmentationResult), typeof(DeepSegment) })
             WorkflowOutputDisplayNames.Register(type, DeepNames);
         foreach (var type in new[] { typeof(ImageQualityResult), typeof(SharpnessResult) })

@@ -144,7 +144,8 @@ public sealed class TransformVisionImageNodeHandler : WorkflowSideEffectFreeNode
                         node.OutputWidth, node.OutputHeight, node.Interpolation, border), cancellationToken);
             }
         }, cancellationToken) ?? throw new InvalidOperationException("几何变换返回空图像。");
-        using var frame = new ImageFrame(Guid.NewGuid().ToString("N"), pixels);
+        // 几何变换后原相机的标定不再适用：不沿用拍摄来源。
+        using var frame = new ImageFrame(Guid.NewGuid().ToString("N"), pixels, string.Empty);
         cancellationToken.ThrowIfCancellationRequested();
         var output = context.GetRequiredCapability<IWorkflowVisionFrameScope>().Retain(frame);
         return Polyfill.FromResult(NodeExecutionResult.Continue(output: output, projection: WorkflowVisionFrameScope.StageOutput(context, output)));
@@ -202,7 +203,7 @@ public sealed class CombineVisionImagesNodeHandler : WorkflowSideEffectFreeNodeH
         using var pixels = WorkflowVisionAlgorithmInvocation.Invoke(context, node.Algorithm, "opencv.arithmetic",
             (IImageArithmetic algorithm) => algorithm.Combine(a.Image, b.Image, node.Operation, node.Scale, node.Offset, cancellationToken), cancellationToken)
             ?? throw new InvalidOperationException("图像运算返回空图像。");
-        using var frame = new ImageFrame(Guid.NewGuid().ToString("N"), pixels);
+        using var frame = new ImageFrame(Guid.NewGuid().ToString("N"), pixels, a.SourceId == b.SourceId ? a.SourceId : string.Empty);
         cancellationToken.ThrowIfCancellationRequested();
         var output = context.GetRequiredCapability<IWorkflowVisionFrameScope>().Retain(frame);
         return Polyfill.FromResult(NodeExecutionResult.Continue(output: output, projection: WorkflowVisionFrameScope.StageOutput(context, output)));

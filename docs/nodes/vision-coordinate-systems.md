@@ -31,6 +31,7 @@
 | Parent | Coordinates父绑定、OriginX/Y、Angle(°)、Scale | 业务→父的固定关系与本帧父→原图组合；原点和尺度用父单位解释。模板只是父来源之一 |
 | Matrix | M11/M12/Tx/M21/M22/Ty | 明确局部→原图的可逆仿射矩阵，系数可绑定上游；支持剪切及非等比 |
 | Correspondences | Samples、CalibrationImageWidth/Height、MaximumRms | 3..1024个不共线局部/原图点对求仿射；固定标定限定图像尺寸，检查拟合RMS |
+| Calibration | Calibration（“标定（像素→世界）”结果）、单位必须为毫米 | 本帧坐标直接取世界坐标（局部=世界 mm），跨相机共用同一世界坐标；只接受无镜头畸变的相似/仿射标定（透视或带畸变时用“映射到世界坐标”逐点换算）；拒绝尺寸不符或别的相机的图；输出带标定 RMS |
 
 点对通过两平台已有集合表格编辑，列为LocalX、LocalY、ImageX、ImageY，也可编辑结构化配置。界面按构建方式显示参数。
 

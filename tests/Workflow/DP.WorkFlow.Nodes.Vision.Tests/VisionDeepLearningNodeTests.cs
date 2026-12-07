@@ -92,6 +92,35 @@ public sealed class VisionDeepLearningNodeTests
     }
 
     [Fact]
+    public async Task Detect_InRotatedRectangle_StraightensCropAndMapsBoxesBack()
+    {
+        using var frame = Frame(128, 64);
+        // 矩形 ROI 中心 (64,32)、40×20、顺时针转 90°：摆正后裁图 40×20，网络输入同尺寸（比例 1）。
+        // 裁图中心的框 (20,10) 8×4 → 原图中心 (64,32)，方向 +90°。
+        var network = new FixedNetwork(new DeepTensor(new[] { 1, 1, 5 }, new[] { 20f, 10f, 8f, 4f, .9f }));
+        var node = new DeepDetectVisionNodeModel
+        {
+            Id = "det", Frame = Bound(), ModelPath = "d.onnx", InputWidth = 40, InputHeight = 20, Labels = "a", Channels = EDeepChannels.Gray,
+            Regions = new() { new WorkflowVisionRoi { Shape = EWorkflowVisionRoiShape.Rectangle, CenterX = 64, CenterY = 32, Width = 40, Height = 20, Angle = Math.PI / 2 } }
+        };
+        Assert.Empty(node.ValidateConfiguration());
+        var result = await Run(node, new DeepDetectVisionNodeHandler(), network, frame, out _);
+        Assert.True(result.Success, result.Message);
+        var detections = Assert.IsType<DeepDetectionResult>(result.Output);
+        Assert.Equal("source", detections.FrameId);
+        var d = Assert.Single(detections.Detections);
+        Assert.Equal(64, d.Center.X, 6); Assert.Equal(32, d.Center.Y, 6);
+        Assert.Equal((8d, 4d), (d.Width, d.Height));
+        Assert.Equal(Math.PI / 2, d.Angle, 9);
+        Assert.Equal(new[] { 1, 1, 20, 40 }, network.Input!.Shape);
+
+        node.Regions.Add(new WorkflowVisionRoi { Shape = EWorkflowVisionRoiShape.Ellipse, CenterX = 10, CenterY = 10, Width = 4, Height = 4 });
+        Assert.Contains("范围只能是一个矩形。", node.ValidateConfiguration());
+        node.Regions.RemoveAt(1); node.FullImage = false;
+        Assert.Contains(node.ValidateConfiguration(), e => e.StartsWith("画了矩形范围时", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Segment_ReturnsRegionsInRange()
     {
         using var frame = Frame(32, 32);

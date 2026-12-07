@@ -187,6 +187,6 @@ public sealed class AverageVisionImagesNodeHandler : WorkflowSideEffectFreeNodeH
         using var pixels = WorkflowVisionAlgorithmInvocation.Invoke(context, node.Algorithm, "opencv.average",
             (IImageAverager algorithm) => algorithm.Average(images, cancellationToken), cancellationToken)
             ?? throw new InvalidOperationException("多帧平均返回空图像。");
-        return Polyfill.FromResult(VisionImageOutput.Publish(context, pixels, cancellationToken));
+        return Polyfill.FromResult(VisionImageOutput.Publish(context, pixels, first.SourceId, cancellationToken));
     }
 }
