@@ -10,25 +10,52 @@ namespace DP.WorkFlow.Vision.UI;
 /// <param name="Enabled">是否启用。</param><param name="Status">最近一次运行结果：已找到 / 未找到：原因 / 空。</param>
 public sealed record VisionMeasureItemRow(string Id, string Name, string Kind, bool Enabled, string Status);
 
-// 测量组：测量项的增删、启用、选中；选中项用找线/找圆/找矩形的图上编辑器编辑，参数显示在参数页“测量项”分组里。
-public sealed partial class VisionFrameEditorPageModel : IWorkflowNodeEditorPropertyContributor
+// 测量组：测量项的增删、启用、选中；选中项用找线/找圆/找矩形的图上编辑器编辑，参数显示在参数页“测量项：名称”分组里。
+/// <summary>测量组节点的图像页专用部分：左侧“测量项”分页、子项编辑器切换、其它子项的淡灰预览。</summary>
+public sealed class VisionMeasureGroupExtension : VisionFrameEditorExtension
 {
     private const uint OtherItemColor = 0x9094A3B8;
+    private readonly MeasureVisionGroupNodeModel _group;
     private string? _selectedMeasureItemId;
     private (int Width, int Height)? _lastFrameSize;
-    private string? _measureResultKey;
+    private bool _disposed;
 
-    // 运行结果变化时刷新测量项列表的“结果”列。
-    private void NotifyMeasureResults(long? sequence)
+    /// <summary>挂到测量组节点的图像页。</summary>
+    /// <param name="page">图像页。</param>
+    public VisionMeasureGroupExtension(VisionFrameEditorPageModel page) : base(page)
     {
-        var key = $"{sequence}:{_trialVersion}";
-        if (MeasureGroup is null || key == _measureResultKey) return;
-        _measureResultKey = key;
-        MeasureItemsChanged?.Invoke(this, EventArgs.Empty);
+        _group = page.Node as MeasureVisionGroupNodeModel ?? throw new ArgumentException("不是测量组节点。", nameof(page));
+        if (_group.Items.FirstOrDefault(i => i.Shape is not null) is { } first) SelectMeasureItemCore(first.Id);
     }
 
-    /// <summary>测量组节点（模板编辑等其它页面为空）。</summary>
-    public MeasureVisionGroupNodeModel? MeasureGroup => IsTemplateEditor ? null : _node as MeasureVisionGroupNodeModel;
+    /// <summary>测量组节点（编辑副本）。</summary>
+    public MeasureVisionGroupNodeModel Group => _group;
+
+    /// <inheritdoc/>
+    public override bool EditsOnCanvas => true;
+    /// <inheritdoc/>
+    public override IReadOnlyList<VisionCaliperLayoutChoice>? CaliperLayouts => VisionCaliperLayoutChoice.All;
+    /// <inheritdoc/>
+    public override VisionCaliperLayoutChoice? CaliperLayout => _group.Items.FirstOrDefault(i => i.Id == _selectedMeasureItemId)?.Kind switch
+    {
+        EVisionMeasureKind.Line => VisionCaliperLayoutChoice.Line,
+        EVisionMeasureKind.Circle => VisionCaliperLayoutChoice.Annulus,
+        EVisionMeasureKind.Rectangle => VisionCaliperLayoutChoice.Rectangle,
+        _ => null
+    };
+    /// <inheritdoc/>
+    public override string Key => _selectedMeasureItemId + "|" + string.Join(";", _group.Items.Select(i =>
+        FormattableString.Invariant($"{i.Id}:{i.Name}:{i.Enabled}:{i.Kind}:{(i.Shape is { } shape ? new VisionFindShapeGizmo(shape, () => _group.Coordinates).Key : "")}")));
+    /// <inheritdoc/>
+    public override IEnumerable<CanvasLayer> Layers(int view) =>
+        [new CanvasLayer("measure-items", ELayerKind.Annotation, OtherMeasureItemVisuals(), 5, name: "测量项")];
+    /// <inheritdoc/>
+    public override void OnFrame(int width, int height) => _lastFrameSize = (width, height);
+    // 运行结果变化时刷新测量项列表的“结果”列。
+    /// <inheritdoc/>
+    public override void OnResults() => MeasureItemsChanged?.Invoke(this, EventArgs.Empty);
+    /// <inheritdoc/>
+    public override void Dispose() => _disposed = true;
 
     /// <summary>当前选中的测量项标识。</summary>
     public string? SelectedMeasureItemId => _selectedMeasureItemId;
@@ -41,14 +68,9 @@ public sealed partial class VisionFrameEditorPageModel : IWorkflowNodeEditorProp
     {
         get
         {
-            if (MeasureGroup is not { } group) return Array.Empty<VisionMeasureItemRow>();
-            VisionMeasureGroupResult? last;
-            lock (_gate)
-            {
-                // 本窗口“运行”的结果优先，其次是最近一次流程运行。
-                using var preview = _disposed ? null : _frames?.Capture(_node.Id);
-                last = _trial is { } trial && trial.BaseSequence == preview?.Sequence ? trial.Facts as VisionMeasureGroupResult : preview?.Facts as VisionMeasureGroupResult;
-            }
+            var group = _group;
+            // 本窗口“运行”的结果优先，其次是最近一次流程运行。
+            var last = _disposed ? null : Page.LatestFacts() as VisionMeasureGroupResult;
             return group.Items.Select(item =>
             {
                 var result = last?.Items.Find(item.Id);
@@ -62,33 +84,32 @@ public sealed partial class VisionFrameEditorPageModel : IWorkflowNodeEditorProp
     /// <param name="id">测量项标识；为空表示不选。</param>
     public void SelectMeasureItem(string? id)
     {
-        if (MeasureGroup is null || id == _selectedMeasureItemId) return;
-        if (id is not null && MeasureGroup.Items.All(i => i.Id != id)) return;
+        if (id == _selectedMeasureItemId) return;
+        if (id is not null && _group.Items.All(i => i.Id != id)) return;
         SelectMeasureItemCore(id);
-        InvalidatePreview();
-        MeasureItemsChanged?.Invoke(this, EventArgs.Empty);
-        NotifyConfigurationChanged();
-    }
-
-    // 测量组默认选中第一个有形状的测量项，画布编辑器随之切换。
-    private void InitializeMeasureGroup()
-    {
-        if (MeasureGroup is { } group && group.Items.FirstOrDefault(i => i.Shape is not null) is { } first) SelectMeasureItemCore(first.Id);
+        Changed();
     }
 
     private void SelectMeasureItemCore(string? id)
     {
-        var group = (MeasureVisionGroupNodeModel)_node;
+        var group = _group;
         _selectedMeasureItemId = id;
         var shape = group.Items.FirstOrDefault(i => i.Id == id)?.Shape;
-        Caliper = shape is null ? null : new VisionFindShapeGizmo(shape, () => group.Coordinates);
+        Page.SetCanvasGizmo(shape is null ? null : new VisionFindShapeGizmo(shape, () => group.Coordinates));
+    }
+
+    private void Changed()
+    {
+        Page.InvalidatePreview();
+        MeasureItemsChanged?.Invoke(this, EventArgs.Empty);
+        Page.NotifyConfigurationChanged();
     }
 
     /// <summary>新增一个测量项并选中；名称按类型自动编号，搜索范围按最近一帧图像居中。</summary>
     /// <param name="kind">类型。</param>
     public VisionMeasureItem AddMeasureItem(EVisionMeasureKind kind)
     {
-        var group = MeasureGroup ?? throw new InvalidOperationException("不是测量组节点。");
+        var group = _group;
         if (group.Items.Count >= 64) throw new InvalidOperationException("测量组最多 64 个测量项。");
         var prefix = MeasureVisionGroupNodeModel.KindName(kind);
         var name = Enumerable.Range(1, 999).Select(i => prefix + i).First(n => group.Items.All(item => item.Name != n));
@@ -96,49 +117,52 @@ public sealed partial class VisionFrameEditorPageModel : IWorkflowNodeEditorProp
         if (group.Coordinates is null && _lastFrameSize is { } size) item.Shape!.FitPlaceholderSearchRoi(size.Width, size.Height);
         group.Items.Add(item);
         SelectMeasureItem(item.Id);
-        Status = $"已添加测量项 {name}；绑定路径 Items.{item.Id}.成员。";
+        Page.ReportStatus($"已添加测量项 {name}；绑定路径 Items.{item.Id}.成员。");
         return item;
     }
 
     /// <summary>删除选中的测量项；绑定它的下游会在编译时报“成员路径不存在”。</summary>
     public void RemoveSelectedMeasureItem()
     {
-        if (MeasureGroup is not { } group || group.Items.FindIndex(i => i.Id == _selectedMeasureItemId) is not (>= 0 and var index)) return;
+        var group = _group;
+        if (group.Items.FindIndex(i => i.Id == _selectedMeasureItemId) is not (>= 0 and var index)) return;
         var removed = group.Items[index];
         group.Items.RemoveAt(index);
         var next = group.Items.Count == 0 ? null : group.Items[Math.Min(index, group.Items.Count - 1)].Id;
         _selectedMeasureItemId = null;
         SelectMeasureItem(next);
-        if (next is null) { InvalidatePreview(); MeasureItemsChanged?.Invoke(this, EventArgs.Empty); NotifyConfigurationChanged(); }
-        Status = $"已删除测量项 {removed.Name}；原来绑定它的下游需要重新绑定。";
+        if (next is null) Changed();
+        Page.ReportStatus($"已删除测量项 {removed.Name}；原来绑定它的下游需要重新绑定。");
     }
 
     /// <summary>启用或停用测量项。</summary>
     /// <param name="id">测量项标识。</param><param name="enabled">是否启用。</param>
     public void SetMeasureItemEnabled(string id, bool enabled)
     {
-        if (MeasureGroup?.Items.FirstOrDefault(i => i.Id == id) is not { } item || item.Enabled == enabled) return;
+        if (_group.Items.FirstOrDefault(i => i.Id == id) is not { } item || item.Enabled == enabled) return;
         item.Enabled = enabled;
-        InvalidatePreview(); MeasureItemsChanged?.Invoke(this, EventArgs.Empty); NotifyConfigurationChanged();
+        Changed();
     }
 
     /// <summary>改名；名称不能为空或与其它测量项重复，改名不影响绑定。</summary>
     /// <param name="id">测量项标识。</param><param name="name">新名称。</param>
     public void RenameMeasureItem(string id, string name)
     {
-        if (MeasureGroup is not { } group || group.Items.FirstOrDefault(i => i.Id == id) is not { } item) return;
+        var group = _group;
+        if (group.Items.FirstOrDefault(i => i.Id == id) is not { } item) return;
         name = (name ?? "").Trim();
         if (name.Length == 0) throw new ArgumentException("测量项名称不能为空。");
         if (group.Items.Any(i => i != item && i.Name == name)) throw new ArgumentException($"已有名为 {name} 的测量项。");
         if (item.Name == name) return;
         item.Name = name;
-        InvalidatePreview(); MeasureItemsChanged?.Invoke(this, EventArgs.Empty); NotifyConfigurationChanged();
+        Changed();
     }
 
     /// <summary>参数页“测量项：名称”分组：选中项的名称、启用、类型、绑定路径，以及该类型的卡尺、边缘与拟合参数。</summary>
-    public IEnumerable<WorkflowPropertyEntry> CreateProperties(IWorkflowNodeModel editingNode)
+    public override IEnumerable<WorkflowPropertyEntry> CreateProperties(IWorkflowNodeModel editingNode)
     {
-        if (_disposed || MeasureGroup is not { } group || editingNode.Id != group.Id
+        var group = _group;
+        if (_disposed || editingNode.Id != group.Id
             || group.Items.FirstOrDefault(i => i.Id == _selectedMeasureItemId) is not { Shape: { } shape } item) yield break;
         var category = "测量项：" + item.Name;
         yield return WorkflowPropertyEntry.Create("MeasureItem.Name", "名称", category, "测量项显示名；改名不影响绑定。",
@@ -161,9 +185,9 @@ public sealed partial class VisionFrameEditorPageModel : IWorkflowNodeEditorProp
     // 未选中的启用项：画出它们的卡尺扫描线（淡灰）并在第一把卡尺起点标名称，点击显示名称和绑定路径。
     private IReadOnlyList<Visual> OtherMeasureItemVisuals()
     {
-        if (MeasureGroup is not { } group) return Array.Empty<Visual>();
-        if (group.Coordinates is not null && !CoordinateEditingReady) return Array.Empty<Visual>();
-        var coordinates = group.Coordinates is null ? null : _displayCoordinates;
+        var group = _group;
+        if (group.Coordinates is not null && !Page.CoordinateEditingReady) return Array.Empty<Visual>();
+        var coordinates = group.Coordinates is null ? null : Page.DisplayCoordinates;
         var visuals = new List<Visual>();
         foreach (var item in group.Items.Where(i => i.Enabled && i.Id != _selectedMeasureItemId && i.Shape is not null))
         {
@@ -178,7 +202,4 @@ public sealed partial class VisionFrameEditorPageModel : IWorkflowNodeEditorProp
         }
         return visuals;
     }
-
-    private string MeasureKey => MeasureGroup is not { } group ? "" : _selectedMeasureItemId + "|" + string.Join(";", group.Items.Select(i =>
-        FormattableString.Invariant($"{i.Id}:{i.Name}:{i.Enabled}:{i.Kind}:{(i.Shape is { } shape ? new VisionFindShapeGizmo(shape, () => group.Coordinates).Key : "")}")));
 }

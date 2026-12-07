@@ -1145,7 +1145,7 @@ public sealed class VisionTemplateAuthoringTests
         using var fixture = new Fixture();
         var node = new LocateVisionTemplatePoseNodeModel();
         using (var maker = new VisionFrameEditorPageModel(node, reader: fixture.Reader, templates: fixture.Editing))
-        { await maker.Template!.ReadSourceAsync(fixture.SamplePath); await maker.Template.BuildAsync(); maker.PrepareCommit(); }
+        { await maker.Extension<VisionTemplateExtension>()!.Draft.ReadSourceAsync(fixture.SamplePath); await maker.Extension<VisionTemplateExtension>()!.Draft.BuildAsync(); maker.PrepareCommit(); }
         using var mounted = new VisionTemplateAuthoringPageModel(new VisionFrameEditorPageModel(node, reader: fixture.Reader,
             templates: fixture.Editing, templateEditorOnly: true));
         await mounted.OpenAsync();
@@ -1167,7 +1167,7 @@ public sealed class VisionTemplateAuthoringTests
         var session = new WorkflowDesignerSession(document, new WorkflowNodeCatalog().RegisterImageNodes());
         var providers = new[] { new VisionFrameEditorPageProvider(reader: fixture.Reader, templates: fixture.Editing) };
         await using var parent = new WorkflowNodeEditorModel(session, node.Id, node.Id, providers);
-        Assert.Null(parent.Pages.Select(p => p.Model).OfType<VisionFrameEditorPageModel>().Single().Template);
+        Assert.Null(parent.Pages.Select(p => p.Model).OfType<VisionFrameEditorPageModel>().Single().Extension<VisionTemplateExtension>());
         Assert.DoesNotContain(parent.Pages, p => p.PropertyEditorKey != null);
         using var inspector = new WorkflowPropertyInspectorModel(parent.EditingSession, node.Id);
         var entry = Assert.Single(inspector.Entries, e => e.EditorKey == WorkflowPropertyEditorKeys.VisionTemplateEditor);
@@ -1209,7 +1209,7 @@ public sealed class VisionTemplateAuthoringTests
         var node = new LocateVisionTemplatePoseNodeModel { Id = "locate" };
         using (var first = new VisionFrameEditorPageModel(node, reader: fixture.Reader, templates: fixture.Editing))
         {
-            await first.Template!.ReadSourceAsync(fixture.SamplePath); await first.Template.BuildAsync(); first.PrepareCommit();
+            await first.Extension<VisionTemplateExtension>()!.Draft.ReadSourceAsync(fixture.SamplePath); await first.Extension<VisionTemplateExtension>()!.Draft.BuildAsync(); first.PrepareCommit();
         }
         var reference = node.TemplateResourcePath;
         using var mounted = new VisionTemplateAuthoringPageModel(new VisionFrameEditorPageModel(node, reader: fixture.Reader,
@@ -1341,10 +1341,10 @@ public sealed class VisionTemplateAuthoringTests
         try
         {
             var page = editor.Pages.Select(p => p.Model).OfType<VisionTemplateAuthoringPageModel>().Single().Frame;
-            await page.Template!.ReadSourceAsync(fixture.SamplePath);
-            page.Template.Editor.Load(new RoiDocument(new[] { new RoiDefinition("part", new RectangleGeometry(new PointD(2, 2), 2, 2)) }));
-            page.Template.OriginX = pose ? 2 : 1; page.Template.OriginY = 1;
-            await page.Template.BuildAsync();
+            await page.Extension<VisionTemplateExtension>()!.Draft.ReadSourceAsync(fixture.SamplePath);
+            page.Extension<VisionTemplateExtension>()!.Draft.Editor.Load(new RoiDocument(new[] { new RoiDefinition("part", new RectangleGeometry(new PointD(2, 2), 2, 2)) }));
+            page.Extension<VisionTemplateExtension>()!.Draft.OriginX = pose ? 2 : 1; page.Extension<VisionTemplateExtension>()!.Draft.OriginY = 1;
+            await page.Extension<VisionTemplateExtension>()!.Draft.BuildAsync();
             Assert.False(Directory.Exists(Path.Combine(fixture.Root, "Resources")));
             editor.ApplyChanges();
             var templateNode = (IWorkflowVisionTemplateNode)node;
@@ -1374,7 +1374,7 @@ public sealed class VisionTemplateAuthoringTests
         document.Nodes.Add(new WorkflowCanvasNode { Node = node }); var session = new WorkflowDesignerSession(document, nodes);
         var editor = new WorkflowNodeEditorModel(session, node.Id, node.Id, new[] { new VisionFrameEditorPageProvider(reader: fixture.Reader, templates: fixture.Editing) }, propertyEditorKey: WorkflowPropertyEditorKeys.VisionTemplateEditor);
         var page = editor.Pages.Select(p => p.Model).OfType<VisionTemplateAuthoringPageModel>().Single().Frame;
-        await page.Template!.ReadSourceAsync(fixture.SamplePath); await page.Template.BuildAsync(); page.Template.OriginX += 1;
+        await page.Extension<VisionTemplateExtension>()!.Draft.ReadSourceAsync(fixture.SamplePath); await page.Extension<VisionTemplateExtension>()!.Draft.BuildAsync(); page.Extension<VisionTemplateExtension>()!.Draft.OriginX += 1;
         Assert.Throws<InvalidOperationException>(editor.ApplyChanges);
         Assert.Equal(EWorkflowVisionTemplateSource.ImageBinding, node.TemplateSource); Assert.Empty(node.ModelAlgorithm.Settings);
         await editor.DisposeAsync(); Assert.False(Directory.Exists(Path.Combine(fixture.Root, "Resources")));

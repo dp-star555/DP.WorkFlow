@@ -41,7 +41,7 @@ public sealed record VisionFrameView(int Code, string Text)
 }
 
 /// <summary>共享编辑模型：只改隔离EditingNode；读图/查看预览不隐式修改配置。</summary>
-public sealed partial class VisionFrameEditorPageModel : IDisposable, IWorkflowNodeEditorCommitParticipant
+public sealed partial class VisionFrameEditorPageModel : IDisposable, IWorkflowNodeEditorCommitParticipant, IWorkflowNodeEditorPropertyContributor
 {
     private readonly IWorkflowNodeModel _node;
     private readonly IWorkflowVisionPreviewSource? _frames;
@@ -50,7 +50,8 @@ public sealed partial class VisionFrameEditorPageModel : IDisposable, IWorkflowN
     private ImageFrame? _manual;
     private bool _disposed, _loading;
     private long _sequence;
-    private string? _lastKey;
+    private string? _lastKey, _resultsKey;
+    private (int Width, int Height)? _lastFrameSize;
     private readonly Action? _configurationChanged;
     private double _imagePixelsPerScreenPixel = 1;
     private IReadOnlyList<Visual> _visuals = Array.Empty<Visual>();
@@ -81,21 +82,114 @@ public sealed partial class VisionFrameEditorPageModel : IDisposable, IWorkflowN
         VisionTemplateEditingRuntime? templates = null,
         bool enableTemplateEditing = true, bool templateEditorOnly = false, Action? configurationChanged = null, WorkflowNodeTrialRunner? runner = null)
     {
-        IsTemplateEditor = templateEditorOnly; _runner = runner;
+        IsAuthoringCanvas = templateEditorOnly; _runner = runner;
+        TemplateEditingEnabled = enableTemplateEditing; TemplateRuntime = templates;
         _configurationChanged = configurationChanged;
         _node = node ?? throw new ArgumentNullException(nameof(node)); _frames = frames; _reader = reader;
         // 专用图上编辑器由注册表按节点给出，本页面不认识具体节点。
         if (!templateEditorOnly) Caliper = VisionCanvasGizmos.Create(node);
-        InitializeMeasureGroup();
         Editor = new RoiEditor();
         LoadEditorFromNode();
         Editor.DocumentChanged += OnDocumentChanged;
-        if (enableTemplateEditing && node is IWorkflowVisionTemplateNode templateNode)
-            Template = new VisionTemplateEditorModel(templateNode, templates, () =>
-            { using var input = CaptureInput((AnalyzeVisionFrameNodeModel)node); return input.Frame.Retain(); }, reader);
+        // 专用部分（测量组、模板制作等）由扩展注册表按页面和节点挂上。
+        Extensions = VisionFrameEditorExtensions.Create(this);
     }
-    /// <summary>模板节点的制作草稿，其他节点为空。</summary>
-    public VisionTemplateEditorModel? Template { get; }
+
+    /// <summary>挂在本页面上的专用部分。</summary>
+    public IReadOnlyList<VisionFrameEditorExtension> Extensions { get; } = Array.Empty<VisionFrameEditorExtension>();
+
+    /// <summary>取指定类型的专用部分，没有时为空。</summary>
+    /// <typeparam name="T">扩展类型。</typeparam>
+    public T? Extension<T>() where T : VisionFrameEditorExtension => Extensions.OfType<T>().FirstOrDefault();
+
+    /// <summary>编辑中的节点（隔离副本）。</summary>
+    public IWorkflowNodeModel Node => _node;
+    /// <summary>页面创建时是否要求挂模板制作草稿。</summary>
+    public bool TemplateEditingEnabled { get; }
+    /// <summary>宿主的模板制作运行时，可为空。</summary>
+    public VisionTemplateEditingRuntime? TemplateRuntime { get; }
+    /// <summary>宿主的读图能力，可为空。</summary>
+    public IImageFileReader? Reader => _reader;
+    /// <summary>当前显示用的本帧坐标系（节点绑定坐标系且已同帧定位时）。</summary>
+    public VisionCoordinateSystem? DisplayCoordinates => _displayCoordinates;
+    /// <summary>最近一次画面的图像尺寸。</summary>
+    public (int Width, int Height)? LastFrameSize => _lastFrameSize;
+    /// <summary>“模板图像”视图编号（模板节点的模板图像输入）。</summary>
+    public const int TemplateImageView = 2;
+
+    /// <summary>扩展切换图上编辑器（如测量组切换选中的测量项）。</summary>
+    /// <param name="gizmo">新的编辑器，可为空。</param>
+    public void SetCanvasGizmo(IVisionCanvasGizmo? gizmo) => Caliper = gizmo;
+
+    /// <summary>扩展写状态栏。</summary>
+    /// <param name="status">状态文字。</param>
+    public void ReportStatus(string status) => Status = status ?? "";
+
+    /// <summary>本节点最近的结果：本窗口“运行”的结果优先，其次是最近一次流程运行。</summary>
+    public object? LatestFacts()
+    {
+        lock (_gate)
+        {
+            if (_disposed) return null;
+            using var preview = _frames?.Capture(_node.Id);
+            return _trial is { } trial && trial.BaseSequence == preview?.Sequence ? trial.Facts : preview?.Facts;
+        }
+    }
+
+    /// <summary>上游输入图像（已保留引用，调用者释放）。</summary>
+    public ImageFrame RetainInputFrame()
+    {
+        using var input = CaptureInput(_node as AnalyzeVisionFrameNodeModel ?? throw new InvalidOperationException("此节点没有图像输入。"));
+        return input.Frame.Retain();
+    }
+
+    /// <summary>按节点当前配置解析一次搜索：输入图像（或手动读取的图像）、同帧父坐标系、上游掩膜与范围。</summary>
+    /// <param name="manual">使用手动读取的图像。</param><param name="missing">没有图像时的错误说明。</param>
+    public VisionFrameEditorSearch ResolveSearch(bool manual, string missing)
+    {
+        var node = _node as AnalyzeVisionFrameNodeModel ?? throw new InvalidOperationException("此节点没有图像输入。");
+        ImageFrame frame;
+        if (manual)
+        {
+            lock (_gate) frame = _manual?.Retain() ?? throw new InvalidOperationException(missing);
+        }
+        else
+        {
+            using var preview = CaptureInput(node);
+            frame = preview.Frame?.Retain() ?? throw new InvalidOperationException(missing);
+        }
+        try
+        {
+            var parent = node.Coordinates == null ? null : CaptureCoordinates(node.Coordinates, frame);
+            using var mask = node.Mask.Binding is { IsPublicData: false } binding ? _frames?.Capture(binding.NodeId) : null;
+            var range = node.ResolvePreviewRange(frame, parent, mask?.Facts as RegionAnalysisResult);
+            return new VisionFrameEditorSearch(frame, parent, range);
+        }
+        catch { frame.Dispose(); throw; }
+    }
+
+    /// <inheritdoc/>
+    public IEnumerable<WorkflowPropertyEntry> CreateProperties(IWorkflowNodeModel editingNode) =>
+        _disposed ? Array.Empty<WorkflowPropertyEntry>() : Extensions.SelectMany(e => e.CreateProperties(editingNode)).ToArray();
+
+    /// <summary>生成该视图画面的专用部分；普通视图为空。</summary>
+    /// <param name="view">视图编号。</param>
+    public VisionFrameEditorExtension? ViewOwner(int view) => Extensions.FirstOrDefault(e => e.OwnsView(view));
+
+    /// <summary>该视图上编辑的是专用部分的制作区域（全部面积工具，含画笔/橡皮）。</summary>
+    /// <param name="view">视图编号。</param>
+    public bool MakesRegions(int view) => ViewOwner(view)?.MakesRegions(view) == true;
+
+    /// <summary>专用部分在该视图上的ROI编辑器。</summary>
+    /// <param name="view">视图编号。</param>
+    public RoiEditor? ExtensionEditor(int view) => ViewOwner(view)?.CanvasEditor(view);
+
+    /// <summary>专用部分在该视图上的状态文字；为空表示用页面状态。</summary>
+    /// <param name="view">视图编号。</param>
+    public string? ExtensionStatus(int view) => ViewOwner(view)?.StatusFor(view);
+
+    /// <summary>是否需要挂上图上拖动处理（有编辑器，或扩展会切换编辑器）。</summary>
+    public bool EditsOnCanvas => Caliper is not null || Extensions.Any(e => e.EditsOnCanvas);
 
     // 按节点当前配置装入ROI编辑器：绑定坐标系时等待同帧定位后再显示局部ROI，不在原图上误画局部数值。
     private void LoadEditorFromNode()
@@ -134,7 +228,8 @@ public sealed partial class VisionFrameEditorPageModel : IDisposable, IWorkflowN
                 using var current = _disposed ? null : _frames?.Capture(_node.Id);
                 hasResult = current?.Facts is not null;
             }
-            return DefaultViewFor(IsTemplateEditor, CanEdit || Caliper is not null, hasResult);
+            return Extensions.Select(e => e.DefaultView).FirstOrDefault(v => v is not null)
+                ?? DefaultViewFor(IsAuthoringCanvas, CanEdit || Caliper is not null, hasResult);
         }
     }
 
@@ -161,76 +256,15 @@ public sealed partial class VisionFrameEditorPageModel : IDisposable, IWorkflowN
     /// <summary>图上编辑结束后通知宿主节点参数已变化。</summary>
     public void NotifyConfigurationChanged() => _configurationChanged?.Invoke();
     /// <summary>独立模板编辑画布，不修改匹配节点的搜索ROI和坐标绑定。</summary>
-    public bool IsTemplateEditor { get; }
-    internal IWorkflowNodeModel EditingNode => _node;
-    /// <summary>测试输入的可用性及同帧配置检查；不初始化算法。</summary>
-    public string TemplateTestInputIssue(bool manual)
-    {
-        try
-        {
-            var node = (AnalyzeVisionFrameNodeModel)_node;
-            using var preview = manual ? null : CaptureInput(node);
-            var frame = manual ? _manual : preview?.Frame;
-            if (frame == null) return manual ? "请先读取测试图像。" : "当前没有输入预览，请运行取图或选择样图/测试图像。";
-            var parent = node.Coordinates == null ? null : CaptureCoordinates(node.Coordinates, frame);
-            using var mask = node.Mask.Binding is { IsPublicData: false } binding ? _frames?.Capture(binding.NodeId) : null;
-            var range = node.ResolvePreviewRange(frame, parent, mask?.Facts as RegionAnalysisResult);
-            var options = ((IWorkflowVisionTemplateNode)_node).OptionsForPreview(parent);
-            return Template?.SearchIssue(range.Bounds, options) ?? "";
-        }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { return ex.Message; }
-    }
-    /// <summary>制作样图的整图测试或制作区域自检；不借用运行坐标和掩码。</summary>
-    public async Task TryTemplateSampleAsync(bool roiSelfTest = false)
-    {
-        var draft = Template ?? throw new InvalidOperationException("缺少模板草稿。");
-        using var frame = draft.RetainSample();
-        var (bounds, options) = SampleTestSearch(frame, roiSelfTest);
-        await draft.TryMatchAsync(frame, bounds, options);
-    }
-    /// <summary>制作区域自检或样图全图搜索的轻量验证。</summary>
-    public string TemplateSampleTestIssue(bool roiSelfTest)
-    {
-        try
-        {
-            using var frame = Template!.RetainSample();
-            var (bounds, options) = SampleTestSearch(frame, roiSelfTest);
-            return Template.SearchIssue(bounds, options);
-        }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { return ex.Message; }
-    }
-    private (PixelBounds Bounds, TemplatePoseOptions Options) SampleTestSearch(ImageFrame frame, bool roiSelfTest)
-    {
-        var definition = Template!.BuiltDefinition ?? throw new InvalidOperationException("请先生成模型。");
-        var bounds = roiSelfTest ? new PixelBounds(definition.X, definition.Y, definition.Width, definition.Height)
-            : new PixelBounds(0, 0, frame.Image.Info.Width, frame.Image.Info.Height);
-        var pose = (IWorkflowVisionTemplateNode)_node;
-        var options = roiSelfTest ? pose.SelfTestOptions() : pose.OptionsForPreview();
-        return (bounds, options);
-    }
-    /// <summary>隔离节点当前保存的模板清单引用。</summary>
-    public string TemplateReference => _node is IWorkflowVisionTemplateNode t ? t.ModelAlgorithm.Settings.GetValueOrDefault("templatePath", "") : "";
+    public bool IsAuthoringCanvas { get; }
     /// <inheritdoc/>
-    public void PrepareCommit() => Template?.PrepareCommit();
-    /// <summary>用同帧搜索范围、父坐标和节点运行参数试匹配。</summary>
-    public async Task TryTemplateAsync(bool manual = false)
-    {
-        var template = Template ?? throw new InvalidOperationException("此节点不支持模板制作。");
-        var node = (AnalyzeVisionFrameNodeModel)_node;
-        using var preview = manual ? null : CaptureInput(node);
-        using var frame = (manual ? _manual : preview?.Frame)?.Retain() ?? throw new InvalidOperationException("没有试匹配图像，请先读取测试图像或运行输入。");
-        var parent = node.Coordinates == null ? null : CaptureCoordinates(node.Coordinates, frame);
-        using var maskPreview = node.Mask.Binding is { IsPublicData: false } maskBinding ? _frames?.Capture(maskBinding.NodeId) : null;
-        var range = node.ResolvePreviewRange(frame, parent, maskPreview?.Facts as RegionAnalysisResult);
-        var options = ((IWorkflowVisionTemplateNode)_node).OptionsForPreview(parent);
-        await template.TryMatchAsync(frame, range.Bounds, options, range.Region);
-    }
+    public void PrepareCommit() { foreach (var extension in Extensions) extension.PrepareCommit(); }
     /// <summary>共享ROI编辑器，原图坐标。</summary>
     public RoiEditor Editor { get; }
     /// <summary>是否可以修改测量范围。</summary>
     public bool CanEdit => SupportsRegions || _node is AnalyzeVisionFrameNodeModel { RangeCapability: EWorkflowVisionRange.Rectangle };
     /// <summary>根据节点范围能力启用完整面积形状及包含/排除，不维护节点类型白名单；找线/找圆由专用图上编辑器编辑搜索范围。</summary>
-    public bool SupportsRegions => IsTemplateEditor || _node is AnalyzeVisionFrameNodeModel { RangeCapability: EWorkflowVisionRange.Region, HasDedicatedRangeEditor: false };
+    public bool SupportsRegions => IsAuthoringCanvas || _node is AnalyzeVisionFrameNodeModel { RangeCapability: EWorkflowVisionRange.Region, HasDedicatedRangeEditor: false };
     /// <summary>
     /// “区域类型”下拉框的工具。模板制作样图（画布编辑模板制作区域，结果存为ROI文档）可用全部面积形状及画笔/橡皮；
     /// 节点范围只能保存矩形、椭圆和多边形，有面积范围能力时为选择、矩形、旋转矩形、椭圆、多边形，只支持矩形时为选择和矩形。
@@ -242,18 +276,25 @@ public sealed partial class VisionFrameEditorPageModel : IDisposable, IWorkflowN
             ? RoiToolChoice.Areas.Where(c => c.Tool is ERoiTool.Select or ERoiTool.Rectangle or ERoiTool.RotatedRectangle or ERoiTool.Ellipse or ERoiTool.Polygon).ToArray()
             : RoiToolChoice.Areas.Where(c => c.Tool is ERoiTool.Select or ERoiTool.Rectangle).ToArray();
     /// <summary>
-    /// 视图下拉框的项。编号保持不变（0输入、1结果、2模板、3测试图像、4模板制作样图、5模板试匹配），
-    /// 测试图像只能由模板试匹配读取，所以只在有模板的页面出现。
+    /// 视图下拉框的项：0 输入、1 结果；模板节点有 2 模板图像；其余由专用部分追加（如模板制作的 3 测试图像、4 制作样图、5 试匹配）。
+    /// 3 号视图固定为页面手动读取的图像。
     /// </summary>
-    public IReadOnlyList<VisionFrameView> Views => Template == null
-        ? new VisionFrameView[] { new(0, "输入图像"), new(1, "结果图像"), new(2, "模板图像") }
-        : new VisionFrameView[] { new(0, "输入图像"), new(1, "结果图像"), new(2, "模板图像"), new(3, "测试图像"), new(4, "模板制作样图"), new(5, "模板试匹配") };
+    public IReadOnlyList<VisionFrameView> Views
+    {
+        get
+        {
+            var views = new List<VisionFrameView> { new(0, "输入图像"), new(1, "结果图像") };
+            if (_node is IWorkflowVisionTemplateNode) views.Add(new(TemplateImageView, "模板图像"));
+            views.AddRange(Extensions.SelectMany(e => e.Views));
+            return views;
+        }
+    }
     /// <summary>最近的明确状态或错误。</summary>
     public string Status { get; private set; } = "选择运行输入或结果图像。范围使用原图整数半开矩形。";
 
     private void OnDocumentChanged(object? sender, RoiDocumentChangedEventArgs e)
     {
-        if (IsTemplateEditor || _loading || !CanEdit || _node is not AnalyzeVisionFrameNodeModel node) return;
+        if (IsAuthoringCanvas || _loading || !CanEdit || _node is not AnalyzeVisionFrameNodeModel node) return;
         _lastKey = null;
         if (node.Coordinates is not null && !HasDisplayedCoordinateBinding(node.Coordinates)) { Status = "没有同帧定位预览，不能修改局部ROI。"; return; }
         if (e.After.Rois.Count == 0) { node.FullImage = true; node.Regions.Clear(); return; }
@@ -312,16 +353,17 @@ public sealed partial class VisionFrameEditorPageModel : IDisposable, IWorkflowN
         lock (_gate)
         {
             if (_disposed) return null;
-            if (view is 4 or 5 || view == 2 && _node is IWorkflowVisionTemplateNode { TemplateSource: EWorkflowVisionTemplateSource.Resource })
+            var owner = ViewOwner(view);
+            if (owner is not null || view == TemplateImageView && _node is IWorkflowVisionTemplateNode { TemplateSource: EWorkflowVisionTemplateSource.Resource })
             {
                 // 所有来源投递到同一画布，必须共用页面序号。离开普通预览后也不能沿用其去重键。
                 _lastKey = null;
                 RememberShown(null, null);
-                return Template?.Capture(view == 5, checked(++_sequence));
+                return owner?.Capture(view, checked(++_sequence));
             }
             string id = _node.Id;
             if (view == 0 && _node is AnalyzeVisionFrameNodeModel a && a.Frame.Binding is { IsPublicData: false } input) id = input.NodeId;
-            if (view == 2 && _node is IWorkflowVisionTemplateNode p && p.TemplateImage.Binding is { IsPublicData: false } poseTemplate) id = poseTemplate.NodeId;
+            if (view == TemplateImageView && _node is IWorkflowVisionTemplateNode p && p.TemplateImage.Binding is { IsPublicData: false } poseTemplate) id = poseTemplate.NodeId;
             using var current = view == 3 ? null : _frames?.Capture(id);
             // 本窗口运行的结果在下一次流程运行之前代替“结果图像”；选了文件来源时输入图像为手动图像。
             var trial = view == 1 && _trial is { } t && t.BaseSequence == current?.Sequence ? t : null;
@@ -336,7 +378,7 @@ public sealed partial class VisionFrameEditorPageModel : IDisposable, IWorkflowN
                 return null;
             }
             // 新建节点的占位范围（如找线/找圆的搜索范围、测量组的测量项）：首次拿到图像时由节点按图像尺寸修正，并同步到ROI编辑器和参数页。
-            if (view is 0 or 1 && !IsTemplateEditor && _node is AnalyzeVisionFrameNodeModel placeholder
+            if (view is 0 or 1 && !IsAuthoringCanvas && _node is AnalyzeVisionFrameNodeModel placeholder
                 && placeholder.FitPlaceholderRange(frame.Image.Info.Width, frame.Image.Info.Height))
             {
                 _loading = true;
@@ -346,14 +388,16 @@ public sealed partial class VisionFrameEditorPageModel : IDisposable, IWorkflowN
                 _configurationChanged?.Invoke();
             }
             _lastFrameSize = (frame.Image.Info.Width, frame.Image.Info.Height);
+            foreach (var extension in Extensions) extension.OnFrame(frame.Image.Info.Width, frame.Image.Info.Height);
             UpdateCoordinatePreview(frame, view);
             // 绑定坐标系的卡尺按本帧坐标系换算到原图显示和拖动；没有同帧定位时不显示。
             if (Caliper is not null) Caliper.Coordinates = CoordinateEditingReady ? _displayCoordinates : null;
             var analysis = _node as AnalyzeVisionFrameNodeModel;
             using var maskPreview = analysis?.Mask.Binding is { IsPublicData: false } maskBinding ? _frames?.Capture(maskBinding.NodeId) : null;
-            string key = $"{view}:{frame.FrameId}:{current?.Sequence}:{maskPreview?.Sequence}:{analysis?.Mask.Source}:{analysis?.Mask.Binding}:{analysis?.FullImage}:{analysis?.X}:{analysis?.Y}:{analysis?.Width}:{analysis?.Height}:{ShowMask}:{Caliper?.Key}:{_imagePixelsPerScreenPixel:0.###}:{_trialVersion}:{trial is not null}:{manualInput is not null}:{MeasureKey}:{Display.Version}:{SelectedResultRow}:{_rangeVersion}";
+            string key = $"{view}:{frame.FrameId}:{current?.Sequence}:{maskPreview?.Sequence}:{analysis?.Mask.Source}:{analysis?.Mask.Binding}:{analysis?.FullImage}:{analysis?.X}:{analysis?.Y}:{analysis?.Width}:{analysis?.Height}:{ShowMask}:{Caliper?.Key}:{_imagePixelsPerScreenPixel:0.###}:{_trialVersion}:{trial is not null}:{manualInput is not null}:{string.Join("|", Extensions.Select(e => e.Key))}:{Display.Version}:{SelectedResultRow}:{_rangeVersion}";
             if (_lastKey == key) return null;
-            NotifyMeasureResults(current?.Sequence);
+            var resultsKey = $"{current?.Sequence}:{_trialVersion}";
+            if (resultsKey != _resultsKey) { _resultsKey = resultsKey; foreach (var extension in Extensions) extension.OnResults(); }
             var facts = view == 1 ? trial is not null ? trial.Facts : current?.Facts : null;
             if (view is 0 or 1) UpdateResultTable(trial is not null ? trial.Facts : current?.Facts);
             _lastKey = key; // 失败的显示包不在定时器中反复分配；切换来源或新帧才重试。
@@ -381,8 +425,7 @@ public sealed partial class VisionFrameEditorPageModel : IDisposable, IWorkflowN
             layers.Add(new CanvasLayer("facts", ELayerKind.Annotation, visuals));
             if (view == 1 && SelectionVisuals(_imagePixelsPerScreenPixel) is { Count: > 0 } selection)
                 layers.Add(new CanvasLayer("selection", ELayerKind.Annotation, selection, 20, name: "选中结果"));
-            if (MeasureGroup is not null && ShowsEditableOverlays(view))
-                layers.Add(new CanvasLayer("measure-items", ELayerKind.Annotation, OtherMeasureItemVisuals(), 5, name: "测量项"));
+            if (ShowsEditableOverlays(view)) foreach (var extension in Extensions) layers.AddRange(extension.Layers(view));
             if (Caliper is { IsEditable: true } && ShowsEditableOverlays(view))
                 layers.Add(new CanvasLayer("caliper", ELayerKind.Annotation, Caliper.Visuals(_imagePixelsPerScreenPixel), 10, name: "卡尺"));
             if (HistogramRangeLayer(frame.FrameId) is { } histogramRange) layers.Add(histogramRange);
@@ -481,7 +524,7 @@ public sealed partial class VisionFrameEditorPageModel : IDisposable, IWorkflowN
         {
             if (_disposed) return; _disposed = true;
             _lifetime.Cancel(); DisposeHistogram(); _manual?.Dispose(); _manual = null; _trial?.Frame.Dispose(); _trial = null;
-            Template?.Dispose();
+            foreach (var extension in Extensions) extension.Dispose();
             Editor.DocumentChanged -= OnDocumentChanged; Editor.Cancel();
         }
         foreach (var release in _releaseViews) release();

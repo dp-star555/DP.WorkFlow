@@ -50,7 +50,7 @@ public sealed class VisionTemplateAuthoringPageModel(VisionFrameEditorPageModel 
     private EVisionTemplateTestSource _testSource = EVisionTemplateTestSource.SampleRegion;
     private string? _selectedResource;
     /// <summary>列表中的候选引用，读取操作成功后才改变节点草稿。</summary>
-    public string SelectedResource { get => _selectedResource ?? Frame.TemplateReference; set => _selectedResource = value; }
+    public string SelectedResource { get => _selectedResource ?? Template.TemplateReference; set => _selectedResource = value; }
     /// <summary>默认每个模板显示最新保存修订；可显式查看历史。当前引用始终保留。</summary>
     public bool ShowHistory { get; set; }
     /// <summary>平台显式读取/制作操作期间暂时禁止确认草稿。</summary>
@@ -77,7 +77,7 @@ public sealed class VisionTemplateAuthoringPageModel(VisionFrameEditorPageModel 
     }
     /// <summary>模型与图像都可用才允许测试。</summary>
     public string TestBlockReason => Draft.TestBlockReason.Length != 0 ? Draft.TestBlockReason
-        : TestSource is EVisionTemplateTestSource.Sample or EVisionTemplateTestSource.SampleRegion ? Frame.TemplateSampleTestIssue(TestSource == EVisionTemplateTestSource.SampleRegion) : Frame.TemplateTestInputIssue(TestSource == EVisionTemplateTestSource.TestImage);
+        : TestSource is EVisionTemplateTestSource.Sample or EVisionTemplateTestSource.SampleRegion ? Template.SampleTestIssue(TestSource == EVisionTemplateTestSource.SampleRegion) : Template.TestInputIssue(TestSource == EVisionTemplateTestSource.TestImage);
     /// <summary>测试按钮旁显示当前启用条件，不用制作自检状态代替测试校验。</summary>
     public string TestReadiness => CommandBlockReason(EVisionTemplateAuthoringCommand.Test) is { Length: > 0 } reason
         ? "暂不能测试：" + reason : "可以测试；已就绪的模型无需重新生成。";
@@ -87,8 +87,8 @@ public sealed class VisionTemplateAuthoringPageModel(VisionFrameEditorPageModel 
         : "测试：" + Draft.TestState + "\n" + (Draft.TrialSearchSummary.Length == 0 ? "" : Draft.TrialSearchSummary + "\n")
             + (Draft.TrialResult == null ? TestReadiness : Draft.TestSummary);
     /// <summary>明确使用所选图像进行测试。</summary>
-    public Task TestAsync() => TestSource is EVisionTemplateTestSource.Sample or EVisionTemplateTestSource.SampleRegion ? Frame.TryTemplateSampleAsync(TestSource == EVisionTemplateTestSource.SampleRegion)
-        : Frame.TryTemplateAsync(TestSource == EVisionTemplateTestSource.TestImage);
+    public Task TestAsync() => TestSource is EVisionTemplateTestSource.Sample or EVisionTemplateTestSource.SampleRegion ? Template.TrySampleAsync(TestSource == EVisionTemplateTestSource.SampleRegion)
+        : Template.TryAsync(TestSource == EVisionTemplateTestSource.TestImage);
     /// <inheritdoc/>
     public bool CanCommit => !IsOperating && Draft.CanApply;
     /// <inheritdoc/>
@@ -106,12 +106,12 @@ public sealed class VisionTemplateAuthoringPageModel(VisionFrameEditorPageModel 
         var visible = ShowHistory ? Draft.Resources : Draft.Resources
             .GroupBy(r => r.TemplateId.Length == 0 ? r.Reference : r.TemplateId, StringComparer.Ordinal)
             .Select(g => g.OrderByDescending(r => r.SavedUtc).ThenBy(r => r.Reference, StringComparer.Ordinal).First())
-            .Concat(Draft.Resources.Where(r => r.Reference == Frame.TemplateReference || r.Reference == SelectedResource))
+            .Concat(Draft.Resources.Where(r => r.Reference == Template.TemplateReference || r.Reference == SelectedResource))
             .DistinctBy(r => r.Reference).ToArray();
         var resources = new List<WorkflowPropertyChoice> { new("未选择模板", "") };
-        resources.AddRange(visible.Select(r => new WorkflowPropertyChoice((r.Reference == Frame.TemplateReference ? "[当前] " : "") + r.Label, r.Reference)));
+        resources.AddRange(visible.Select(r => new WorkflowPropertyChoice((r.Reference == Template.TemplateReference ? "[当前] " : "") + r.Label, r.Reference)));
         if (SelectedResource.Length != 0 && !resources.Any(r => Equals(r.Value, SelectedResource)))
-            resources.Add(new((SelectedResource == Frame.TemplateReference ? "[当前] " + Draft.DisplayName + " / " : "候选引用：") + SelectedResource, SelectedResource));
+            resources.Add(new((SelectedResource == Template.TemplateReference ? "[当前] " + Draft.DisplayName + " / " : "候选引用：") + SelectedResource, SelectedResource));
         properties.Add(WorkflowPropertyEntry.CreateChoice("TemplateResource", "已有模板", "1. 模板信息", "选择版本后点击读取所选模板；不会覆盖未确认的正式节点。",
             () => SelectedResource, v => SelectedResource = (string)v!, resources, new WorkflowPropertyEditorAttribute("Template.Resource")));
         Action(EVisionTemplateAuthoringCommand.Load, "读取模板", "读取所选模板", "1. 模板信息");
@@ -141,10 +141,10 @@ public sealed class VisionTemplateAuthoringPageModel(VisionFrameEditorPageModel 
             () => TestSource.ToString(), v => TestSource = Polyfill.ParseEnum<EVisionTemplateTestSource>((string)v!),
             new[] { new WorkflowPropertyChoice("制作区域（0°/1倍自检）", "SampleRegion"), new WorkflowPropertyChoice("模板样图（整图）", "Sample"), new WorkflowPropertyChoice("当前输入（节点搜索范围）", "Input"), new WorkflowPropertyChoice("测试图像（节点搜索范围）", "TestImage") }, new WorkflowPropertyEditorAttribute("Template.TestSource")));
         Add("Score", "最小分数", "4. 测试设置", WorkflowPropertyEditorKind.Number, typeof(double),
-            () => ((LocateVisionTemplatePoseNodeModel)Frame.EditingNode).MinimumScore,
+            () => ((LocateVisionTemplatePoseNodeModel)Frame.Node).MinimumScore,
             v => { var score = (double)v!; if (!Polyfill.IsFinite(score) || score < 0 || score > 1) throw new ArgumentOutOfRangeException(nameof(score), "最小分数必须在0到1之间。");
-                ((LocateVisionTemplatePoseNodeModel)Frame.EditingNode).MinimumScore = score; Draft.ResetTrial(); }, minimum: 0, maximum: 1);
-        if (Frame.EditingNode is LocateVisionTemplatePoseNodeModel poseNode)
+                ((LocateVisionTemplatePoseNodeModel)Frame.Node).MinimumScore = score; Draft.ResetTrial(); }, minimum: 0, maximum: 1);
+        if (Frame.Node is LocateVisionTemplatePoseNodeModel poseNode)
         {
             Add("WorkBudget", "比较预算", "4. 测试设置", WorkflowPropertyEditorKind.Number, typeof(long), () => poseNode.MaximumWork,
                 v => { long budget = (long)v!; if (budget < 1 || budget > 2000000000) throw new ArgumentOutOfRangeException(nameof(budget), "比较预算须为1至20亿。"); poseNode.MaximumWork = budget; Draft.ResetTrial(); }, "搜索位置与候选的工作量上限；超限时建议先缩小搜索ROI。", 1, 2000000000);
@@ -213,7 +213,7 @@ public sealed class VisionTemplateAuthoringPageModel(VisionFrameEditorPageModel 
             switch (command)
             {
                 case EVisionTemplateAuthoringCommand.New: Draft.StartNewTemplate(); _selectedResource = ""; ResetResourceTest(); break;
-                case EVisionTemplateAuthoringCommand.Import: await Draft.LoadResourceAsync(RequirePath()); _selectedResource = Frame.TemplateReference; ResetResourceTest(); break;
+                case EVisionTemplateAuthoringCommand.Import: await Draft.LoadResourceAsync(RequirePath()); _selectedResource = Template.TemplateReference; ResetResourceTest(); break;
                 case EVisionTemplateAuthoringCommand.Refresh: await Draft.RefreshResourcesAsync(); break;
                 case EVisionTemplateAuthoringCommand.Load: await Draft.LoadResourceAsync(SelectedResource); ResetResourceTest(); break;
                 case EVisionTemplateAuthoringCommand.ReadSample: await Draft.ReadSourceAsync(RequirePath()); PickMode = ""; break;
@@ -235,14 +235,16 @@ public sealed class VisionTemplateAuthoringPageModel(VisionFrameEditorPageModel 
     /// <summary>制作、试匹配画布，拥有草稿和预览资源。</summary>
     public VisionFrameEditorPageModel Frame { get; } = frame;
     /// <summary>独立模板制作草稿。</summary>
-    public VisionTemplateEditorModel Draft => Frame.Template ?? throw new InvalidOperationException("缺少模板编辑模型。");
+    public VisionTemplateEditorModel Draft => Template.Draft;
+    /// <summary>图像页上挂的模板制作部分。</summary>
+    public VisionTemplateExtension Template => Frame.Extension<VisionTemplateExtension>() ?? throw new InvalidOperationException("缺少模板编辑模型。");
     /// <summary>打开弹窗时加载已选择版本；空白模板保持空白，失败保留原引用。</summary>
     public async Task OpenAsync()
     {
         var errors = new List<Exception>();
         try
         {
-            if (!string.IsNullOrEmpty(Frame.TemplateReference)) { await Draft.LoadResourceAsync(Frame.TemplateReference); _selectedResource = Frame.TemplateReference; ResetResourceTest(); }
+            if (!string.IsNullOrEmpty(Template.TemplateReference)) { await Draft.LoadResourceAsync(Template.TemplateReference); _selectedResource = Template.TemplateReference; ResetResourceTest(); }
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex) { errors.Add(ex); }
@@ -256,7 +258,7 @@ public sealed class VisionTemplateAuthoringPageModel(VisionFrameEditorPageModel 
     public void PrepareCommit()
     {
         Draft.PrepareCommit();
-        _selectedResource = Frame.TemplateReference;
+        _selectedResource = Template.TemplateReference;
     }
     /// <inheritdoc/>
     public void Dispose() => Frame.Dispose();

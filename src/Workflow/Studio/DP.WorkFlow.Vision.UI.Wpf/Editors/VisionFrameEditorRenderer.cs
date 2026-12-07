@@ -23,11 +23,12 @@ public sealed class VisionFrameEditorRenderer : IWorkflowWpfNodeEditorPageRender
     {
         if (page.Model is VisionFrameEditorPageModel model && new VisionRoiListModel(model) is { IsAvailable: true } roi)
             yield return new WorkflowWpfNodeEditorSidePanel("Roi", "ROI列表", new VisionRoiListControl(roi));
-        if (page.Model is VisionFrameEditorPageModel { MeasureGroup: not null } group)
-            yield return new WorkflowWpfNodeEditorSidePanel("MeasureItems", "测量项", new VisionMeasureItemListControl(group));
-        if (page.Model is VisionFrameEditorPageModel { IsTemplateEditor: false } results)
+        // 专用部分（测量组的测量项等）的分页由平台注册表给出。
+        if (page.Model is VisionFrameEditorPageModel extended)
+            foreach (var panel in VisionFrameEditorPanels.SidePanels(extended)) yield return panel;
+        if (page.Model is VisionFrameEditorPageModel { IsAuthoringCanvas: false } results)
             yield return new WorkflowWpfNodeEditorSidePanel("ResultTable", "结果表格", new VisionResultTableControl(results));
-        if (page.Model is VisionFrameEditorPageModel { IsTemplateEditor: false } histogram)
+        if (page.Model is VisionFrameEditorPageModel { IsAuthoringCanvas: false } histogram)
             yield return new WorkflowWpfNodeEditorSidePanel("Histogram", "直方图", new VisionHistogramControl(histogram));
     }
 }
@@ -47,12 +48,13 @@ internal sealed class VisionFrameEditorControl : DockPanel, IDisposable
     private readonly TextBlock _imageName = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 4, 0) };
     private readonly IReadOnlyList<VisionFrameView> _views;
     private IReadOnlyList<RoiToolChoice> _tools = Array.Empty<RoiToolChoice>();
-    private bool? _toolsForTemplate;
+    private bool? _toolsForMaking;
     private bool _syncing;
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, MinHeight = 42, Margin = new Thickness(5) };
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(100) };
     private bool _disposed;
-    private readonly VisionTemplateEditorControl? _template;
+    // 专用部分在画布旁的内嵌面板（如模板制作区），由平台注册表给出。
+    private readonly List<FrameworkElement> _panes = new();
 
     private readonly Action<PointD>? _pick;
     private readonly Func<bool>? _picking;
@@ -142,7 +144,7 @@ internal sealed class VisionFrameEditorControl : DockPanel, IDisposable
         }
         _toolbar.Items.Add(new Separator());
 
-        if (model.SupportsMaskPreview || model.Template != null)
+        if (model.ShowsMaskToggle)
         {
             var showMask = new System.Windows.Controls.Primitives.ToggleButton { IsChecked = model.ShowMask, ToolTip = "显示有效掩膜", Content = Icon(VisionToolIcons.Eye), Width = 32, Height = 30 };
             showMask.Checked += (_, _) => { model.ShowMask = true; showMask.Content = Icon(VisionToolIcons.Eye); RefreshPreview(); };
@@ -168,26 +170,21 @@ internal sealed class VisionFrameEditorControl : DockPanel, IDisposable
         var tray = new ToolBarTray { IsLocked = true };
         tray.ToolBars.Add(_toolbar);
         SetDock(tray, Dock.Top); Children.Add(tray);
-        if (model.Template != null && templatePane)
-        {
-            _template = new VisionTemplateEditorControl(model.Template, SetView,
-                () => model.TryTemplateAsync(), async path => { await model.ReadPreviewAsync(path); await model.TryTemplateAsync(true); },
-                () => model.TemplateReference, model.IsTemplateEditor);
-            SetDock(_template, Dock.Top); Children.Add(_template);
-        }
+        if (templatePane)
+            foreach (var pane in VisionFrameEditorPanels.Panes(model, new VisionFrameEditorPaneContext(SetView))) { _panes.Add(pane); SetDock(pane, Dock.Top); Children.Add(pane); }
         SetDock(_status, Dock.Bottom); Children.Add(_status); Children.Add(_canvas);
         _canvas.Editor = model.CanEdit ? model.Editor : null;
         _canvas.MouseLeftButtonUp += (_, e) =>
         {
             var p = e.GetPosition(_canvas);
-            if (View == 4) { var point = _canvas.Viewport.ToImage(new PointD(p.X, p.Y)); if (_pick != null) _pick(point); else _template?.Pick(point); RefreshPreview(); return; }
+            if (_model.MakesRegions(View)) { var point = _canvas.Viewport.ToImage(new PointD(p.X, p.Y)); if (_pick != null) _pick(point); else foreach (var pane in _panes.OfType<IVisionFramePickPane>()) pane.Pick(point); RefreshPreview(); return; }
             var caption = model.Pick(_canvas.Viewport.ToImage(new PointD(p.X, p.Y)), 5 / _canvas.Viewport.Scale);
             if (caption is not null) _status.Text = caption;
         };
         // 直方图页：光标所在像素的值画在直方图上。
         _canvas.MouseMove += (_, e) => { var p = e.GetPosition(_canvas); model.HoverAt(_canvas.Viewport.ToImage(new PointD(p.X, p.Y))); };
         _canvas.MouseLeave += (_, _) => model.HoverAt(null);
-        if (model.Caliper is not null || model.MeasureGroup is not null) AttachCaliper();
+        if (model.EditsOnCanvas) AttachCaliper();
         _source.SelectionChanged += (_, _) => RefreshPreview();
         _timer.Tick += OnTick;
         Loaded += (_, _) => { if (!_disposed) { _timer.Start(); RefreshPreview(); } };
@@ -260,17 +257,6 @@ internal sealed class VisionFrameEditorControl : DockPanel, IDisposable
         return new ComboBoxItem { Content = panel, Tag = choice };
     }
 
-    internal void InitializeTemplate(Func<Task> open)
-    {
-        bool started = false;
-        Loaded += async (_, _) =>
-        {
-            if (started) return; started = true;
-            try { await open(); if (!_disposed) { _template?.RefreshFields(); RefreshPreview(); } }
-            catch (Exception ex) { if (!_disposed) { _template?.RefreshFields(); RefreshPreview(); _status.Text = ex.Message; } }
-        };
-    }
-
     private void OnTick(object? sender, EventArgs e) => RefreshPreview();
     /// <summary>卡尺图上编辑：拖动起点/终点/带宽方块/采样带内部，松开后通知参数页刷新。</summary>
     // 图上编辑器随测量组的选中项变化，事件里总是取当前的编辑器。
@@ -325,16 +311,16 @@ internal sealed class VisionFrameEditorControl : DockPanel, IDisposable
             int view = View;
             _model.ImagePixelsPerScreenPixel = 1 / Math.Max(1e-9, _canvas.Viewport.Scale);
             using var frame = _model.Capture(view);
-            _canvas.Editor = view == 4 ? (_picking?.Invoke() == true || _template is { PickOrigin: true } or { PickDirection: true }) ? null : _model.Template?.Editor
-                : VisionFrameEditorPageModel.ShowsEditableOverlays(view) && !_model.IsTemplateEditor && _model.CanEdit && _model.CoordinateEditingReady ? _model.Editor : null;
+            _canvas.Editor = _model.MakesRegions(view) ? (_picking?.Invoke() == true || _panes.OfType<IVisionFramePickPane>().Any(p => p.IsPicking)) ? null : _model.ExtensionEditor(view)
+                : VisionFrameEditorPageModel.ShowsEditableOverlays(view) && !_model.IsAuthoringCanvas && _model.CanEdit && _model.CoordinateEditingReady ? _model.Editor : null;
             SyncToolbar();
             _model.UpdateHistogram(_canvas.ActualWidth > 0 && _canvas.ActualHeight > 0
                 ? _canvas.Viewport.Visible(_canvas.ActualWidth, _canvas.ActualHeight) : null);
-            if (frame is not null) { _canvas.Present(frame); if (_model.IsTemplateEditor && _fittedFrame != frame.FrameId) { _fittedFrame = frame.FrameId; _canvas.FitToWindow(); } _status.Text = view is 4 or 5 ? _model.Template?.Status : _model.Status; }
+            if (frame is not null) { _canvas.Present(frame); if (_model.IsAuthoringCanvas && _fittedFrame != frame.FrameId) { _fittedFrame = frame.FrameId; _canvas.FitToWindow(); } _status.Text = _model.ExtensionStatus(view) ?? _model.Status; }
             else
             {
-                if (view is 4 or 5 && _canvas.DisplayedFrameId != null) _canvas.ClearImage();
-                if (_status.Text.Length == 0) _status.Text = view is 4 or 5 ? _model.Template?.Status : _model.Status;
+                if (_model.ExtensionStatus(view) is not null && _canvas.DisplayedFrameId != null) _canvas.ClearImage();
+                if (_status.Text.Length == 0) _status.Text = _model.ExtensionStatus(view) ?? _model.Status;
             }
         }
         catch (Exception ex) { _canvas.Editor = null; _status.Text = ex.Message; }
@@ -343,14 +329,14 @@ internal sealed class VisionFrameEditorControl : DockPanel, IDisposable
     // 工具栏跟随当前视图和编辑器：编辑模板制作区域时才有画笔/橡皮；画完形状后编辑器自动回到“选择”，下拉框随之同步。
     private void SyncToolbar()
     {
-        bool templateMaking = View == 4 && _model.Template != null;
+        bool templateMaking = _model.MakesRegions(View);
         var editor = _canvas.Editor;
         _syncing = true;
         try
         {
-            if (_toolsForTemplate != templateMaking)
+            if (_toolsForMaking != templateMaking)
             {
-                _toolsForTemplate = templateMaking;
+                _toolsForMaking = templateMaking;
                 _tools = _model.RegionTools(templateMaking);
                 _tool.ItemsSource = _tools.Select(ToolItem).ToArray();
             }

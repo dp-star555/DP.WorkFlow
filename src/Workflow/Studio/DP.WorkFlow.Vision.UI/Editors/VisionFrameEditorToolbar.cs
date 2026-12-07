@@ -64,13 +64,13 @@ public sealed partial class VisionFrameEditorPageModel
         ? $"{_folderIndex + 1}/{_folder.Count} {Path.GetFileName(_manualPath)}" : Path.GetFileName(_manualPath);
 
     /// <summary>是否可以读取本地图像（宿主配置了读图器）。</summary>
-    public bool CanLoadFiles => _reader is not null && !IsTemplateEditor;
+    public bool CanLoadFiles => _reader is not null && !IsAuthoringCanvas;
 
     /// <summary>已加载文件夹时可前后切换。</summary>
     public bool CanStepFolder => _folder.Count > 1;
 
     /// <summary>是否支持“运行本节点”：宿主提供了试运行器且为分析类节点（采集节点不在编辑器里触发设备）。</summary>
-    public bool CanRun => _runner is not null && !IsTemplateEditor && _node is AnalyzeVisionFrameNodeModel;
+    public bool CanRun => _runner is not null && !IsAuthoringCanvas && _node is AnalyzeVisionFrameNodeModel;
 
     /// <summary>是否正在运行本节点。</summary>
     public bool IsRunning => Volatile.Read(ref _running) != 0;
@@ -79,28 +79,24 @@ public sealed partial class VisionFrameEditorPageModel
     /// “卡尺”下拉的可选布局：卡尺测量可在线/扇环之间切换；找线、找圆、找矩形各自固定一种布局；
     /// 测量组列出全部布局并显示选中项的布局（新增项在“测量项”列表里按类型添加）；没有卡尺的节点为空（隐藏下拉）。
     /// </summary>
-    public IReadOnlyList<VisionCaliperLayoutChoice> CaliperLayouts => MeasureGroup is not null ? VisionCaliperLayoutChoice.All
-        : Caliper?.Layouts ?? Array.Empty<VisionCaliperLayoutChoice>();
+    public IReadOnlyList<VisionCaliperLayoutChoice> CaliperLayouts => LayoutOwner?.CaliperLayouts
+        ?? Caliper?.Layouts ?? Array.Empty<VisionCaliperLayoutChoice>();
+
+    // 接管“卡尺”下拉的专用部分（如测量组按选中测量项显示布局）。
+    private VisionFrameEditorExtension? LayoutOwner => Extensions.FirstOrDefault(e => e.OverridesCaliperLayouts);
 
     /// <summary>当前卡尺布局；没有卡尺时为空。</summary>
-    public VisionCaliperLayoutChoice? CaliperLayout => MeasureGroup is { } group
-        ? group.Items.FirstOrDefault(i => i.Id == SelectedMeasureItemId)?.Kind switch
-        {
-            EVisionMeasureKind.Line => VisionCaliperLayoutChoice.Line,
-            EVisionMeasureKind.Circle => VisionCaliperLayoutChoice.Annulus,
-            EVisionMeasureKind.Rectangle => VisionCaliperLayoutChoice.Rectangle,
-            _ => null
-        }
+    public VisionCaliperLayoutChoice? CaliperLayout => LayoutOwner is { } owner ? owner.CaliperLayout
         : Caliper?.Layout;
 
     /// <summary>卡尺下拉是否可以切换（只有卡尺测量节点可以）。</summary>
-    public bool CanSwitchCaliperLayout => Caliper is { CanSwitchLayout: true } && MeasureGroup is null;
+    public bool CanSwitchCaliperLayout => Caliper is { CanSwitchLayout: true } && LayoutOwner is null;
 
     /// <summary>切换卡尺布局（只有卡尺测量节点可切换），保持在图上的位置；变化时返回 true 并通知参数页。</summary>
     /// <param name="layout">目标布局。</param>
     public bool SetCaliperLayout(EVisionCaliperLayout layout)
     {
-        if (MeasureGroup is not null || Caliper is not { CanSwitchLayout: true } caliper || !caliper.SetLayout(layout)) return false;
+        if (LayoutOwner is not null || Caliper is not { CanSwitchLayout: true } caliper || !caliper.SetLayout(layout)) return false;
         NotifyConfigurationChanged(); InvalidatePreview();
         return true;
     }

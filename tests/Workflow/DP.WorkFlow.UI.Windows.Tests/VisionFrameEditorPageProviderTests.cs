@@ -22,7 +22,7 @@ public sealed class VisionFrameEditorPageProviderTests
         Assert.Equal("Image", page.PageId);
         Assert.Equal(VisionFrameEditorPageProvider.RendererKey, page.RendererKey);
         Assert.NotNull(model.Caliper);
-        Assert.Null(model.Template);
+        Assert.Null(model.Extension<VisionTemplateExtension>());
         model.NotifyConfigurationChanged();
         Assert.Equal(1, notifications);
     }
