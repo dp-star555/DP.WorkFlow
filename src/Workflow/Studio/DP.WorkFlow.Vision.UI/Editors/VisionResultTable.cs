@@ -11,7 +11,8 @@ namespace DP.WorkFlow.Vision.UI;
 /// <param name="Highlight">点选时高亮的几何（原图坐标）；没有可定位几何时为空。</param>
 /// <param name="Marker">点选时高亮的点；有几何时为空。</param>
 /// <param name="Detail">状态栏说明。</param>
-public sealed record VisionResultRow(IReadOnlyList<string> Cells, Geometry? Highlight, PointD? Marker, string Detail);
+/// <param name="Keys">与列对应的排序值（数值按大小、文字按字典序）；为空时按单元格文字排序。</param>
+public sealed record VisionResultRow(IReadOnlyList<string> Cells, Geometry? Highlight, PointD? Marker, string Detail, IReadOnlyList<IComparable?>? Keys = null);
 
 /// <summary>
 /// 所有视觉节点共用的结果表格（对应 VisionMaster “当前结果”、VisionPro LastRun 记录的表格视图）：
@@ -30,10 +31,71 @@ public sealed class VisionResultTable
     public const int MaximumColumns = 12;
     private static readonly HashSet<string> SkippedLists = new(StringComparer.Ordinal) { "DisplayItems", "DisplayGeometry", "Histogram", "Counts", "InlierIndices", "Texts" };
 
-    private VisionResultTable(string title, IReadOnlyList<string> columns, IReadOnlyList<VisionResultRow> rows)
+    private VisionResultTable(string title, IReadOnlyList<string> columns, IReadOnlyList<VisionResultRow> rows,
+        IReadOnlyList<string>? lists = null, string? list = null, int sortColumn = -1, bool descending = false, IReadOnlyList<VisionResultRow>? original = null)
     {
-        Title = title; Columns = columns; Rows = rows;
+        Title = title; Columns = columns; Rows = rows; Lists = lists ?? Array.Empty<string>(); List = list; _original = original ?? rows;
+        SortColumn = sortColumn; SortDescending = descending;
     }
+
+    private readonly IReadOnlyList<VisionResultRow> _original;
+
+    /// <summary>结果里所有可列成表格的实例列表（显示名）；多于一个时可切换。</summary>
+    public IReadOnlyList<string> Lists { get; }
+    /// <summary>当前显示的列表（显示名）；显示项表格为空。</summary>
+    public string? List { get; }
+    /// <summary>排序列；-1 为原始顺序。</summary>
+    public int SortColumn { get; }
+    /// <summary>是否降序。</summary>
+    public bool SortDescending { get; }
+
+    /// <summary>按某列排序后的新表（“#”列保留原序号，便于对照图上标签）；-1 恢复原始顺序。</summary>
+    /// <param name="column">列序号。</param><param name="descending">是否降序。</param>
+    public VisionResultTable Sorted(int column, bool descending)
+    {
+        if (column < -1 || column >= Columns.Count) throw new ArgumentOutOfRangeException(nameof(column));
+        IReadOnlyList<VisionResultRow> rows = _original;
+        if (column >= 0)
+        {
+            var ordered = _original.Select((row, index) => (row, index)).ToList();
+            ordered.Sort((a, b) =>
+            {
+                int c = CompareKeys(Key(a.row, column), Key(b.row, column));
+                if (descending) c = -c;
+                return c != 0 ? c : a.index.CompareTo(b.index); // 相等时保持原顺序
+            });
+            rows = ordered.Select(o => o.row).ToArray();
+        }
+        return new VisionResultTable(Title, Columns, rows, Lists, List, column, descending, _original);
+    }
+
+    private static IComparable? Key(VisionResultRow row, int column) => row.Keys is { } keys && column < keys.Count ? keys[column] : row.Cells[column];
+
+    // 空值排在最后；数值与数值比大小；其余按文字比较。
+    private static int CompareKeys(IComparable? a, IComparable? b)
+    {
+        if (a is null) return b is null ? 0 : 1;
+        if (b is null) return -1;
+        if (IsNumber(a) && IsNumber(b)) return Convert.ToDouble(a, CultureInfo.InvariantCulture).CompareTo(Convert.ToDouble(b, CultureInfo.InvariantCulture));
+        if (a.GetType() == b.GetType()) return a.CompareTo(b);
+        return string.CompareOrdinal(a.ToString(), b.ToString());
+    }
+
+    private static bool IsNumber(object value) => value is byte or sbyte or short or ushort or int or uint or long or ulong or float or double or decimal;
+
+    /// <summary>导出为 CSV（RFC 4180：含逗号、引号或换行的单元格加引号）；第一行为列名。</summary>
+    public string ToCsv()
+    {
+        var text = new System.Text.StringBuilder();
+        text.Append(string.Join(",", Columns.Select(Quote))).Append("\r\n");
+        foreach (var row in Rows) text.Append(string.Join(",", row.Cells.Select(Quote))).Append("\r\n");
+        return text.ToString();
+        static string Quote(string cell) => cell.IndexOfAny(new[] { ',', '"', '\r', '\n' }) >= 0 ? "\"" + cell.Replace("\"", "\"\"") + "\"" : cell;
+    }
+
+    /// <summary>写 CSV 文件，UTF-8 带 BOM（Excel 直接打开中文不乱码）。</summary>
+    /// <param name="path">文件路径。</param>
+    public void WriteCsv(string path) => File.WriteAllText(path, ToCsv(), new System.Text.UTF8Encoding(true));
 
     /// <summary>空表（尚未运行或没有结果）。</summary>
     public static VisionResultTable Empty { get; } = new("暂无结果", Array.Empty<string>(), Array.Empty<VisionResultRow>());
@@ -47,10 +109,11 @@ public sealed class VisionResultTable
 
     /// <summary>由结果对象生成表格；不认识的对象返回空表。</summary>
     /// <param name="facts">节点结果。</param>
-    public static VisionResultTable From(object? facts)
+    /// <param name="list">要显示的列表（显示名，见 <see cref="Lists"/>）；为空或不存在时取元素最多的列表。</param>
+    public static VisionResultTable From(object? facts, string? list = null)
     {
         if (facts is null) return Empty;
-        try { return FromList(facts) ?? FromDisplay(facts) ?? Empty; }
+        try { return FromList(facts, list) ?? FromDisplay(facts) ?? Empty; }
         catch (Exception error) when (error is TargetInvocationException or InvalidOperationException or ArgumentException or NotSupportedException)
         {
             // 结果对象的计算属性抛错时只影响表格，不影响画布。
@@ -58,9 +121,10 @@ public sealed class VisionResultTable
         }
     }
 
-    private static VisionResultTable? FromList(object facts)
+    private static VisionResultTable? FromList(object facts, string? wanted)
     {
-        (PropertyInfo Property, IList Items, Type Element)? best = null;
+        (PropertyInfo Property, IList Items, Type Element)? best = null, named = null;
+        var lists = new List<string>();
         foreach (var property in facts.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance))
         {
             if (property.GetIndexParameters().Length > 0 || SkippedLists.Contains(property.Name) || property.PropertyType == typeof(string)) continue;
@@ -69,9 +133,13 @@ public sealed class VisionResultTable
             if (ScalarProperties(element).Count == 0) continue;
             if (property.GetValue(facts) is not IEnumerable values) continue;
             var items = values.Cast<object?>().Take(MaximumRows + 1).Where(v => v is not null).ToList();
+            if (items.Count == 0) continue;
+            string name = WorkflowOutputDisplayNames.Resolve(property);
+            lists.Add(name);
+            if (name == wanted) named = (property, items, element);
             if (best is null || items.Count > best.Value.Items.Count) best = (property, items, element);
         }
-        if (best is not { } chosen || chosen.Items.Count == 0) return null;
+        if ((named ?? best) is not { } chosen) return null;
         var columns = ScalarProperties(chosen.Element);
         var rows = chosen.Items.Cast<object>().Take(MaximumRows).Select((item, index) =>
         {
@@ -79,12 +147,24 @@ public sealed class VisionResultTable
             cells.AddRange(columns.Select(c => Format(Read(c, item))));
             var (geometry, marker) = Locate(item);
             var detail = string.Join("；", columns.Select((c, i) => $"{WorkflowOutputDisplayNames.Resolve(c)} {cells[i + 1]}"));
-            return new VisionResultRow(cells, geometry, marker, $"#{index + 1}：{detail}");
+            var keys = new List<IComparable?> { index + 1 };
+            keys.AddRange(columns.Select(c => SortKey(Read(c, item))));
+            return new VisionResultRow(cells, geometry, marker, $"#{index + 1}：{detail}", keys);
         }).ToArray();
         string count = chosen.Items.Count > MaximumRows ? $"前{MaximumRows}项" : chosen.Items.Count.ToString(CultureInfo.InvariantCulture);
         return new VisionResultTable($"{WorkflowOutputDisplayNames.Resolve(chosen.Property)}（{count}）",
-            new[] { "#" }.Concat(columns.Select(WorkflowOutputDisplayNames.Resolve)).ToArray(), rows);
+            new[] { "#" }.Concat(columns.Select(WorkflowOutputDisplayNames.Resolve)).ToArray(), rows, lists, WorkflowOutputDisplayNames.Resolve(chosen.Property));
     }
+
+    // 排序值：数值和时间用原值；点按 X 再 Y 无法单值比较，按文字；其余按文字。
+    private static IComparable? SortKey(object? value) => value switch
+    {
+        null => null,
+        double d when double.IsNaN(d) => null,
+        PointD => VisionResultTable.Format(value),
+        IComparable c when value is not string => c,
+        _ => VisionResultTable.Format(value)
+    };
 
     private static VisionResultTable? FromDisplay(object facts)
     {
@@ -97,7 +177,8 @@ public sealed class VisionResultTable
         if (items.Count == 0) return null;
         var rows = items.Take(MaximumRows).Select((item, index) => new VisionResultRow(
             new[] { (index + 1).ToString(CultureInfo.InvariantCulture), VisionDisplayToggles.RoleText(item.Role), item.Label ?? "", item.Detail ?? "" },
-            item.Geometry, item.Marker, item.Detail ?? item.Label ?? VisionDisplayToggles.RoleText(item.Role))).ToArray();
+            item.Geometry, item.Marker, item.Detail ?? item.Label ?? VisionDisplayToggles.RoleText(item.Role),
+            new IComparable?[] { index + 1, VisionDisplayToggles.RoleText(item.Role), item.Label ?? "", item.Detail ?? "" })).ToArray();
         return new VisionResultTable($"图形（{items.Count}）", new[] { "#", "类型", "标签", "说明" }, rows);
     }
 

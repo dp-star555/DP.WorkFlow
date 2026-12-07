@@ -5,32 +5,41 @@ namespace DP.WorkFlow.Vision.UI.WinForms;
 /// <summary>
 /// 所有视觉节点共用的左侧“结果表格”页：一行一个实例（连通域、匹配、条码、缺陷……）或一个图形，
 /// 列由结果对象自动生成；选中一行时右侧画布用品红色高亮该实例，状态栏显示该行说明。
+/// 点列头排序（再点切换升降序）；结果里有多个列表时可切换；可导出 CSV。
 /// </summary>
 internal sealed class VisionResultTableControl : UserControl
 {
+    private static ModernTheme Theme => DP.WorkFlow.UI.WinForms.WorkflowWinFormsTheme.Modern;
     private readonly VisionFrameEditorPageModel _model;
     private readonly ModernDataGridView _grid = new()
     {
-        Dock = DockStyle.Fill, Theme = DP.WorkFlow.UI.WinForms.WorkflowWinFormsTheme.Modern, ReadOnly = true, AllowUserToAddRows = false, AllowUserToDeleteRows = false,
+        Dock = DockStyle.Fill, Theme = Theme, ReadOnly = true, AllowUserToAddRows = false, AllowUserToDeleteRows = false,
         AllowUserToResizeRows = false, MultiSelect = false, SelectionMode = DataGridViewSelectionMode.FullRowSelect,
         RowHeadersVisible = false, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.DisplayedCells
     };
-    private readonly Label _title = new() { Dock = DockStyle.Top, Height = 28, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
+    private readonly Label _title = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
+    private readonly ModernSelect _list = new() { Dock = DockStyle.Right, Width = 130, Theme = Theme, DropDownAnimationDuration = 0, Visible = false };
+    private readonly ModernButton _export = new() { Dock = DockStyle.Right, Text = "导出 CSV", Width = 90, Theme = Theme };
     private readonly Label _empty = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Text = "暂无结果\r\n运行流程或点画布工具栏的“运行”后，这里列出每个结果实例。" };
     private bool _syncing;
 
     public VisionResultTableControl(VisionFrameEditorPageModel model)
     {
         _model = model;
+        var header = new Panel { Dock = DockStyle.Top, Height = 34, Padding = new Padding(0, 2, 0, 2) };
+        header.Controls.Add(_title); header.Controls.Add(_list); header.Controls.Add(_export);
         var body = new Panel { Dock = DockStyle.Fill };
         body.Controls.Add(_grid); body.Controls.Add(_empty);
-        Controls.Add(body); Controls.Add(_title);
+        Controls.Add(body); Controls.Add(header);
         _grid.SelectionChanged += (_, _) =>
         {
             if (_syncing) return;
             int row = _grid.SelectedRows.Count == 1 ? _grid.SelectedRows[0].Index : -1;
             if (row < _model.ResultTable.Rows.Count) _model.SelectResultRow(row);
         };
+        _grid.ColumnHeaderMouseClick += (_, e) => { if (e.Button == MouseButtons.Left) _model.SortResultTable(e.ColumnIndex); };
+        _list.SelectedIndexChanged += (_, _) => { if (!_syncing && _list.SelectedItem is string list) _model.SelectResultList(list); };
+        _export.Click += (_, _) => Export();
         _model.ResultTableChanged += OnChanged;
         Reload();
     }
@@ -47,6 +56,16 @@ internal sealed class VisionResultTableControl : UserControl
         BeginInvoke(new Action(Reload));
     }
 
+    private void Export()
+    {
+        var table = _model.ResultTable;
+        if (table.Rows.Count == 0) return;
+        using var dialog = new SaveFileDialog { Title = "导出结果表格", Filter = "CSV 文件|*.csv", FileName = $"{(table.List ?? "结果")}_{DateTime.Now:yyyyMMdd_HHmmss}.csv" };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        try { table.WriteCsv(dialog.FileName); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { MessageBox.Show(this, ex.Message, "导出失败", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+    }
+
     private void Reload()
     {
         if (IsDisposed) return;
@@ -56,12 +75,24 @@ internal sealed class VisionResultTableControl : UserControl
         {
             _grid.SuspendLayout();
             _grid.Rows.Clear(); _grid.Columns.Clear();
-            for (int i = 0; i < table.Columns.Count; i++) _grid.Columns.Add("c" + i, table.Columns[i]);
+            for (int i = 0; i < table.Columns.Count; i++)
+            {
+                int column = _grid.Columns.Add("c" + i, table.Columns[i]);
+                _grid.Columns[column].SortMode = DataGridViewColumnSortMode.Programmatic;
+                _grid.Columns[column].HeaderCell.SortGlyphDirection = i != table.SortColumn ? SortOrder.None
+                    : table.SortDescending ? SortOrder.Descending : SortOrder.Ascending;
+            }
             foreach (var row in table.Rows) _grid.Rows.Add(row.Cells.Cast<object>().ToArray());
             _grid.ClearSelection();
             _grid.ResumeLayout();
             _title.Text = table.Title;
-            _grid.Visible = table.Rows.Count > 0; _empty.Visible = table.Rows.Count == 0;
+            _grid.Visible = table.Rows.Count > 0; _empty.Visible = table.Rows.Count == 0; _export.Enabled = table.Rows.Count > 0;
+            _list.Visible = table.Lists.Count > 1;
+            if (_list.Visible)
+            {
+                _list.Items.Clear(); _list.Items.AddRange(table.Lists.Cast<object>().ToArray());
+                _list.SelectedItem = table.List;
+            }
         }
         finally { _syncing = false; }
     }

@@ -7,7 +7,9 @@ namespace DP.WorkFlow.Vision.UI;
 public sealed partial class VisionFrameEditorPageModel
 {
     private object? _tableFacts;
-    private bool _tableBuilt;
+    private bool _tableBuilt, _sortDescending;
+    private string? _tableList;
+    private int _sortColumn = -1;
 
     /// <summary>画布显示开关（按角色和图上文字）；只影响本窗口绘制。</summary>
     public VisionDisplayToggles Display { get; } = new();
@@ -46,13 +48,51 @@ public sealed partial class VisionFrameEditorPageModel
         get { lock (_gate) return SelectedResultRow >= 0 && SelectedResultRow < ResultTable.Rows.Count ? ResultTable.Rows[SelectedResultRow].Detail : ""; }
     }
 
+    /// <summary>
+    /// 按列排序结果表格：点同一列在升序、降序间切换；“#”列保留原序号，图上标签不变。选中行随之取消。
+    /// </summary>
+    /// <param name="column">列序号；-1 恢复原始顺序。</param>
+    public void SortResultTable(int column)
+    {
+        lock (_gate)
+        {
+            if (column < -1 || column >= ResultTable.Columns.Count) throw new ArgumentOutOfRangeException(nameof(column));
+            _sortDescending = column >= 0 && column == _sortColumn && !_sortDescending;
+            _sortColumn = column;
+            ResultTable = ResultTable.Sorted(column, _sortDescending);
+            SelectedResultRow = -1; _lastKey = null;
+        }
+        ResultTableChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>切换结果表格显示的实例列表（结果里有多个列表时，例如“匹配结果”和“候选”）。</summary>
+    /// <param name="list">列表显示名，见 <see cref="VisionResultTable.Lists"/>。</param>
+    public void SelectResultList(string list)
+    {
+        lock (_gate)
+        {
+            if (!ResultTable.Lists.Contains(list) || list == ResultTable.List) return;
+            _tableList = list; _sortColumn = -1; _sortDescending = false;
+            RebuildResultTable();
+            SelectedResultRow = -1; _lastKey = null;
+        }
+        ResultTableChanged?.Invoke(this, EventArgs.Empty);
+    }
+
     private void UpdateResultTable(object? facts)
     {
         if (_tableBuilt && ReferenceEquals(facts, _tableFacts)) return;
         _tableBuilt = true; _tableFacts = facts;
-        ResultTable = VisionResultTable.From(facts);
+        RebuildResultTable();
         SelectedResultRow = -1;
         ResultTableChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    // 新结果沿用用户选的列表和排序（列表不存在时回到元素最多的列表，排序列越界时恢复原顺序）。
+    private void RebuildResultTable()
+    {
+        var table = VisionResultTable.From(_tableFacts, _tableList);
+        ResultTable = _sortColumn >= 0 && _sortColumn < table.Columns.Count ? table.Sorted(_sortColumn, _sortDescending) : table;
     }
 
     // 选中实例用醒目的品红色再画一遍；点画成比普通标记大一倍的 ×。

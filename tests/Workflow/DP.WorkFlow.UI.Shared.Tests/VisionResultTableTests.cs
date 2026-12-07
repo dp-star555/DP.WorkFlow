@@ -78,4 +78,52 @@ public sealed class VisionResultTableTests
             Assert.Equal("", page.SelectedResultDetail);
         }
     }
+
+    [Fact]
+    public void Sorting_ByNumberNotText_KeepsOriginalIndex_AndCanRestore()
+    {
+        var box = new RectangleGeometry(new PointD(5, 5), 4, 2);
+        var fact = new MultiFact
+        {
+            Parts = new[] { new Part(9, default, true, box), new Part(100, default, false, box), new Part(20, default, true, box) },
+            Few = new[] { new Part(1, default, true, box), new Part(2, default, true, box) }
+        };
+        var table = VisionResultTable.From(fact);
+        Assert.Equal(new[] { "实例列表", "别的列表" }, table.Lists);
+        Assert.Equal("实例列表", table.List);
+        var ascending = table.Sorted(1, false);
+        Assert.Equal(new[] { "9", "20", "100" }, ascending.Rows.Select(r => r.Cells[1])); // 数值比较，不是 "100" < "20"
+        Assert.Equal(new[] { "1", "3", "2" }, ascending.Rows.Select(r => r.Cells[0])); // 原序号保留
+        Assert.Equal(new[] { "100", "20", "9" }, table.Sorted(1, true).Rows.Select(r => r.Cells[1]));
+        Assert.Equal(new[] { "1", "2", "3" }, ascending.Sorted(-1, false).Rows.Select(r => r.Cells[0]));
+        var other = VisionResultTable.From(fact, "别的列表");
+        Assert.Equal("别的列表（2）", other.Title);
+        Assert.Equal("实例列表", VisionResultTable.From(fact, "不存在").List);
+    }
+
+    [Fact]
+    public void Csv_QuotesSpecialCells_AndWritesUtf8Bom()
+    {
+        var circle = new RobustCircleResult("f", new PointD(10, 10), 4, new[] { 0, 1, 2 }, .1);
+        var table = VisionResultTable.From(circle);
+        var csv = table.ToCsv();
+        Assert.StartsWith("#,类型,标签,说明\r\n", csv);
+        Assert.Contains("\"(10, 10)\"", VisionResultTable.From(new MultiFact { Parts = new[] { new Part(1, new PointD(10, 10), true, new RectangleGeometry(new PointD(5, 5), 4, 2)) } }).ToCsv());
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".csv");
+        try
+        {
+            table.WriteCsv(path);
+            var bytes = File.ReadAllBytes(path);
+            Assert.Equal(new byte[] { 0xEF, 0xBB, 0xBF }, bytes.Take(3));
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void PageModel_SortRejectsColumnOutsideTable()
+    {
+        using var page = new VisionFrameEditorPageModel(new AnalyzeVisionColorNodeModel());
+        Assert.Equal(-1, page.SelectedResultRow);
+        Assert.Throws<ArgumentOutOfRangeException>(() => page.SortResultTable(3)); // 空表没有列
+    }
 }
