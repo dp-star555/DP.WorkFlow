@@ -37,7 +37,7 @@ public abstract class FindVisionShapeNodeModel : AnalyzeVisionFrameNodeModel, IW
     [WorkflowProperty("采样半宽", "每把卡尺垂直于扫描方向的单侧采样步数0..63，实际半宽=半宽×间隔。", Category = "卡尺")]
     public int HalfWidth { get; set; } = 2;
     /// <summary>垂直采样间隔；绑定坐标系时为业务单位。</summary>
-    [WorkflowProperty("垂直采样间隔", "原图有效间隔须在0.1..10像素；绑定坐标系时为业务单位。", Category = "卡尺")]
+    [WorkflowProperty("垂直采样间隔", "原图有效间隔须在0.1..10像素；绑定坐标系时为业务单位。", Category = "卡尺", Advanced = true)]
     public double BandSampleStep { get; set; } = 1;
     /// <summary>最小绝对灰度梯度。</summary>
     [WorkflowProperty("最小梯度", "绝对灰度变化/像素，低于此值不算边缘。", Category = "边缘")]
@@ -49,7 +49,7 @@ public abstract class FindVisionShapeNodeModel : AnalyzeVisionFrameNodeModel, IW
     [WorkflowProperty("边缘选择", "一把卡尺找到多条边（边缘对模式为多对）时取哪一条（对）。", Category = "边缘")]
     public EVisionEdgeChoice EdgeChoice { get; set; }
     /// <summary>边缘模式。</summary>
-    [WorkflowProperty("边缘模式", "单边缘：每把卡尺取一个边缘点拟合；边缘对：每把卡尺取一对相邻、极性相反的边缘，用中点拟合中心线/中心圆并输出各卡尺宽度。边缘对模式下“边缘极性”指第一个边缘。", Category = "边缘")]
+    [WorkflowProperty("边缘模式", "单边缘：每把卡尺取一个边缘点拟合；边缘对：每把卡尺取一对相邻、极性相反的边缘，用中点拟合中心线/中心圆并输出各卡尺宽度。边缘对模式下“边缘极性”指第一个边缘。", Category = "边缘", Advanced = true)]
     public EVisionCaliperEdgeMode EdgeMode { get; set; }
     /// <summary>边缘对最小宽度；绑定坐标系时为业务单位。</summary>
     [WorkflowPropertyVisibleWhen(nameof(EdgeMode), nameof(EVisionCaliperEdgeMode.Pair))]
@@ -60,16 +60,16 @@ public abstract class FindVisionShapeNodeModel : AnalyzeVisionFrameNodeModel, IW
     [WorkflowProperty("最大宽度", "边缘对宽度上限（含）；原图像素，绑定坐标系时为业务单位。", Category = "边缘对")]
     public double MaximumPairWidth { get; set; } = 1000;
     /// <summary>边缘最小间距；绑定坐标系时为业务单位。</summary>
-    [WorkflowProperty("边缘最小间距", "同一把卡尺内梯度强者优先的非极大抑制距离；原图像素，绑定坐标系时为业务单位。", Category = "边缘")]
+    [WorkflowProperty("边缘最小间距", "同一把卡尺内梯度强者优先的非极大抑制距离；原图像素，绑定坐标系时为业务单位。", Category = "边缘", Advanced = true)]
     public double MinimumSeparation { get; set; } = 2;
     /// <summary>内点距离阈值；绑定坐标系时为业务单位。</summary>
     [WorkflowProperty("内点距离阈值", "边缘点到拟合结果的距离不超过此值才算内点；原图像素，绑定坐标系时为业务单位。", Category = "拟合")]
     public double DistanceThreshold { get; set; } = 1;
     /// <summary>拟合时剔除的点数。</summary>
-    [WorkflowProperty("忽略点数", "拟合时按残差从大到小剔除的点数（逐个剔除并重新拟合），用于排除毛刺、缺口等干扰；被剔除的点显示为忽略点。0..卡尺数量−最少内点。", Category = "拟合")]
+    [WorkflowProperty("忽略点数", "拟合时按残差从大到小剔除的点数（逐个剔除并重新拟合），用于排除毛刺、缺口等干扰；被剔除的点显示为忽略点。0..卡尺数量−最少内点。", Category = "拟合", Advanced = true)]
     public int IgnoreCount { get; set; }
     /// <summary>最少内点数。</summary>
-    [WorkflowProperty("最少内点", "至少3，内点不足时执行失败。", Category = "拟合")]
+    [WorkflowProperty("最少内点", "至少3，内点不足时执行失败。", Category = "拟合", Advanced = true)]
     public int MinimumInliers { get; set; } = 3;
 
     /// <inheritdoc/>

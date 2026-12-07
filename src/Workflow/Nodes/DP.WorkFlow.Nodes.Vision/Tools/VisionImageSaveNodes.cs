@@ -74,22 +74,22 @@ public sealed class SaveVisionImageNodeModel : WorkflowNodeModel, IWorkflowNodeC
     [WorkflowProperty("图像格式", "BMP 最快文件最大；PNG/TIFF 无损；JPEG 最小但有损，不适合复检测量。", Category = "格式")]
     public EImageFileFormat Format { get; set; } = EImageFileFormat.Png;
     /// <summary>JPEG 质量。</summary>
-    [WorkflowProperty("JPEG质量", "1..100。", Category = "格式")]
+    [WorkflowProperty("JPEG质量", "1..100。", Category = "格式", Advanced = true)]
     [WorkflowPropertyVisibleWhen(nameof(Format), nameof(EImageFileFormat.Jpeg))]
     public int JpegQuality { get; set; } = 95;
     /// <summary>PNG 压缩级别。</summary>
-    [WorkflowProperty("PNG压缩级别", "0..9；0 最快不压缩，1 适合在线存图，9 最小最慢。", Category = "格式")]
+    [WorkflowProperty("PNG压缩级别", "0..9；0 最快不压缩，1 适合在线存图，9 最小最慢。", Category = "格式", Advanced = true)]
     [WorkflowPropertyVisibleWhen(nameof(Format), nameof(EImageFileFormat.Png))]
     public int PngCompression { get; set; } = 1;
     /// <summary>后台保存。</summary>
-    [WorkflowProperty("后台保存", "开启时节点不等待编码和写盘；队列满时等待，不丢图。", Category = "性能")]
+    [WorkflowProperty("后台保存", "开启时节点不等待编码和写盘；队列满时等待，不丢图。", Category = "性能", Advanced = true)]
     public bool Background { get; set; } = true;
     /// <summary>后台队列容量。</summary>
-    [WorkflowProperty("后台队列容量", "1..256 张；每张占用一份图像内存。", Category = "性能")]
+    [WorkflowProperty("后台队列容量", "1..256 张；每张占用一份图像内存。", Category = "性能", Advanced = true)]
     [WorkflowPropertyVisibleWhen(nameof(Background), "True")]
     public int QueueCapacity { get; set; } = 16;
     /// <summary>最小剩余空间。</summary>
-    [WorkflowProperty("最小剩余空间(MB)", "目标磁盘剩余空间低于它时不保存（输出未保存原因，不报错）；0 表示不检查。", Category = "保护")]
+    [WorkflowProperty("最小剩余空间(MB)", "目标磁盘剩余空间低于它时不保存（输出未保存原因，不报错）；0 表示不检查。", Category = "保护", Advanced = true)]
     public int MinimumFreeMegabytes { get; set; } = 1024;
 
     /// <summary>写选项。</summary>

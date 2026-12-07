@@ -203,10 +203,10 @@ public sealed class FitVisionRobustCircleNodeModel : AnalyzeVisionFrameNodeModel
     [WorkflowProperty("内点距离阈值", "点到圆周的径向距离；原图像素，绑定定位后为业务局部单位。", Category = "拟合")]
     public double DistanceThreshold { get; set; } = .5;
     /// <summary>RANSAC 预算。</summary>
-    [WorkflowProperty("采样迭代预算", "1..1024，总距离评估不超过400万。", Category = "拟合")]
+    [WorkflowProperty("采样迭代预算", "1..1024，总距离评估不超过400万。", Category = "拟合", Advanced = true)]
     public int Iterations { get; set; } = 256;
     /// <summary>最少内点。</summary>
-    [WorkflowProperty("最少内点", "至少3，证据不足则执行失败。", Category = "拟合")]
+    [WorkflowProperty("最少内点", "至少3，证据不足则执行失败。", Category = "拟合", Advanced = true)]
     public int MinimumInliers { get; set; } = 3;
     /// <inheritdoc/>
     public override IReadOnlyList<string> ValidateConfiguration()

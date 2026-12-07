@@ -61,7 +61,7 @@ public sealed class UndistortVisionImageNodeModel : AnalyzeVisionFrameNodeModel,
     [WorkflowPropertyEditor(WorkflowPropertyEditorKeys.FolderPath)]
     public string CalibrationFolder { get; set; } = string.Empty;
     /// <summary>文件类型。</summary>
-    [WorkflowProperty("文件类型", "用分号分隔图像扩展名。", Category = "标定")]
+    [WorkflowProperty("文件类型", "用分号分隔图像扩展名。", Category = "标定", Advanced = true)]
     public string Extensions { get; set; } = ".png;.bmp;.tif;.tiff";
     /// <summary>标定板类型。</summary>
     [WorkflowProperty("标定板", "棋盘格（行列数指内角点数）或对称圆点阵（浅底深圆，行列数指圆点数）。", Category = "标定")]

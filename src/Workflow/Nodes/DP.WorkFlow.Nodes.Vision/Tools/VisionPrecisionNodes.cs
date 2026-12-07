@@ -60,13 +60,13 @@ public sealed class MeasureVisionCaliperNodeModel : AnalyzeVisionFrameNodeModel,
     [WorkflowProperty("扫描角度", "度，绝对值 (0, 360]；正为顺时针、负为逆时针，决定扫描方向与极性方向。", Category = "采样带", Unit = "°")]
     public double SweepAngle { get; set; } = 90;
     /// <summary>沿扫描方向的剖面采样间隔。</summary>
-    [WorkflowProperty("采样间隔", "沿扫描方向（直线为起点→终点，圆弧为起始角→终止角）每隔多少像素取一个剖面点，原图 0.1..10，默认 1；绑定定位后为局部单位。", Category = "采样带")]
+    [WorkflowProperty("采样间隔", "沿扫描方向（直线为起点→终点，圆弧为起始角→终止角）每隔多少像素取一个剖面点，原图 0.1..10，默认 1；绑定定位后为局部单位。", Category = "采样带", Advanced = true)]
     public double ScanStep { get; set; } = 1;
     /// <summary>垂直采样半宽。</summary>
     [WorkflowProperty("采样半宽", "单侧垂直采样步数0..63（圆弧为半径方向），与垂直采样间隔共同决定实际带宽。", Category = "采样带")]
     public int HalfWidth { get; set; } = 2;
     /// <summary>垂直采样间隔；绑定定位时为局部单位。</summary>
-    [WorkflowProperty("垂直采样间隔", "半宽为采样步数；实际半宽=半宽×间隔。随定位尺度转换，原图有效间隔必须在0.1..10。", Category = "采样带")]
+    [WorkflowProperty("垂直采样间隔", "半宽为采样步数；实际半宽=半宽×间隔。随定位尺度转换，原图有效间隔必须在0.1..10。", Category = "采样带", Advanced = true)]
     public double BandSampleStep { get; set; } = 1;
     /// <summary>最小绝对灰度梯度/像素。</summary>
     [WorkflowProperty("最小梯度", "绝对灰度变化/像素。", Category = "边缘")]
@@ -75,10 +75,10 @@ public sealed class MeasureVisionCaliperNodeModel : AnalyzeVisionFrameNodeModel,
     [WorkflowProperty("边缘极性", "均沿扫描方向判断明暗变化（直线为起点到终点，圆弧为起始角到终止角）。", Category = "边缘")]
     public ECaliperPolarity Polarity { get; set; }
     /// <summary>边缘最小间距。</summary>
-    [WorkflowProperty("边缘最小间距", "梯度强者优先的非极大抑制；原图像素，绑定定位后为局部单位。", Category = "边缘")]
+    [WorkflowProperty("边缘最小间距", "梯度强者优先的非极大抑制；原图像素，绑定定位后为局部单位。", Category = "边缘", Advanced = true)]
     public double MinimumSeparation { get; set; } = 2;
     /// <summary>边缘模式。</summary>
-    [WorkflowProperty("边缘模式", "单边缘：输出剖面上的各个边缘；边缘对：把相邻、极性相反的两个边缘配成一对，输出中点与宽度（线宽、缝宽、引脚宽等）。边缘对模式下“边缘极性”指第一个边缘。", Category = "边缘")]
+    [WorkflowProperty("边缘模式", "单边缘：输出剖面上的各个边缘；边缘对：把相邻、极性相反的两个边缘配成一对，输出中点与宽度（线宽、缝宽、引脚宽等）。边缘对模式下“边缘极性”指第一个边缘。", Category = "边缘", Advanced = true)]
     public EVisionCaliperEdgeMode EdgeMode { get; set; }
     /// <summary>边缘对最小宽度。</summary>
     [WorkflowPropertyVisibleWhen(nameof(EdgeMode), nameof(EVisionCaliperEdgeMode.Pair))]
@@ -197,10 +197,10 @@ public sealed class FitVisionRobustLineNodeModel : AnalyzeVisionFrameNodeModel, 
     [WorkflowProperty("内点距离阈值", "正交距离；原图像素，绑定定位后为业务局部单位。", Category = "拟合")]
     public double DistanceThreshold { get; set; } = .5;
     /// <summary>RANSAC预算。</summary>
-    [WorkflowProperty("采样迭代预算", "1..1024，总距离评估不超过400万。", Category = "拟合")]
+    [WorkflowProperty("采样迭代预算", "1..1024，总距离评估不超过400万。", Category = "拟合", Advanced = true)]
     public int Iterations { get; set; } = 256;
     /// <summary>最小内点数。</summary>
-    [WorkflowProperty("最少内点", "至少3，证据不足则执行失败。", Category = "拟合")]
+    [WorkflowProperty("最少内点", "至少3，证据不足则执行失败。", Category = "拟合", Advanced = true)]
     public int MinimumInliers { get; set; } = 3;
     /// <inheritdoc/>
     public override IReadOnlyList<string> ValidateConfiguration()

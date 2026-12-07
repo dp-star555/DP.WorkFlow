@@ -63,7 +63,7 @@ public sealed class ClassifyVisionTemplatesNodeModel : AnalyzeVisionFrameNodeMod
     [WorkflowProperty("最小分数", "0..1，由所选引擎定义；类别须有模板达到它才可能胜出。", Category = "判定")]
     public double MinimumScore { get; set; } = .8;
     /// <summary>最小分差。</summary>
-    [WorkflowProperty("最小分差", "0..1：胜出类别须领先第二名类别至少这么多，否则判为无法区分。", Category = "判定")]
+    [WorkflowProperty("最小分差", "0..1：胜出类别须领先第二名类别至少这么多，否则判为无法区分。", Category = "判定", Advanced = true)]
     public double MinimumMargin { get; set; } = .05;
 
     /// <inheritdoc/>

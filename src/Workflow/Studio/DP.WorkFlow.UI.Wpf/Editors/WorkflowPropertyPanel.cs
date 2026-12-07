@@ -63,6 +63,9 @@ public sealed class WorkflowPropertyPanel : UserControl
         _details.SetResourceReference(Border.CornerRadiusProperty, ModernKeys.Radius);
         var layout = new DockPanel();
         layout.Children.Add(_search.Dock(Dock.Top));
+        layout.Children.Add(_advanced.Dock(Dock.Top));
+        _advanced.IsChecked = s_showAdvanced;
+        _advanced.Click += (_, _) => { s_showAdvanced = _advanced.IsChecked == true; Rebuild(force: true); };
         layout.Children.Add(_details.Dock(Dock.Bottom));
         layout.Children.Add(_scroll);
         Content = layout;
@@ -173,7 +176,12 @@ public sealed class WorkflowPropertyPanel : UserControl
         else Dispatcher.BeginInvoke(new Action(() => Rebuild(force: false)));
     }
 
-    private bool ShowsEntry(WorkflowPropertyEntry entry) => !HideScriptProperty || entry.Name != nameof(IWorkflowScriptNode.Script);
+    // 高级参数默认隐藏；勾选“显示高级参数”或搜索时出现。勾选状态在本次程序运行内对所有参数面板保持。
+    private static bool s_showAdvanced;
+    private readonly CheckBox _advanced = new() { Content = "显示高级参数", Margin = new Thickness(2, 0, 0, 8), Visibility = Visibility.Collapsed };
+
+    private bool ShowsEntry(WorkflowPropertyEntry entry) => (!HideScriptProperty || entry.Name != nameof(IWorkflowScriptNode.Script))
+        && (!entry.IsAdvanced || s_showAdvanced || _search.Text.Trim().Length > 0);
 
     private string SchemaKey() => (_model!.SelectedNode?.Id ?? string.Empty) + "\u001d" + _search.Text.Trim() + "\u001d" + string.Join("\u001f", _model.Entries
         .Where(ShowsEntry)
@@ -208,6 +216,10 @@ public sealed class WorkflowPropertyPanel : UserControl
                 ShowDetails(null);
                 return;
             }
+            int advanced = _model.Entries.Count(entry => entry.IsAdvanced);
+            _advanced.Visibility = advanced > 0 ? Visibility.Visible : Visibility.Collapsed;
+            _advanced.Content = $"显示高级参数（{advanced}）";
+            _advanced.IsChecked = s_showAdvanced;
             var schema = SchemaKey();
             var inputs = InputStates();
             if (!force && schema == _schemaKey)

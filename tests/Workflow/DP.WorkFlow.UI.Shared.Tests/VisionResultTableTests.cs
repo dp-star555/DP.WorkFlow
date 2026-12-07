@@ -127,3 +127,24 @@ public sealed class VisionResultTableTests
         Assert.Throws<ArgumentOutOfRangeException>(() => page.SortResultTable(3)); // 空表没有列
     }
 }
+
+/// <summary>参数页“常用 / 高级”两级：调优参数标为高级，默认隐藏。</summary>
+public sealed class WorkflowAdvancedPropertyTests
+{
+    [Fact]
+    public void TuningParameters_AreAdvanced_CommonOnesAreNot()
+    {
+        var entries = DP.WorkFlow.UI.WorkflowPropertyInspectorModel.CreateEntries(new LocateVisionTemplatePoseNodeModel());
+        Assert.True(entries.Single(e => e.Name == "MaximumWork").IsAdvanced);
+        Assert.True(entries.Single(e => e.Name == "AngleStepRadians").IsAdvanced);
+        Assert.False(entries.Single(e => e.Name == "MinimumScore").IsAdvanced);
+        Assert.False(entries.Single(e => e.Name == "MaximumMatches").IsAdvanced);
+
+        // 每个视觉节点都至少保留一个常用参数可见（高级参数不会把整页藏空）。
+        foreach (var node in new WorkflowNodeCatalog().RegisterImageNodes().Snapshot().Values.Select(d => d.Factory()).Where(n => n.NodeType.StartsWith("Vision.", StringComparison.Ordinal)))
+        {
+            var all = DP.WorkFlow.UI.WorkflowPropertyInspectorModel.CreateEntries(node);
+            Assert.Contains(all, e => !e.IsAdvanced && e.Category != "基本信息");
+        }
+    }
+}

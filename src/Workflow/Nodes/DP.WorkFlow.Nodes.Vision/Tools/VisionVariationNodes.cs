@@ -34,7 +34,7 @@ public sealed class InspectVisionVariationNodeModel : AnalyzeVisionFrameNodeMode
     [WorkflowPropertyEditor(WorkflowPropertyEditorKeys.FolderPath)]
     public string TrainingFolder { get; set; } = string.Empty;
     /// <summary>文件类型。</summary>
-    [WorkflowProperty("文件类型", "用分号分隔图像扩展名。", Category = "模型")]
+    [WorkflowProperty("文件类型", "用分号分隔图像扩展名。", Category = "模型", Advanced = true)]
     public string Extensions { get; set; } = ".png;.bmp;.tif;.tiff";
     /// <summary>绝对容差。</summary>
     [WorkflowProperty("绝对容差", "灰度级，0..255：任何像素至少允许偏离这么多，防止平坦区域过敏。", Category = "检测")]

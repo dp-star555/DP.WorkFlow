@@ -175,6 +175,9 @@ public sealed class WorkflowPropertyEntry
     public string DisplayName { get; private set; }
 
     /// <summary>获取属性面板分组名称。</summary>
+    /// <summary>是否为高级参数（见 <see cref="WorkflowPropertyAttribute.Advanced"/>）；参数页默认隐藏。</summary>
+    public bool IsAdvanced { get; internal set; }
+
     public string Category { get; private set; }
 
     /// <summary>分类下的可展开子组；保持叶属性身份不变，提交仍经过统一撤销/重做。</summary>
@@ -673,6 +676,7 @@ public sealed class WorkflowPropertyInspectorModel : IDisposable
                 propertyEditor,
                 candidates);
             if (workflowMetadata?.DisplayRadiansAsDegrees == true) entry.WithRadiansAsDegrees();
+            entry.IsAdvanced = workflowMetadata?.Advanced == true;
             entries.Add(entry);
         }
         return entries.OrderBy(entry => entry.Category, StringComparer.Ordinal)

@@ -51,7 +51,10 @@ public sealed partial class WorkflowPropertyPanel : UserControl
             Theme = WorkflowWinFormsTheme.Modern
         };
         Controls.Add(_modernGrid);
+        Controls.Add(_advanced);
         _modernGrid.BringToFront();
+        _advanced.Checked = s_showAdvanced;
+        _advanced.CheckedChanged += (_, _) => { if (s_showAdvanced == _advanced.Checked) return; s_showAdvanced = _advanced.Checked; Rebuild(); };
         _modernGrid.ValidationFailed += (_, eventArgs) => EditError?.Invoke(this, eventArgs.Exception.Message);
         _modernGrid.RegisterEditor(new WorkflowEditorProvider(
             entry => entry.EditorKind == WorkflowPropertyEditorKind.WorkflowInput,
@@ -212,6 +215,10 @@ public sealed partial class WorkflowPropertyPanel : UserControl
                 return;
             }
 
+            int advanced = _model.Entries.Count(entry => entry.IsAdvanced);
+            _advanced.Visible = advanced > 0;
+            _advanced.Text = $"显示高级参数（{advanced}）";
+            if (_advanced.Checked != s_showAdvanced) _advanced.Checked = s_showAdvanced;
             var schemaKey = CreateModernSchemaKey();
             if (_modernAdapter is null)
             {
@@ -258,8 +265,12 @@ public sealed partial class WorkflowPropertyPanel : UserControl
         }
     }
 
+    // 高级参数默认隐藏；勾选“显示高级参数”后出现。勾选状态在本次程序运行内对所有参数面板保持。
+    private static bool s_showAdvanced;
+    private readonly ModernUI.WinForms.ModernCheckbox _advanced = new() { Text = "显示高级参数", Dock = DockStyle.Top, Height = 30, Visible = false, Theme = WorkflowWinFormsTheme.Modern };
+
     private bool IsModernPropertyVisible(WorkflowPropertyEntry entry) =>
-        !HideScriptProperty || entry.Name != nameof(IWorkflowScriptNode.Script);
+        (!HideScriptProperty || entry.Name != nameof(IWorkflowScriptNode.Script)) && (!entry.IsAdvanced || s_showAdvanced);
 
     private string CreateModernSchemaKey() => (_model!.SelectedNode?.Id ?? string.Empty) + "\u001d" + string.Join("\u001f", _model.Entries
         .Where(IsModernPropertyVisible)
