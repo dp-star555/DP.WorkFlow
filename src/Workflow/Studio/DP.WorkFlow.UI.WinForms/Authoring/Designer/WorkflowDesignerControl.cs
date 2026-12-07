@@ -878,9 +878,11 @@ public sealed partial class WorkflowDesignerControl : Control
 
         var orderText = WorkflowDesignerInteraction.GetRuntimeOrderText(_session, item);
         var durationText = WorkflowDesignerInteraction.GetRuntimeDurationText(_session, item);
+        var verdictText = WorkflowDesignerInteraction.GetRuntimeVerdictText(_session, item);
         using var detailFont = CanvasFont(WorkflowDesignerGeometry.DetailFontPixels * zoom);
         var layout = WorkflowDesignerGeometry.CalculateNodeHeaderLayout(
-            rect, zoom, MeasureText(graphics, orderText, detailFont), MeasureText(graphics, durationText, detailFont), _session.RuntimeSnapshot is not null);
+            rect, zoom, MeasureText(graphics, orderText, detailFont),
+            MeasureText(graphics, WorkflowDesignerInteraction.GetRuntimeDetailText(_session, item), detailFont), _session.RuntimeSnapshot is not null);
         using (var indicator = new SolidBrush(ToColor(style.Indicator)))
             graphics.FillEllipse(indicator, ToRectangle(layout.IndicatorBounds));
         DrawIcon(graphics, _session.GetNodeIcon(item.Node), ToRectangle(layout.IconBounds), Colors.Icon);
@@ -889,6 +891,14 @@ public sealed partial class WorkflowDesignerControl : Control
         using (var titleFormat = TextFormat(StringAlignment.Near))
             graphics.DrawString(item.Node.Title, titleFont, titleBrush, ToRectangle(layout.TitleBounds), titleFormat);
         DrawRuntimeInfo(graphics, layout, style, orderText, durationText, detailFont);
+        // 判定（OK 绿 / NG 红）画在耗时左边，同一块区域左对齐。
+        if (verdictText is not null && layout.DurationBounds.Width > 0)
+        {
+            using var verdictFont = CanvasFont(WorkflowDesignerGeometry.DetailFontPixels * zoom, FontStyle.Bold);
+            using var verdictBrush = new SolidBrush(ToColor(WorkflowDesignerInteraction.VerdictColor(verdictText)));
+            using var verdictFormat = TextFormat(StringAlignment.Near);
+            graphics.DrawString(verdictText, verdictFont, verdictBrush, ToRectangle(layout.DurationBounds), verdictFormat);
+        }
 
         var emphasized = _hoverNodeId == item.Node.Id && ReferenceEquals(_hoverSession, _session)
             || _mode is InteractionMode.Connect or InteractionMode.MovePort && ReferenceEquals(_paintActive, _session);

@@ -424,9 +424,10 @@ public sealed class WorkflowDesignerControl : FrameworkElement
 
         var orderText = WorkflowDesignerInteraction.GetRuntimeOrderText(session, item);
         var durationText = WorkflowDesignerInteraction.GetRuntimeDurationText(session, item);
+        var verdictText = WorkflowDesignerInteraction.GetRuntimeVerdictText(session, item);
         var detailSize = Math.Max(3, WorkflowDesignerGeometry.DetailFontPixels * zoom);
         var layout = WorkflowDesignerGeometry.CalculateNodeHeaderLayout(
-            rect, zoom, MeasureWidth(orderText, detailSize), MeasureWidth(durationText, detailSize), session.RuntimeSnapshot is not null);
+            rect, zoom, MeasureWidth(orderText, detailSize), MeasureWidth(WorkflowDesignerInteraction.GetRuntimeDetailText(session, item), detailSize), session.RuntimeSnapshot is not null);
         var indicator = ToRect(layout.IndicatorBounds);
         context.DrawEllipse(Brush(style.Indicator), null, new Point(indicator.X + indicator.Width / 2, indicator.Y + indicator.Height / 2), indicator.Width / 2, indicator.Height / 2);
         DrawIcon(context, session.GetNodeIcon(item.Node), layout.IconBounds, Colors.Icon);
@@ -439,6 +440,9 @@ public sealed class WorkflowDesignerControl : FrameworkElement
         }
         if (!string.IsNullOrEmpty(durationText) && layout.DurationBounds.Width > 0)
             DrawTextIn(context, durationText!, ToRect(layout.DurationBounds), detailSize, Colors.Duration, TextAlignment.Right);
+        // 判定（OK 绿 / NG 红）画在耗时左边，同一块区域左对齐。
+        if (verdictText is not null && layout.DurationBounds.Width > 0)
+            DrawTextIn(context, verdictText, ToRect(layout.DurationBounds), detailSize, WorkflowDesignerInteraction.VerdictColor(verdictText), TextAlignment.Left, bold: true);
 
         var emphasized = _hoverNodeId == item.Node.Id && ReferenceEquals(_hoverSession, session)
             || _mode is InteractionMode.Connect or InteractionMode.MovePort && ReferenceEquals(_paintActive, session);

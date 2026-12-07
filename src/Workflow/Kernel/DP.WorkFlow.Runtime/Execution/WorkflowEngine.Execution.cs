@@ -256,7 +256,7 @@ public sealed partial class WorkflowEngine
                     token.CompleteLoop(node.Id);
             }
             JournalNodeCompleted(node, token, handler, executionContext, identity);
-            MarkNodeFinished(node.Id, token.TokenId, E_NodeState.Completed, null);
+            MarkNodeFinished(node.Id, token.TokenId, E_NodeState.Completed, null, WorkflowVerdict.Read(result.Output));
             Notify(NodeCompleted, node);
             RecordRunEvent(WorkflowRunEventDraft.Node(
                 "NodeCompleted",
