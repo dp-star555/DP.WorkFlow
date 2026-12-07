@@ -178,7 +178,10 @@ internal sealed class VisionFrameEditorControl : DockPanel, IDisposable
         {
             var p = e.GetPosition(_canvas);
             if (_model.MakesRegions(View)) { var point = _canvas.Viewport.ToImage(new PointD(p.X, p.Y)); if (_pick != null) _pick(point); else foreach (var pane in _panes.OfType<IVisionFramePickPane>()) pane.Pick(point); RefreshPreview(); return; }
-            var caption = model.Pick(_canvas.Viewport.ToImage(new PointD(p.X, p.Y)), 5 / _canvas.Viewport.Scale);
+            var imagePoint = _canvas.Viewport.ToImage(new PointD(p.X, p.Y));
+            // 结果图像上点中实例时，左侧结果表格同步选中该行并高亮；点空白处取消选中。
+            var caption = (View == 1 ? model.PickResultRow(imagePoint, 5 / _canvas.Viewport.Scale) : null) ?? model.Pick(imagePoint, 5 / _canvas.Viewport.Scale);
+            if (View == 1) RefreshPreview();
             if (caption is not null) _status.Text = caption;
         };
         // 直方图页：光标所在像素的值画在直方图上。

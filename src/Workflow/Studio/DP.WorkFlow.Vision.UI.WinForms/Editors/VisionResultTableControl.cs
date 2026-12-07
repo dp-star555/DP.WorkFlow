@@ -41,12 +41,13 @@ internal sealed class VisionResultTableControl : UserControl
         _list.SelectedIndexChanged += (_, _) => { if (!_syncing && _list.SelectedItem is string list) _model.SelectResultList(list); };
         _export.Click += (_, _) => Export();
         _model.ResultTableChanged += OnChanged;
+        _model.ResultSelectionChanged += OnSelectionChanged;
         Reload();
     }
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) _model.ResultTableChanged -= OnChanged;
+        if (disposing) { _model.ResultTableChanged -= OnChanged; _model.ResultSelectionChanged -= OnSelectionChanged; }
         base.Dispose(disposing);
     }
 
@@ -54,6 +55,28 @@ internal sealed class VisionResultTableControl : UserControl
     {
         if (IsDisposed || !IsHandleCreated) return;
         BeginInvoke(new Action(Reload));
+    }
+
+    // 画布上点中实例：选中对应行并滚动到可见处。
+    private void OnSelectionChanged(object? sender, EventArgs e)
+    {
+        if (IsDisposed || !IsHandleCreated) return;
+        BeginInvoke(new Action(() =>
+        {
+            if (IsDisposed) return;
+            int row = _model.SelectedResultRow;
+            _syncing = true;
+            try
+            {
+                _grid.ClearSelection();
+                if (row >= 0 && row < _grid.Rows.Count)
+                {
+                    _grid.Rows[row].Selected = true;
+                    _grid.FirstDisplayedScrollingRowIndex = row;
+                }
+            }
+            finally { _syncing = false; }
+        }));
     }
 
     private void Export()
@@ -82,10 +105,15 @@ internal sealed class VisionResultTableControl : UserControl
                 _grid.Columns[column].HeaderCell.SortGlyphDirection = i != table.SortColumn ? SortOrder.None
                     : table.SortDescending ? SortOrder.Descending : SortOrder.Ascending;
             }
-            foreach (var row in table.Rows) _grid.Rows.Add(row.Cells.Cast<object>().ToArray());
+            foreach (var row in table.Rows)
+            {
+                int index = _grid.Rows.Add(row.Cells.Cast<object>().ToArray());
+                // 实例带判定时按判定着色：NG 红、OK 绿。
+                if (row.Passed is { } passed) _grid.Rows[index].DefaultCellStyle.ForeColor = passed ? Color.FromArgb(0x22, 0xC5, 0x5E) : Color.FromArgb(0xEF, 0x44, 0x44);
+            }
             _grid.ClearSelection();
             _grid.ResumeLayout();
-            _title.Text = table.Title;
+            _title.Text = table.Caption;
             _grid.Visible = table.Rows.Count > 0; _empty.Visible = table.Rows.Count == 0; _export.Enabled = table.Rows.Count > 0;
             _list.Visible = table.Lists.Count > 1;
             if (_list.Visible)

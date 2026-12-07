@@ -23,6 +23,28 @@ public sealed partial class VisionFrameEditorPageModel
     /// <summary>结果表格换了新结果时发生（可能在后台线程，平台视图自行切回 UI 线程）。</summary>
     public event EventHandler? ResultTableChanged;
 
+    /// <summary>在画布上点中了结果实例，表格应选中 <see cref="SelectedResultRow"/>（-1 表示取消选中）。</summary>
+    public event EventHandler? ResultSelectionChanged;
+
+    /// <summary>
+    /// 画布点选结果实例：点中表格某行的实例时选中该行（表格随之滚动选中，画布品红高亮）并返回该行说明；
+    /// 点在空白处取消选中。只在结果图像上联动。
+    /// </summary>
+    /// <param name="point">原图坐标。</param><param name="tolerance">原图像素容差。</param>
+    /// <returns>选中行的说明；没有点中实例时为空。</returns>
+    public string? PickResultRow(PointD point, double tolerance)
+    {
+        int row;
+        lock (_gate)
+        {
+            row = ResultTable.HitRow(point, tolerance);
+            if (row == SelectedResultRow) return row >= 0 ? ResultTable.Rows[row].Detail : null;
+            SelectedResultRow = row; _lastKey = null;
+        }
+        ResultSelectionChanged?.Invoke(this, EventArgs.Empty);
+        return row >= 0 ? ResultTable.Rows[row].Detail : null;
+    }
+
     /// <summary>修改一项显示开关并重绘。</summary>
     /// <param name="id">开关标识。</param><param name="visible">是否显示。</param>
     public void SetDisplay(string id, bool visible)

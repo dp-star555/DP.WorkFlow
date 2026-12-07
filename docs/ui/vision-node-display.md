@@ -33,7 +33,10 @@
 - **图上编辑器**：`VisionCanvasGizmos.Register(node => ...)` 按节点给出 `IVisionCanvasGizmo`（内置：卡尺测量、找线/找圆/找矩形）。编辑器自己声明“卡尺”下拉的布局（`Layouts`、`Layout`、`CanSwitchLayout`、`SetLayout`）。
 - **节点声明**（`AnalyzeVisionFrameNodeModel` 上的可覆盖成员）：`HasDedicatedRangeEditor`（范围由专用编辑器编辑，不用通用ROI工具和掩膜预览）、`AlwaysShowsEffectiveMask`、`KeepsCircularRegions`、`NoImageHint`、`FitPlaceholderRange`（首张图修正占位范围）、`UsesLocalDistances` 与 `PrepareCoordinateRemap`（换绑坐标系时换算自有的端点/长度/角度，先校验后写入）。模板节点通过 `IWorkflowVisionTemplateNode`（`TemplateImage`、`OptionsForPreview`、`SelfTestOptions`）。
 
-新节点需要不同的编辑行为时覆盖这些成员或注册编辑器，不改通用页面。仍保留在页面里的专用部分只有测量组（多子项列表 + 子项编辑器切换，`VisionMeasureGroupEditing` 分部）和模板制作（`Template` 草稿，按 `IWorkflowVisionTemplateNode` 启用）。
+- **页面扩展**（`VisionFrameEditorExtension`，`VisionFrameEditorExtensions.Register(page => ...)`）：带自己的视图、画布图层、ROI编辑器、状态文字、参数页条目和提交动作的专用部分。内置两个：测量组（`VisionMeasureGroupExtension`：测量项列表、子项编辑器切换、其它子项淡灰预览）和模板制作（`VisionTemplateExtension`：制作草稿、制作样图/试匹配/测试图像视图、试匹配）。扩展通过页面的公开宿主接口工作（`Node`、`ReportStatus`、`SetCanvasGizmo`、`LatestFacts`、`ResolveSearch`、`RetainInputFrame`）。
+- **平台界面**：WinForms/WPF 各有 `VisionFrameEditorPanels`，按扩展类型注册左侧分页（测量项）和画布旁的内嵌面板（模板制作区）。
+
+新节点需要不同的编辑行为时覆盖这些成员、注册编辑器或扩展，不改通用页面和通用渲染器。
 
 ## 第二版（已做）
 
@@ -41,7 +44,14 @@
 - **流程画布节点卡片**：耗时前显示最近一次的判定 OK（绿）/ NG（红）。判定来自节点输出：实现 `IWorkflowVerdictSource`，或者约定的公开 `bool Passed` 成员（缺陷判定、条码等级、成像质量等结果已有），新结果类型只要提供 `Passed` 就会显示。
 - **参数两级**：`[WorkflowProperty(..., Advanced = true)]` 标为高级参数（采样步长、比较预算、候选数、模型预处理、存图队列等调优项），参数页默认隐藏，勾选“显示高级参数（n）”或搜索时出现。新节点的调优项请同样标注。
 
+## 第三版（已做）
+
+- **专用部分拆成扩展**：测量组和模板制作从通用页拆出（见上）；通用页和通用渲染器不再出现测量组、模板的名字。“模板图像”视图只在模板节点出现。
+- **参数分组**：分组按通用顺序——输入、范围、坐标系在前；筛选、判定、验证、结果、输出、保存、格式在后；其余按声明顺序（基类在前）。组内按源码声明顺序，不再按名称排序（成对参数如最小/最大保持相邻）。WinForms 的属性表控件按分组名排列分组，组内顺序同上。
+- **已修改参数**：参数知道新建节点时的取值；“只看已修改（n）”只列出调过的参数，说明区显示默认值。WPF 已修改的参数名用强调色，右键“恢复默认值”（可撤销）。
+- **结果联动**：结果图像上点中实例时，左侧结果表格选中并滚动到该行，画布品红高亮；点空白处取消。实例带判定（`Passed` 或 `IWorkflowVerdictSource`，显示项看 OK/NG 色调）时表格行按判定着色，标题带“OK n / NG m”。
+
 ## 后续
 
 - 画布上的结果卡片（图上左上角 OK/NG + 关键数值）。
-- 结果表格按判定着色。
+- WinForms 属性表的分组顺序需要更新 ModernUI 包（加分组排序特性）。

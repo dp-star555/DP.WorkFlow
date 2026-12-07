@@ -11,8 +11,9 @@ namespace DP.WorkFlow.Vision.UI;
 /// <param name="Highlight">点选时高亮的几何（原图坐标）；没有可定位几何时为空。</param>
 /// <param name="Marker">点选时高亮的点；有几何时为空。</param>
 /// <param name="Detail">状态栏说明。</param>
+/// <param name="Passed">实例的判定（OK 为真、NG 为假）；没有判定时为空。</param>
 /// <param name="Keys">与列对应的排序值（数值按大小、文字按字典序）；为空时按单元格文字排序。</param>
-public sealed record VisionResultRow(IReadOnlyList<string> Cells, Geometry? Highlight, PointD? Marker, string Detail, IReadOnlyList<IComparable?>? Keys = null);
+public sealed record VisionResultRow(IReadOnlyList<string> Cells, Geometry? Highlight, PointD? Marker, string Detail, IReadOnlyList<IComparable?>? Keys = null, bool? Passed = null);
 
 /// <summary>
 /// 所有视觉节点共用的结果表格（对应 VisionMaster “当前结果”、VisionPro LastRun 记录的表格视图）：
@@ -106,6 +107,29 @@ public sealed class VisionResultTable
     public IReadOnlyList<string> Columns { get; }
     /// <summary>行。</summary>
     public IReadOnlyList<VisionResultRow> Rows { get; }
+    /// <summary>判定为 OK 的行数。</summary>
+    public int OkCount => Rows.Count(r => r.Passed == true);
+    /// <summary>判定为 NG 的行数。</summary>
+    public int NgCount => Rows.Count(r => r.Passed == false);
+    /// <summary>标题加判定统计，例如“缺陷（12） OK 10 / NG 2”；没有判定的表格同标题。</summary>
+    public string Caption => OkCount + NgCount == 0 ? Title : $"{Title}  OK {OkCount} / NG {NgCount}";
+
+    /// <summary>原图坐标落在哪一行的实例上（区域内或标记点附近）；多个命中时取面积最小的，没有命中为 -1。</summary>
+    /// <param name="point">原图坐标。</param><param name="tolerance">原图像素容差。</param>
+    public int HitRow(PointD point, double tolerance)
+    {
+        int best = -1; double bestArea = double.MaxValue;
+        for (int i = 0; i < Rows.Count; i++)
+        {
+            var row = Rows[i];
+            double area;
+            if (row.Highlight is { } geometry && geometry.Contains(point, tolerance)) area = Math.Max(1, geometry.Bounds.Width * geometry.Bounds.Height);
+            else if (row.Marker is { } marker && Math.Abs(marker.X - point.X) <= tolerance * 2 && Math.Abs(marker.Y - point.Y) <= tolerance * 2) area = 0;
+            else continue;
+            if (area < bestArea) { best = i; bestArea = area; }
+        }
+        return best;
+    }
 
     /// <summary>由结果对象生成表格；不认识的对象返回空表。</summary>
     /// <param name="facts">节点结果。</param>
@@ -149,7 +173,8 @@ public sealed class VisionResultTable
             var detail = string.Join("；", columns.Select((c, i) => $"{WorkflowOutputDisplayNames.Resolve(c)} {cells[i + 1]}"));
             var keys = new List<IComparable?> { index + 1 };
             keys.AddRange(columns.Select(c => SortKey(Read(c, item))));
-            return new VisionResultRow(cells, geometry, marker, $"#{index + 1}：{detail}", keys);
+            // 实例自带判定（IWorkflowVerdictSource 或 Passed 成员）时，表格按判定着色。
+            return new VisionResultRow(cells, geometry, marker, $"#{index + 1}：{detail}", keys, WorkflowVerdict.Read(item));
         }).ToArray();
         string count = chosen.Items.Count > MaximumRows ? $"前{MaximumRows}项" : chosen.Items.Count.ToString(CultureInfo.InvariantCulture);
         return new VisionResultTable($"{WorkflowOutputDisplayNames.Resolve(chosen.Property)}（{count}）",
@@ -178,7 +203,8 @@ public sealed class VisionResultTable
         var rows = items.Take(MaximumRows).Select((item, index) => new VisionResultRow(
             new[] { (index + 1).ToString(CultureInfo.InvariantCulture), VisionDisplayToggles.RoleText(item.Role), item.Label ?? "", item.Detail ?? "" },
             item.Geometry, item.Marker, item.Detail ?? item.Label ?? VisionDisplayToggles.RoleText(item.Role),
-            new IComparable?[] { index + 1, VisionDisplayToggles.RoleText(item.Role), item.Label ?? "", item.Detail ?? "" })).ToArray();
+            new IComparable?[] { index + 1, VisionDisplayToggles.RoleText(item.Role), item.Label ?? "", item.Detail ?? "" },
+            item.Tone switch { EVisionDisplayTone.Ok => true, EVisionDisplayTone.Ng => false, _ => null })).ToArray();
         return new VisionResultTable($"图形（{items.Count}）", new[] { "#", "类型", "标签", "说明" }, rows);
     }
 

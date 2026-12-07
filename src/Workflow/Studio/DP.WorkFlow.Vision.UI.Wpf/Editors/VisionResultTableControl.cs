@@ -49,12 +49,38 @@ internal sealed class VisionResultTableControl : DockPanel
         _grid.Sorting += (_, e) => { e.Handled = true; _model.SortResultTable(_grid.Columns.IndexOf(e.Column)); };
         _list.SelectionChanged += (_, _) => { if (!_syncing && _list.SelectedItem is string list) _model.SelectResultList(list); };
         _export.Click += (_, _) => Export();
-        Loaded += (_, _) => { _model.ResultTableChanged -= OnChanged; _model.ResultTableChanged += OnChanged; Reload(); };
-        Unloaded += (_, _) => _model.ResultTableChanged -= OnChanged;
+        Loaded += (_, _) =>
+        {
+            _model.ResultTableChanged -= OnChanged; _model.ResultTableChanged += OnChanged;
+            _model.ResultSelectionChanged -= OnSelectionChanged; _model.ResultSelectionChanged += OnSelectionChanged;
+            Reload();
+        };
+        Unloaded += (_, _) => { _model.ResultTableChanged -= OnChanged; _model.ResultSelectionChanged -= OnSelectionChanged; };
+        // 实例带判定时按判定着色：NG 红、OK 绿。
+        _grid.LoadingRow += (_, e) =>
+        {
+            // 行容器会复用：没有判定的行要清掉上一次的颜色。
+            if ((e.Row.Item as VisionResultRow)?.Passed is { } passed)
+                e.Row.Foreground = new System.Windows.Media.SolidColorBrush(passed ? System.Windows.Media.Color.FromRgb(0x22, 0xC5, 0x5E) : System.Windows.Media.Color.FromRgb(0xEF, 0x44, 0x44));
+            else e.Row.ClearValue(Control.ForegroundProperty);
+        };
         Reload();
     }
 
     private void OnChanged(object? sender, EventArgs e) => Dispatcher.BeginInvoke(new Action(Reload));
+
+    // 画布上点中实例：选中对应行并滚动到可见处。
+    private void OnSelectionChanged(object? sender, EventArgs e) => Dispatcher.BeginInvoke(new Action(() =>
+    {
+        int row = _model.SelectedResultRow;
+        _syncing = true;
+        try
+        {
+            _grid.SelectedIndex = row < _model.ResultTable.Rows.Count ? row : -1;
+            if (_grid.SelectedItem is { } item) _grid.ScrollIntoView(item);
+        }
+        finally { _syncing = false; }
+    }));
 
     private void Export()
     {
@@ -81,7 +107,7 @@ internal sealed class VisionResultTableControl : DockPanel
                 });
             _grid.ItemsSource = table.Rows;
             _grid.SelectedIndex = -1;
-            _title.Text = table.Title;
+            _title.Text = table.Caption;
             _grid.Visibility = table.Rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             _empty.Visibility = table.Rows.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
             _export.IsEnabled = table.Rows.Count > 0;
