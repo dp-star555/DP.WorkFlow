@@ -33,7 +33,7 @@
 | Vision.GradeBarcode | WorkflowVisionBarcodeGradeFact | 一维码等级（ISO/IEC 15416 相对等级）：框选一个码，输出总等级、各参数和“合格”（不低于最低等级且内容符合期望）；读不到或多码不合格。默认 `opencv.barcode-grade`，可选 `halcon.barcode-grade`。读一维码内容用“读取条码”选 `opencv.barcode` |
 | Vision.JudgeColor | ColorJudgeResult | “颜色判定”：范围内 RGB 均值换算 Lab，与“参考颜色”（名称=R,G,B;…，从同一相机同一光源的良品取样）比色差（ΔE2000 或 ΔE76），最近且不超过最大色差者为结果颜色（OK），否则 no_match（NG）；输出颜色、色差、Lab、HSV 和各参考色差。默认 `opencv.color`，可选 `halcon.color`、`managed.color` |
 | Vision.CheckImageQuality | ImageQualityResult | “成像质量”：范围内平均灰度、标准差、过曝/欠曝比例（直方图），可选清晰度（拉普拉斯方差、Tenengrad，Gray8）；限值取平凡值（0、255、100%）表示不判，超限 NG 并列出原因。清晰度只在同一场景下可比，先在清晰样图上读数再设下限。默认 `opencv.histogram` + `opencv.sharpness` |
-| Vision.ClassifyTemplates | TemplateClassificationResult | 模板分类：“类别”按模板顺序写类别名（同名即同一类别的多个模板），每个模板在算法属性里选模板清单；各模板分别匹配，有模板达到最小分数且领先第二名“最小分差”的类别胜出，否则 no_match / ambiguous。所有模板须用同一个匹配实现（OpenCV 或 HALCON） |
+| Vision.ClassifyTemplates | TemplateClassificationResult | 模板分类：“类别”按模板顺序写类别名（同名即同一类别的多个模板），每个模板在算法属性里选模板清单；各模板分别匹配，有模板达到最小分数且领先第二名“最小分差”的类别胜出，否则 no_match / ambiguous。所有模板须用同一个匹配实现（OpenCV 或 HALCON；新增模板默认 OpenCV 金字塔形状匹配 `opencv.template-shape-model`） |
 | Vision.VerifyCharacters | WorkflowVisionCharacterVerificationFact | 字符验证（OCV）：轴对齐矩形框一行字，给出期望文本（可绑定）和参考字形文件夹（A.png、U+0061.png），经文字质量组合（分割 + 配对 + 单字比较）逐字比较缺墨/多墨，输出逐字状态与合格。分割和单字比较目前只有 OpenCV 实现 |
 | Vision.DeepClassify | DeepClassificationResult | “深度学习分类”：矩形范围送入分类网络（ONNX），输出最高类别、分数和各类别分数；最高分低于“最低分数”记为未完成（low_score）。模型文件、输入尺寸、缩放（拉伸/等比填充）、通道（RGB/BGR/灰度）、像素比例、均值、标准差按模型填写；Softmax 用于原始分数输出。默认 `onnx.dl-network`，可选 `opencv.dl-network`、`halcon.dl-network`（HALCON 需深度学习许可） |
 | Vision.DeepDetect | DeepDetectionResult | “深度学习检测”：YOLOv8 输出格式（[1,4+C,N] 或 [1,N,4+C]），每框取最高类别，置信度过滤后逐类 NMS，框坐标换回原图；默认 640×640 等比填充，“类别名”必填（决定类别数） |
@@ -48,7 +48,7 @@
 | Vision.FindCircle | VisionFindCircleResult | 期望圆周上排布N把径向卡尺（由内向外/由外向内，可只扫圆弧），鲁棒拟合圆；输出圆心、半径、直径、边缘点 |
 | Vision.FindRectangle | VisionFindRectangleResult | 期望矩形（可旋转）四边各排布N把卡尺，垂直于边扫描（由内向外/由外向内），每边鲁棒拟合直线（忽略点数按边计），相邻边求交；输出四个角点、中心、宽高、角度、最大直角偏差、各边直线及各边找线结果。某条边内点不足或相邻边接近平行时失败并指明哪条边/哪个角 |
 | Vision.MeasureGroup | VisionMeasureGroupResult | “测量组”：同一张图、同一坐标系下多个找线/找圆/找矩形测量项；每项产出与对应单节点相同的结果。下游按 `Items.<测量项标识>.成员` 绑定（设计器显示为“项名 · 成员”），失败策略为全部必须成功或允许部分失败 |
-| Vision.LocateTemplatePose | TemplatePoseResult | “模板定位”：显式角度／尺度区间，都固定时即平移定位；OpenCV按步长采样，HALCON资源模型原生范围搜索；“最大匹配数”大于1时输出“全部匹配”（按分数降序，第一个与中心/角度等单个成员相同），“最大重叠”控制同一目标不重复计入，两个引擎用同一条筛选规则 |
+| Vision.LocateTemplatePose | TemplatePoseResult | “模板定位”：显式角度／尺度区间，都固定时即平移定位；新节点默认 OpenCV 金字塔形状匹配（节点内制作的模板 `opencv.template-shape-model`，绑定模板图像 `opencv.template-pose-shape`，5MP/16MP 整图 ±180° 约 30～85 ms），旧配方缺实现字段时仍按原平方差 `opencv.template-pose`；HALCON资源模型原生范围搜索；“最大匹配数”大于1时输出“全部匹配”（按分数降序，第一个与中心/角度等单个成员相同），“最大重叠”控制同一目标不重复计入，两个引擎用同一条筛选规则 |
 
 卡尺、圆弧卡尺和找线/找圆/找矩形的取点、拟合与结果类型由 DP.Vision 工具层（`DP.Vision.Tools`）提供，节点只负责搜索ROI、坐标系换算、参数校验和算法槽位；所以这些结果类型的命名空间是 `DP.Vision.Tools`。
 
