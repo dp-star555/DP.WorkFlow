@@ -70,6 +70,23 @@ public sealed class VisionResultTable
         return new VisionResultTable(Title, Columns, rows, Lists, List, column, descending, _original);
     }
 
+    /// <summary>
+    /// 按条件筛选当前行（保留当前顺序；“#”列仍是原序号）。条件见 <see cref="VisionResultFilter"/>；
+    /// 判定统计仍按全部行计算，标题注明显示的行数。
+    /// </summary>
+    /// <param name="filter">筛选条件；为空或不限制时返回本表。</param>
+    public VisionResultTable Where(VisionResultFilter? filter)
+    {
+        if (filter is null || filter.IsEmpty) return this;
+        var rows = Rows.Where(row => filter.Matches(Columns, row)).ToArray();
+        return new VisionResultTable(Title, Columns, rows, Lists, List, SortColumn, SortDescending, _original) { Filter = filter };
+    }
+
+    /// <summary>当前生效的筛选；未筛选为空。</summary>
+    public VisionResultFilter? Filter { get; private init; }
+    /// <summary>筛选前的总行数。</summary>
+    public int TotalRows => _original.Count;
+
     private static IComparable? Key(VisionResultRow row, int column) => row.Keys is { } keys && column < keys.Count ? keys[column] : row.Cells[column];
 
     // 空值排在最后；数值与数值比大小；其余按文字比较。
@@ -107,12 +124,12 @@ public sealed class VisionResultTable
     public IReadOnlyList<string> Columns { get; }
     /// <summary>行。</summary>
     public IReadOnlyList<VisionResultRow> Rows { get; }
-    /// <summary>判定为 OK 的行数。</summary>
-    public int OkCount => Rows.Count(r => r.Passed == true);
-    /// <summary>判定为 NG 的行数。</summary>
-    public int NgCount => Rows.Count(r => r.Passed == false);
-    /// <summary>标题加判定统计，例如“缺陷（12） OK 10 / NG 2”；没有判定的表格同标题。</summary>
-    public string Caption => OkCount + NgCount == 0 ? Title : $"{Title}  OK {OkCount} / NG {NgCount}";
+    /// <summary>判定为 OK 的行数（全部行，不受筛选影响）。</summary>
+    public int OkCount => _original.Count(r => r.Passed == true);
+    /// <summary>判定为 NG 的行数（全部行，不受筛选影响）。</summary>
+    public int NgCount => _original.Count(r => r.Passed == false);
+    /// <summary>标题加判定统计，例如“缺陷（12） OK 10 / NG 2”；筛选时注明显示行数，例如“，显示 2”。</summary>
+    public string Caption => (OkCount + NgCount == 0 ? Title : $"{Title}  OK {OkCount} / NG {NgCount}") + (Filter is null ? "" : $"  显示 {Rows.Count}");
 
     /// <summary>原图坐标落在哪一行的实例上（区域内或标记点附近）；多个命中时取面积最小的，没有命中为 -1。</summary>
     /// <param name="point">原图坐标。</param><param name="tolerance">原图像素容差。</param>

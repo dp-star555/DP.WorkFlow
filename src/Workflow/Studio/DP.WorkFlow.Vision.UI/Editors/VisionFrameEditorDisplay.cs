@@ -91,7 +91,7 @@ public sealed partial class VisionFrameEditorPageModel
             if (column < -1 || column >= ResultTable.Columns.Count) throw new ArgumentOutOfRangeException(nameof(column));
             _sortDescending = column >= 0 && column == _sortColumn && !_sortDescending;
             _sortColumn = column;
-            ResultTable = ResultTable.Sorted(column, _sortDescending);
+            ArrangeResultTable();
             SelectedResultRow = -1; _lastKey = null;
         }
         ResultTableChanged?.Invoke(this, EventArgs.Empty);
@@ -120,12 +120,47 @@ public sealed partial class VisionFrameEditorPageModel
         ResultTableChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    // 新结果沿用用户选的列表和排序（列表不存在时回到元素最多的列表，排序列越界时恢复原顺序）。
+    /// <summary>当前表格筛选（只看 NG 和条件文字）；换结果时保留。</summary>
+    public VisionResultFilter ResultFilter { get { lock (_gate) return _filter; } }
+
+    /// <summary>筛选条件引用了表格没有的列时的说明；没有问题为空。</summary>
+    public string? ResultFilterError { get { lock (_gate) return _filter.Error(ResultTable.Columns); } }
+
+    /// <summary>
+    /// 筛选结果表格：只看 NG、按列条件（如“面积&gt;100 类别=划痕”，见 <see cref="VisionResultFilter"/>）。
+    /// 画布只能点选到显示中的行；选中行随之取消。
+    /// </summary>
+    /// <param name="ngOnly">只看 NG。</param><param name="text">条件文字。</param>
+    public void FilterResultTable(bool ngOnly, string? text)
+    {
+        lock (_gate)
+        {
+            var filter = VisionResultFilter.Parse(ngOnly, text);
+            if (filter.NgOnly == _filter.NgOnly && filter.Text == _filter.Text) return;
+            _filter = filter;
+            ArrangeResultTable();
+            SelectedResultRow = -1; _lastKey = null;
+        }
+        ResultTableChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private VisionResultFilter _filter = VisionResultFilter.None;
+    private VisionResultTable _baseTable = VisionResultTable.Empty;
+
+    // 新结果沿用用户选的列表、排序和筛选（列表不存在时回到元素最多的列表，排序列越界时恢复原顺序）。
+    // 反射生成只在结果或列表变化时做一次；排序和筛选在已生成的行上进行。
     private void RebuildResultTable()
     {
-        var table = VisionResultTable.From(_tableFacts, _tableList);
-        ResultCard = VisionResultCard.From(_tableFacts, table);
-        ResultTable = _sortColumn >= 0 && _sortColumn < table.Columns.Count ? table.Sorted(_sortColumn, _sortDescending) : table;
+        _baseTable = VisionResultTable.From(_tableFacts, _tableList);
+        ResultCard = VisionResultCard.From(_tableFacts, _baseTable);
+        ArrangeResultTable();
+    }
+
+    private void ArrangeResultTable()
+    {
+        var table = _baseTable;
+        if (_sortColumn >= 0 && _sortColumn < table.Columns.Count) table = table.Sorted(_sortColumn, _sortDescending);
+        ResultTable = table.Where(_filter);
     }
 
     // 选中实例用醒目的品红色再画一遍；点画成比普通标记大一倍的 ×。
