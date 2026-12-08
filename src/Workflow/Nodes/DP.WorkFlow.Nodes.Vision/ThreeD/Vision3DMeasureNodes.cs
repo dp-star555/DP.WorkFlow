@@ -128,10 +128,13 @@ public sealed class FitVisionPlaneNodeHandler : WorkflowSideEffectFreeNodeHandle
         var map = node.ResolveHeightMap(context, frame);
         var range = node.ResolveRange(frame, context, cancellationToken);
         var region = range.ToRegion(cancellationToken);
-        var points = HeightMapRegion.Extract(map.HeightMap, region);
+        // 以高度图原点为局部原点取点拟合再平移回世界坐标：偏移大、间距小时单精度世界坐标会丢精度。
         var fit = WorkflowVisionAlgorithmInvocation.Invoke(context, node.Algorithm, "managed.3d-plane-fit",
-            (IPlaneFitter algorithm) => algorithm.Fit(points, node.Options(), cancellationToken), cancellationToken)
+            (IPlaneFitter algorithm) => HeightMapRegion.FitPlane(algorithm, map.HeightMap, region, node.Options(), cancellationToken), cancellationToken)
             ?? throw new InvalidOperationException("平面拟合返回空结果。");
+        // ROI 只有一行/一列（或点在 XY 上近似共线）时最优平面是竖直面，不能当高度基准，下游测量也会拒绝。
+        if (fit.Plane.NormalZ < 1e-3)
+            throw new InvalidOperationException(string.Format(CultureInfo.InvariantCulture, "拟合出的平面接近竖直（倾角 {0:F1}°）：ROI 的点在 XY 上近似共线，无法作为基准面，请把 ROI 画成有面积的区域。", fit.TiltDegrees));
         var result = new WorkflowPlaneFit(frame.FrameId, fit, node.Judge(fit));
         var scene = Vision3DScenes.FromHeightMap(map, region, "高亮：ROI", Vision3DScenes.Plane(map.HeightMap, fit.Plane));
         return Polyfill.FromResult(NodeExecutionResult.Continue(output: result, projection: Vision3DScenes.Stage(context, frame, result, scene)));

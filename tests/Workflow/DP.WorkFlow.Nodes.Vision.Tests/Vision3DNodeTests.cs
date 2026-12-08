@@ -354,4 +354,14 @@ public sealed class Vision3DNodeTests : IDisposable
         node.Regions.Add(Rect("extra", 10, 10, 4, 4));
         Assert.Contains("截面需要且只需要一个启用的包含矩形 ROI（沿长边取截面，短边为平均带宽）。", node.ValidateConfiguration());
     }
+
+    [Fact]
+    public async Task FitPlane_SingleRowRoi_RejectedAsVertical()
+    {
+        var map = await ReadStepMap();
+        var node = new FitVisionPlaneNodeModel { Id = "p", HeightMap = Bound<WorkflowHeightMap>("h"), DistanceThreshold = .01, MinimumInliers = 3 };
+        node.Regions.Add(Rect("line", 30, 30.5, 40, 1));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(node, new FitVisionPlaneNodeHandler(), Inputs((node.Frame, map.Display), (node.HeightMap, map))));
+        Assert.Contains("接近竖直", error.Message);
+    }
 }
