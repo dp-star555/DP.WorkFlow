@@ -14,7 +14,7 @@ public sealed class VisionFrameEditorPageProvider(IWorkflowVisionPreviewSource? 
     /// <inheritdoc/>
     public string ExtensionId => RendererKey;
     /// <inheritdoc/>
-    public bool CanProvide(WorkflowNodeEditorContext context) => context.Node is AnalyzeVisionFrameNodeModel or AcquireVisionImageNodeModel;
+    public bool CanProvide(WorkflowNodeEditorContext context) => context.Node is AnalyzeVisionFrameNodeModel or AcquireVisionImageNodeModel or WorkflowHeightMapProducerNodeModel;
     /// <inheritdoc/>
     public IEnumerable<WorkflowNodeEditorPageDescriptor> CreatePages(WorkflowNodeEditorContext context)
     {

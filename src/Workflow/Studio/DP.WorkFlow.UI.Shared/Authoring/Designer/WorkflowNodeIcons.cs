@@ -166,7 +166,9 @@ public static class WorkflowNodeIcons
         ("save", "M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6"),
         ("histogram", "M4 20h16M6 20v-5M9 20V9M12 20v-8M15 20V6M18 20v-4"),
         ("verdict", "M5 5h14v14H5zM8.5 12.5l2.5 2.5 4.5-5.5"),
-        ("record", "M6 3h9l4 4v14H6zM15 3v4h4M9 11h7M9 15h7M9 19h4")
+        ("record", "M6 3h9l4 4v14H6zM15 3v4h4M9 11h7M9 15h7M9 19h4"),
+        ("cube", "M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5"),
+        ("height", "M4 20h16M7 20V12l3-3 4 4 3-5v12M12 4v3M10.5 5.5L12 4l1.5 1.5")
     };
 
     private static IEnumerable<(string Category, string Key)> BuiltInCategories() => new[]
@@ -180,6 +182,7 @@ public static class WorkflowNodeIcons
         ("5.Vision/1.取图", "camera"), ("5.Vision/2.图像处理", "sliders"), ("5.Vision/3.区域", "region"),
         ("5.Vision/4.定位", "target"), ("5.Vision/5.测量", "ruler"), ("5.Vision/6.几何", "geometry"),
         ("5.Vision/7.检测", "inspect"), ("5.Vision/8.识别", "text"), ("5.Vision/9.标定", "calibration"),
+        ("6.Vision3D/1.数据", "cube"), ("6.Vision3D/2.处理", "sliders"), ("6.Vision3D/3.测量", "height"),
         ("业务检测", "tag")
     };
 }

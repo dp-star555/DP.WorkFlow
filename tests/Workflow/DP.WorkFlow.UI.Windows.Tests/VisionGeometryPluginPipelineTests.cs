@@ -257,7 +257,7 @@ public sealed class VisionGeometryPluginPipelineTests
     {
         using var rig = new Rig();
         Assert.DoesNotContain(GetType().Assembly.GetReferencedAssemblies(), a => a.Name == "DP.WorkFlow.Nodes.Vision.Geometry");
-        Assert.Equal(58, rig.Nodes.Snapshot().Count); // 44 个核心视觉节点 + 几何插件包 14 个节点。
+        Assert.Equal(66, rig.Nodes.Snapshot().Count); // 52 个核心视觉节点（含 8 个三维节点） + 几何插件包 14 个节点。
         var document = rig.BasicDocument();
         var store = new WorkflowDocumentJsonStore(rig.Nodes); document = store.Deserialize(store.Serialize(document)).Document;
         var json = store.Serialize(document);
