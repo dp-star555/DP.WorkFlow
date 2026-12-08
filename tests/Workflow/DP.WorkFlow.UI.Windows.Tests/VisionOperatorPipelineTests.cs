@@ -207,14 +207,14 @@ public sealed class VisionOperatorPipelineTests
             Assert.InRange(Math.Abs(result.Radius - 20.5), 0, .1); Assert.Equal(2 * result.Radius, result.Diameter, 12);
             Assert.Null(result.LocalRadius);
 
-            // 加大期望圆和搜索长度：上下左右四把卡尺的扫描端超出图像被跳过并计数，其余卡尺仍拟合出同一个圆。
+            // 加大期望圆和搜索长度：上下左右四把卡尺的扫描端超出图像，只在图内部分取点并在摘要里计数，全部卡尺仍拟合出同一个圆。
             var shifted = (FindVisionCircleNodeModel)document.Nodes.Single(n => n.Node.Id == "circle").Node;
             shifted.SearchLength = 30; shifted.Regions[0].Width = shifted.Regions[0].Height = 50; shifted.DistanceThreshold = .5;
             using var second = new WorkflowRuntimeHost(nodes, new WorkflowNodeHandlerCatalog().RegisterImageNodeHandlers());
             second.Configure(document, new WorkflowContext(usePlugins ? PluginServices(scope, bindings) : Services(scope)));
             run = await second.RunAsync(); Assert.True(run.Success, run.Message);
             var partial = Output<VisionFindCircleResult>(second, "circle");
-            Assert.True(partial.FoundCount < 16); Assert.Contains("超出图像", partial.Summary);
+            Assert.Equal(16, partial.FoundCount); Assert.Contains("4 把卡尺部分超出图像", partial.Summary);
             Assert.InRange(Math.Abs(partial.Radius - 20.5), 0, .15);
         }
         finally { File.Delete(path); }
@@ -280,7 +280,8 @@ public sealed class VisionOperatorPipelineTests
                 using var page = new VisionFrameEditorPageModel(document.Nodes.Single(n => n.Node.Id == "pose").Node, scope);
                 using var canvas = page.Capture(1);
                 var facts = canvas!.Overlay!.Layers.Single(l => l.Id == "facts").Visuals;
-                Assert.Equal(4, facts.Count); Assert.Single(facts, v => v.Caption is not null);
+                // 匹配框、参考点十字（两笔）、两条参考轴。
+                Assert.Equal(5, facts.Count); Assert.Single(facts, v => v.Caption is not null);
                 Assert.Equal(pose.Summary, page.Pick(new PointD(pose.ReferenceX + 3, pose.ReferenceY), .2));
             }
         }

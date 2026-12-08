@@ -88,7 +88,8 @@ public sealed class IndependentVisionNodePluginTests
         var node = rig.Nodes.GetOrThrow("Vision.ReadBarcode").Factory(); node.Id = "read";
         var document = rig.Document((AnalyzeVisionFrameNodeModel)node);
         using var diagnostics = new WorkflowVisionAlgorithmDiagnostics(rig.Algorithms, rig.Runtime, rig.Bindings, () => new());
-        var issue = Assert.Single(diagnostics.Analyze(document)); Assert.Equal("read", issue.NodeId); Assert.True(issue.BlocksRun);
+        // 没有 OpenCV 时取图节点（opencv.image-read）也会报缺失；这里只关心读码节点自身的阻断诊断。
+        var issue = Assert.Single(diagnostics.Analyze(document), i => i.NodeId == "read"); Assert.True(issue.BlocksRun);
         using var host = rig.Host(document);
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => host.RunAsync());
         Assert.Contains("opencv.qr-code", error.Message); Assert.Empty(host.Engine!.RunState.NodeOutputs);

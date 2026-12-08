@@ -15,9 +15,9 @@ public sealed class NodeEditorTabsTests
             using var dialog = new DP.WorkFlow.UI.WinForms.WorkflowNodeEditorDialog(model);
             dialog.CreateControl();
 
-            // 左边页签：参数、运行结果（不再有右栏和“本节点提示”）。
+            // 左边页签：参数、输出（不再有右栏和“本节点提示”）。
             var tabs = Descendants(dialog).OfType<ModernUI.WinForms.ModernTabControl>().Single();
-            Assert.Equal(new[] { "参数", "运行结果" }, tabs.TabPages.Cast<TabPage>().Select(page => page.Text));
+            Assert.Equal(new[] { "参数", "输出" }, tabs.TabPages.Cast<TabPage>().Select(page => page.Text));
             Assert.Equal(0, tabs.SelectedIndex);
             Assert.DoesNotContain(Descendants(dialog), control => control.Name is "nodeIdTextBox" or "titleTextBox" or "headerLayout");
             Assert.Contains(Descendants(tabs.TabPages[1]), control => control is ModernUI.WinForms.ModernDataGridView);
@@ -120,7 +120,7 @@ public sealed class NodeEditorTabsTests
             try
             {
                 var tabs = WpfDescendants(window).OfType<System.Windows.Controls.TabControl>().Single();
-                Assert.Equal(new object[] { "参数", "运行结果" },
+                Assert.Equal(new object[] { "参数", "输出" },
                     tabs.Items.Cast<System.Windows.Controls.TabItem>().Select(item => item.Header).ToArray());
                 Assert.Contains(WpfDescendants(window), element => element is System.Windows.Controls.DataGrid);
             }

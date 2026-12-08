@@ -873,5 +873,16 @@ public sealed partial class WorkflowPropertyPanel : UserControl
     {
         public override Size GetPreferredSize(Size proposedSize) =>
             new(Math.Max(0, Math.Min(proposedSize.Width, Width)), LogicalToDeviceUnits(24));
+
+        /// <summary>
+        /// 属性行只给编辑器设宽度、高度保留默认的 100 像素（Windows CI 实测：行内区 34 高，编辑器 100 高被裁掉，
+        /// 输入框和按钮的下半截落在行外）。填充单行父表格时，高度不超过父表格内区的底边。
+        /// </summary>
+        protected override void SetBoundsCore(int x, int y, int width, int height, BoundsSpecified specified)
+        {
+            if (Dock == DockStyle.Fill && Parent is TableLayoutPanel { RowCount: 1 } parent)
+                height = Math.Min(height, Math.Max(MinimumSize.Height, parent.DisplayRectangle.Bottom - y - Margin.Bottom));
+            base.SetBoundsCore(x, y, width, height, specified);
+        }
     }
 }

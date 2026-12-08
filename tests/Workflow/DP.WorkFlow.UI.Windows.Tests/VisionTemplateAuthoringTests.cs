@@ -1553,7 +1553,8 @@ public sealed class VisionTemplateAuthoringTests
         using (var plan = await fixture.Runtime.PrepareAsync(new[] { new VisionAlgorithmRequest("moved", typeof(IPreparedVisionTemplateMatcher), node.ModelAlgorithm) }, new VisionAlgorithmResourceContext(moved), CancellationToken.None))
             Assert.NotNull(plan.Invoke<IPreparedVisionTemplateMatcher, object>("moved", m => m));
         var actualOrigin = node.TemplateReferenceDefinition!.OriginX;
-        node.TemplateReferenceDefinition.OriginX = double.NaN; // 过时的制作缓存不应作为运行契约。
+        // 过时的制作缓存不应作为运行契约。用有限的错值：运行前配置按保存格式复制，NaN 不是可保存的值。
+        node.TemplateReferenceDefinition.OriginX = actualOrigin + 1000;
         var source = new AcquireVisionImageNodeModel { Id = "source", FilePath = fixture.SamplePath };
         var document = new WorkflowDocument { EntryNodeId = "source" };
         foreach (var n in new IWorkflowNodeModel[] { source, node }) document.Nodes.Add(new WorkflowCanvasNode { Node = n });
