@@ -3,4 +3,4 @@
 # 要在这里显式升级提交并让 CI 通过，而不是悄悄跟随对方的 main。
 # 格式：仓库名 提交（完整 SHA；临时也可写分支名）
 DP.Vision 2ef89793d954cbc409c5e94880e528fa7f5656c7
-DP.LabelInspection claude/project-thread-l7yway
+DP.LabelInspection 2710fa67ff5345a593356c8343c9e309a5565480
