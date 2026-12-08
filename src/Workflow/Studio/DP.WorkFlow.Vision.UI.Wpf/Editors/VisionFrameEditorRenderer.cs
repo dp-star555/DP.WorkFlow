@@ -51,6 +51,7 @@ internal sealed class VisionFrameEditorControl : DockPanel, IDisposable
     private bool? _toolsForMaking;
     private bool _syncing;
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, MinHeight = 42, Margin = new Thickness(5) };
+    private readonly VisionResultCardControl _card = new();
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(100) };
     private bool _disposed;
     // 专用部分在画布旁的内嵌面板（如模板制作区），由平台注册表给出。
@@ -172,7 +173,11 @@ internal sealed class VisionFrameEditorControl : DockPanel, IDisposable
         SetDock(tray, Dock.Top); Children.Add(tray);
         if (templatePane)
             foreach (var pane in VisionFrameEditorPanels.Panes(model, new VisionFrameEditorPaneContext(SetView))) { _panes.Add(pane); SetDock(pane, Dock.Top); Children.Add(pane); }
-        SetDock(_status, Dock.Bottom); Children.Add(_status); Children.Add(_canvas);
+        SetDock(_status, Dock.Bottom); Children.Add(_status);
+        // 结果卡片叠在画布左上角（同一格子里后加的在上层）。
+        var stage = new Grid();
+        stage.Children.Add(_canvas); stage.Children.Add(_card);
+        Children.Add(stage);
         _canvas.Editor = model.CanEdit ? model.Editor : null;
         _canvas.MouseLeftButtonUp += (_, e) =>
         {
@@ -317,6 +322,7 @@ internal sealed class VisionFrameEditorControl : DockPanel, IDisposable
             _canvas.Editor = _model.MakesRegions(view) ? (_picking?.Invoke() == true || _panes.OfType<IVisionFramePickPane>().Any(p => p.IsPicking)) ? null : _model.ExtensionEditor(view)
                 : VisionFrameEditorPageModel.ShowsEditableOverlays(view) && !_model.IsAuthoringCanvas && _model.CanEdit && _model.CoordinateEditingReady ? _model.Editor : null;
             SyncToolbar();
+            _card.Show(_model.ResultCardFor(view));
             _model.UpdateHistogram(_canvas.ActualWidth > 0 && _canvas.ActualHeight > 0
                 ? _canvas.Viewport.Visible(_canvas.ActualWidth, _canvas.ActualHeight) : null);
             if (frame is not null) { _canvas.Present(frame); if (_model.IsAuthoringCanvas && _fittedFrame != frame.FrameId) { _fittedFrame = frame.FrameId; _canvas.FitToWindow(); } _status.Text = _model.ExtensionStatus(view) ?? _model.Status; }

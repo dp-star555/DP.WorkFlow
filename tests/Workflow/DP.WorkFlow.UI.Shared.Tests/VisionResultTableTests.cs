@@ -53,7 +53,7 @@ public sealed class VisionResultTableTests
     public void DisplayToggles_HideRolesAndLabels()
     {
         var toggles = new VisionDisplayToggles();
-        Assert.Equal(9, toggles.Items.Count); // 8 个角色（坐标轴合并）+ 图上文字
+        Assert.Equal(10, toggles.Items.Count); // 8 个角色（坐标轴合并）+ 图上文字 + 结果卡片
         Assert.True(toggles.Set(nameof(EVisionDisplayRole.AxisX), false));
         Assert.False(toggles.Shows(EVisionDisplayRole.AxisY));
         Assert.False(toggles.Set(nameof(EVisionDisplayRole.AxisX), false));

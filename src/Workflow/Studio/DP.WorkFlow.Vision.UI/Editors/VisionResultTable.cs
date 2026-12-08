@@ -271,10 +271,14 @@ public sealed class VisionDisplayToggles
 {
     /// <summary>“图上文字”开关的标识。</summary>
     public const string LabelsId = "labels";
+    /// <summary>“结果卡片”开关的标识。</summary>
+    public const string CardId = "card";
     private readonly HashSet<EVisionDisplayRole> _hidden = new();
 
     /// <summary>是否画图上文字。</summary>
     public bool ShowLabels { get; private set; } = true;
+    /// <summary>是否在结果图像左上角显示结果卡片。</summary>
+    public bool ShowCard { get; private set; } = true;
     /// <summary>每次修改递增，用于画布去重键。</summary>
     public int Version { get; private set; }
 
@@ -297,7 +301,8 @@ public sealed class VisionDisplayToggles
     public IReadOnlyList<VisionDisplayToggle> Items =>
         Polyfill.GetEnumValues<EVisionDisplayRole>().Where(r => r != EVisionDisplayRole.AxisY)
             .Select(r => new VisionDisplayToggle(r.ToString(), RoleText(r), !_hidden.Contains(r)))
-            .Append(new VisionDisplayToggle(LabelsId, "图上文字", ShowLabels)).ToArray();
+            .Append(new VisionDisplayToggle(LabelsId, "图上文字", ShowLabels))
+            .Append(new VisionDisplayToggle(CardId, "结果卡片", ShowCard)).ToArray();
 
     /// <summary>角色是否显示。</summary>
     /// <param name="role">角色。</param>
@@ -310,6 +315,7 @@ public sealed class VisionDisplayToggles
     {
         bool changed;
         if (id == LabelsId) { changed = ShowLabels != visible; ShowLabels = visible; }
+        else if (id == CardId) { changed = ShowCard != visible; ShowCard = visible; }
         else if (Enum.TryParse(id, out EVisionDisplayRole role))
         {
             changed = visible ? _hidden.Remove(role) : _hidden.Add(role);

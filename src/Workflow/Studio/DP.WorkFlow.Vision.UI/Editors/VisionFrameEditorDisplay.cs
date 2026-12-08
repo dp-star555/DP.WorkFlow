@@ -17,6 +17,16 @@ public sealed partial class VisionFrameEditorPageModel
     /// <summary>当前结果表格；随运行结果或“运行本节点”的结果刷新。</summary>
     public VisionResultTable ResultTable { get; private set; } = VisionResultTable.Empty;
 
+    /// <summary>当前结果的卡片（判定和关键数值）；没有结果时为空。与表格同时刷新。</summary>
+    public VisionResultCard? ResultCard { get; private set; }
+
+    /// <summary>某个视图要显示的结果卡片：只在结果图像上、且“显示”里开着结果卡片时有。</summary>
+    /// <param name="view">视图编号。</param>
+    public VisionResultCard? ResultCardFor(int view)
+    {
+        lock (_gate) return view == 1 && Display.ShowCard && ViewOwner(view) is null ? ResultCard : null;
+    }
+
     /// <summary>表格中选中的行；未选中为 -1。</summary>
     public int SelectedResultRow { get; private set; } = -1;
 
@@ -114,6 +124,7 @@ public sealed partial class VisionFrameEditorPageModel
     private void RebuildResultTable()
     {
         var table = VisionResultTable.From(_tableFacts, _tableList);
+        ResultCard = VisionResultCard.From(_tableFacts, table);
         ResultTable = _sortColumn >= 0 && _sortColumn < table.Columns.Count ? table.Sorted(_sortColumn, _sortDescending) : table;
     }
 

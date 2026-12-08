@@ -56,6 +56,7 @@ internal sealed class VisionFrameEditorControl : UserControl
     private bool? _toolsForMaking;
     private bool _syncing;
     private readonly Label _status = new() { Dock = DockStyle.Bottom, Height = 52, AutoEllipsis = true };
+    private readonly VisionResultCardControl _card = new();
     // 专用部分在画布旁的内嵌面板（如模板制作区），由平台注册表给出。
     private readonly List<Control> _panes = new();
 
@@ -171,6 +172,7 @@ internal sealed class VisionFrameEditorControl : UserControl
         IconButton("自适应：适应窗口", ModernUI.WinForms.ModernIconKind.FitWindow, _canvas.FitToWindow);
 
         Controls.Add(_canvas); Controls.Add(_status);
+        _canvas.Controls.Add(_card);
         if (templatePane)
             foreach (var pane in VisionFrameEditorPanels.Panes(model, new VisionFrameEditorPaneContext(SetView))) { _panes.Add(pane); Controls.Add(pane); }
         Controls.Add(_toolbar);
@@ -376,6 +378,7 @@ internal sealed class VisionFrameEditorControl : UserControl
             _canvas.Editor = _model.MakesRegions(view) ? (_picking?.Invoke() == true || _panes.OfType<IVisionFramePickPane>().Any(p => p.IsPicking)) ? null : _model.ExtensionEditor(view)
                 : VisionFrameEditorPageModel.ShowsEditableOverlays(view) && !_model.IsAuthoringCanvas && _model.CanEdit && _model.CoordinateEditingReady ? _model.Editor : null;
             SyncToolbar();
+            _card.Show(_model.ResultCardFor(view));
             _model.UpdateHistogram(_canvas.ClientSize.Width > 0 && _canvas.ClientSize.Height > 0
                 ? _canvas.Viewport.Visible(_canvas.ClientSize.Width, _canvas.ClientSize.Height) : null);
             if (frame is not null) { _canvas.Present(frame); if (_model.IsAuthoringCanvas && _fittedFrame != frame.FrameId) { _fittedFrame = frame.FrameId; _canvas.FitToWindow(); } _status.Text = _model.ExtensionStatus(view) ?? _model.Status; }
