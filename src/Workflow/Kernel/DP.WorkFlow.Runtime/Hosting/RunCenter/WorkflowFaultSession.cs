@@ -267,6 +267,13 @@ public sealed class WorkflowFaultSession
         return stop;
     }
 
+    private readonly CancellationTokenSource _abandoned = new();
+
+    /// <summary>停在会话里的流程都被取消运行（例如停止）后触发：处理流程和兜底询问没有可放行的对象，随之结束。</summary>
+    internal CancellationToken AbandonedToken => _abandoned.Token;
+
+    internal void Abandon() => _abandoned.Cancel();
+
     internal bool Unpark(ParkedStop stop)
     {
         lock (_sync)

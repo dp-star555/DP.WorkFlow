@@ -161,6 +161,34 @@ public sealed class WorkflowFaultSessionTests
         Assert.Equal(0, probe.Count("Default"));
     }
 
+    [Fact]
+    public async Task StoppingParkedFlow_CancelsRunningHandler()
+    {
+        var probe = new Probe();
+        var flow = new TestFlow(probe);
+        flow.Add(new StepNode { Id = "S", FailTimes = 1 });
+        // 处理流程停在人工处理一类的等待上；停止运行后不能留下等待中的处理流程（例如还开着的人工窗口）。
+        var handler = Handler(probe, new WaitNode { Id = "W" });
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ended = new TaskCompletionSource<WorkflowFaultSession>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var center = new WorkflowRunCenter(
+            TestFlow.Catalog().Register(WorkflowNodeDescriptor.Create<WaitNode>(ports: new[] { WorkflowPortDescriptor.Input(), WorkflowPortDescriptor.Output() })),
+            flow.Handlers().Register(new WaitHandler(waiting, cancelled)),
+            new WorkflowRunCenterOptions { DefaultFaultHandler = handler, FaultSettleMilliseconds = 0 });
+        center.FaultSessionEnded += session => ended.TrySetResult(session);
+        var flowA = center.AddFlow(flow.Document, "A");
+
+        var run = flowA.RunAsync();
+        await waiting.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await flowA.StopAsync();
+
+        Assert.Equal(E_WorkflowExecutionState.Canceled, (await run.WaitAsync(TimeSpan.FromSeconds(10))).State);
+        await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(WorkflowFaultSessionState.Ended, (await ended.Task.WaitAsync(TimeSpan.FromSeconds(5))).State);
+        Assert.Null(center.CurrentFaultSession);
+    }
+
     // ---- 辅助 ----
 
     private readonly ConcurrentDictionary<string, TaskCompletionSource> Gates = new(StringComparer.Ordinal);
@@ -231,6 +259,24 @@ public sealed class WorkflowFaultSessionTests
             if (gates.GetOrAdd(node.Name, _ => new TaskCompletionSource()).Task.IsCompleted)
                 return NodeExecutionResult.Complete();
             await Task.Delay(10, cancellationToken);
+            return NodeExecutionResult.Continue();
+        }
+    }
+
+    [WorkflowNode("T.Wait")]
+    private sealed class WaitNode : WorkflowNodeModel
+    {
+        public override string NodeType => "T.Wait";
+    }
+
+    /// <summary>一直等到被取消，模拟等待人工处理的节点。</summary>
+    private sealed class WaitHandler(TaskCompletionSource waiting, TaskCompletionSource cancelled) : WorkflowNodeHandler<WaitNode>
+    {
+        protected override async ValueTask<NodeExecutionResult> ExecuteAsync(WaitNode node, IWorkflowNodeExecutionContext context, CancellationToken cancellationToken)
+        {
+            waiting.TrySetResult();
+            try { await Task.Delay(Timeout.Infinite, cancellationToken); }
+            catch (OperationCanceledException) { cancelled.TrySetResult(); throw; }
             return NodeExecutionResult.Continue();
         }
     }

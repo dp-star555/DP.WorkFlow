@@ -110,7 +110,14 @@ function Get-FailedTestNames {
     param([string[]]$Lines)
     $names = New-Object System.Collections.Generic.List[string]
     foreach ($line in $Lines) {
-        if ($line -match '^\s*(?:失败|Failed)\s+(\S+)') { $names.Add($Matches[1]) }
+        # 理论用例的显示名带参数且可能含空格（"Xxx.Yyy(wpf: True) [3 s]"）；筛选器只认方法全名，
+        # 所以去掉参数部分，同一方法的多个失败参数合并为一次重跑。
+        if ($line -match '^\s*(?:失败|Failed)\s+(.+?)\s+\[[^\]]*\]\s*$') {
+            $name = $Matches[1]
+            $paren = $name.IndexOf('(')
+            if ($paren -gt 0) { $name = $name.Substring(0, $paren) }
+            if (-not $names.Contains($name)) { $names.Add($name) }
+        }
     }
     return $names
 }
@@ -136,7 +143,9 @@ function Invoke-FlakeTriage {
             finally {
                 $ErrorActionPreference = $previousErrorActionPreference
             }
-            if ($triageExitCode -eq 0) { $passed++ }
+            # 筛选器没有匹配到任何用例时 dotnet test 也返回 0，不能算作"重跑通过"。
+            $matchedNothing = @($triageOutput | Where-Object { "$_" -match 'No test matches|没有与给定.*匹配|未找到.*测试' }).Count -gt 0
+            if ($triageExitCode -eq 0 -and -not $matchedNothing) { $passed++ }
         }
         $results.Add([pscustomobject]@{
             Name         = $name

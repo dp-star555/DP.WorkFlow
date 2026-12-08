@@ -78,7 +78,8 @@ public sealed class VisionAlgorithmPluginPipelineTests
         using var inspector = new WorkflowPropertyInspectorModel(session, node.Id, null, WorkflowVisionAlgorithmProperties.CreateProvider(algorithms));
         var choice = inspector.Entries.Single(e => e.Name == "Algorithm.algorithm.ImplementationId");
         Assert.Equal(WorkflowPropertyEditorKind.Choice, choice.EditorKind);
-        Assert.Equal(new[] { "managed.color", "company.color" }, choice.Choices.Select(c => c.Value));
+        // 契约过滤：只列出 pixel.color 的实现（受管、OpenCV）和配方里缺失的选择。
+        Assert.Equal(new[] { "managed.color", "opencv.color", "company.color" }, choice.Choices.Select(c => c.Value));
         inspector.SetValue(choice, "managed.color");
         Assert.Equal("managed.color", node.Algorithm.ImplementationId);
         Assert.True(session.Undo()); Assert.Equal("company.color", node.Algorithm.ImplementationId);

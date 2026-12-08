@@ -18,9 +18,16 @@ internal static class UiTestDpiBaseline
     internal static bool ProcessContextWasSet { get; private set; }
     internal static bool LoadingThreadIsUnaware { get; private set; }
 
+    /// <summary>用例按产品的中文界面文字断言；CI 机器是英文系统，界面库会按系统 UI 区域切到英文。</summary>
+    internal static readonly System.Globalization.CultureInfo Culture = System.Globalization.CultureInfo.GetCultureInfo("zh-CN");
+
     [ModuleInitializer]
     internal static void Initialize()
     {
+        System.Globalization.CultureInfo.DefaultThreadCurrentCulture = Culture;
+        System.Globalization.CultureInfo.DefaultThreadCurrentUICulture = Culture;
+        System.Globalization.CultureInfo.CurrentCulture = Culture;
+        System.Globalization.CultureInfo.CurrentUICulture = Culture;
         ProcessContextWasSet = SetProcessDpiAwarenessContext(DpiAwarenessContextUnaware);
         _ = SetThreadDpiAwarenessContext(DpiAwarenessContextUnaware);
         LoadingThreadIsUnaware = AreDpiAwarenessContextsEqual(
@@ -64,6 +71,8 @@ internal static class UiTestThread
         return new Thread(() =>
         {
             _ = UiTestDpiBaseline.IsCurrentThreadUnaware();
+            System.Globalization.CultureInfo.CurrentCulture = UiTestDpiBaseline.Culture;
+            System.Globalization.CultureInfo.CurrentUICulture = UiTestDpiBaseline.Culture;
             // WinForms首次Control构造会缓存初始DPI。必须先在96-DPI上下文建立基线，
             // 否则第一个测试切到PMv2后会把144等系统DPI污染到后续无句柄控件。
             // 默认Font另有惰性静态缓存，仅读DeviceDpi不够；必须同时在96-DPI初始化字体。

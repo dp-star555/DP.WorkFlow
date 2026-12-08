@@ -144,7 +144,12 @@ public sealed class RoslynScriptWorkerPool : IDisposable
         private readonly StreamReader _reader;
         private readonly StreamWriter _writer;
         private readonly Task _initializationTask;
+        private TimeSpan _budget;
         private bool _disposed;
+
+        /// <summary>Worker 启动与握手的预算：不少于 30 秒，也不少于脚本超时。</summary>
+        private static TimeSpan StartupBudget(RoslynScriptWorkerOptions options) =>
+            options.Timeout > TimeSpan.FromSeconds(30) ? options.Timeout : TimeSpan.FromSeconds(30);
 
         public PooledWorker(RoslynScriptWorkerOptions options)
         {
@@ -221,8 +226,12 @@ public sealed class RoslynScriptWorkerPool : IDisposable
                     files,
                     environment,
                     _options.MaximumOutputCharacters);
+                // 新 Worker 的进程启动和握手不计入脚本的硬超时（超时后替换的 Worker 冷启动可能就要数秒），另有启动预算。
+                _budget = StartupBudget(_options);
                 await AwaitWithLimitsAsync(_initializationTask, stopwatch, cancellationToken).ConfigureAwait(false);
                 await PingAsync(stopwatch, cancellationToken).ConfigureAwait(false);
+                _budget = _options.Timeout;
+                stopwatch.Restart();
 
                 var nonce = Guid.NewGuid().ToString("N");
                 await SendAsync(
@@ -364,8 +373,8 @@ public sealed class RoslynScriptWorkerPool : IDisposable
             cancellationToken.ThrowIfCancellationRequested();
             if (_disposed) throw new ObjectDisposedException(nameof(PooledWorker));
             if (_process.HasExited) throw new WorkerProtocolException("常驻脚本 Worker 意外退出。");
-            if (stopwatch.Elapsed >= _options.Timeout)
-                throw new WorkerTimeoutException("脚本执行超过硬超时。");
+            if (stopwatch.Elapsed >= _budget)
+                throw new WorkerTimeoutException(_budget == _options.Timeout ? "脚本执行超过硬超时。" : "脚本 Worker 启动超时。");
             if (_options.MaximumWorkingSetBytes <= 0) return;
             _process.Refresh();
             if (_process.WorkingSet64 > _options.MaximumWorkingSetBytes)
