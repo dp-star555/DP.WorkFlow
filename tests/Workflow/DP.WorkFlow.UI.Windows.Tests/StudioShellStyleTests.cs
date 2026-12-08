@@ -14,7 +14,9 @@ public sealed class StudioShellStyleTests
             using var studio = new DP.WorkFlow.UI.WinForms.WorkflowStudioControl();
             var controls = Descendants(studio).ToArray();
 
-            Assert.Equal(2, controls.OfType<ModernSplitter>().Count());
+            // 所有分栏都用主题分隔条（数量随布局演进，不在这里固定）。
+            Assert.NotEmpty(controls.OfType<ModernSplitter>());
+            Assert.All(controls.OfType<SplitContainer>(), split => Assert.IsType<ModernSplitter>(split));
             Assert.DoesNotContain(controls, control => control is TabControl or TreeView && control.GetType().Namespace != typeof(ModernTheme).Namespace
                 && control.Parent?.GetType().Namespace != typeof(ModernTheme).Namespace);
             Assert.All(controls.OfType<ModernListView>(), list => Assert.Same(ModernTheme.Dark, list.Theme));
@@ -39,7 +41,8 @@ public sealed class StudioShellStyleTests
             }
             Assert.DoesNotContain("_upButton", buttons.Keys);
             // 右边的命令按钮带文字（设计稿：适合画布、自动布局、对齐、校验、调试运行）。
-            var commands = Descendants(studio).OfType<ModernButton>().ToDictionary(button => button.Name);
+            var commands = Descendants(studio).OfType<ModernButton>()
+                .Where(button => !string.IsNullOrEmpty(button.Name)).ToDictionary(button => button.Name);
             foreach (var name in new[] { "fitButton", "autoLayoutButton", "alignButton", "validateButton", "_runButton" })
                 Assert.False(string.IsNullOrWhiteSpace(commands[name].Text));
             Assert.Equal(ModernButtonType.Primary, commands["_runButton"].ButtonType);

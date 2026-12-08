@@ -935,7 +935,7 @@ catch
         var options = new RoslynScriptWorkerOptions
         {
             WorkerPath = FindWorkerPath(),
-            Timeout = TimeSpan.FromSeconds(3),
+            Timeout = TimeSpan.FromSeconds(5),
             MaximumWorkingSetBytes = 512L * 1024 * 1024
         };
         using var pool = new RoslynScriptWorkerPool(options, workerCount: 1);

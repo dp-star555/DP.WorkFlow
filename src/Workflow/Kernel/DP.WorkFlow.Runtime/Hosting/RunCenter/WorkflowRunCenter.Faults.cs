@@ -99,7 +99,15 @@ public sealed partial class WorkflowRunCenter
         using (cancellationToken.Register(() =>
                {
                    if (session.Unpark(stop))
+                   {
                        stop.Directive.TrySetCanceled();
+                       // 正在处理的会话里已没有停着的流程：处理流程和兜底询问（含人工窗口）一并结束。
+                       bool abandon;
+                       lock (_faultSync)
+                           abandon = session.State != WorkflowFaultSessionState.Collecting && !session.HasStops;
+                       if (abandon)
+                           session.Abandon();
+                   }
                    TryStartFaultSession();
                }))
         {
@@ -166,16 +174,21 @@ public sealed partial class WorkflowRunCenter
 
     private async Task HandleSessionAsync(WorkflowFaultSession session)
     {
+        using var handling = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, session.AbandonedToken);
+        var token = handling.Token;
         try
         {
             // 同一故障可能让同一流程的多条路径陆续停下，稍等让它们并入同一个会话。
             if (_options.FaultSettleMilliseconds > 0)
-                await Task.Delay(_options.FaultSettleMilliseconds, _lifetime.Token).ConfigureAwait(false);
+                await Task.Delay(_options.FaultSettleMilliseconds, token).ConfigureAwait(false);
             lock (_faultSync)
             {
                 session.State = WorkflowFaultSessionState.Handling;
                 _sessionStarting = false;
             }
+            // 等待期间停着的流程都已被取消：没有要放行的对象，不再运行处理流程。
+            if (!session.HasStops)
+                return;
             PostCenterEvent("故障", WorkflowRunEventCategory.Recovery, "FaultSessionStarted", session.PrimaryFault.Message,
                 $"开始故障处理：{session.PrimaryFault.Message}；停下的流程 {string.Join("、", session.StopPoints.Select(point => point.FlowName).Distinct())}");
             FaultSessionStarted?.Invoke(session);
@@ -188,14 +201,15 @@ public sealed partial class WorkflowRunCenter
                 {
                     session.Attempt++;
                     session.ClearDirectives();
-                    failure = await RunFaultHandlerAsync(session, handler!.Value.Name, handler.Value.Plan).ConfigureAwait(false)
-                              ?? TryRelease(session);
+                    failure = await RunFaultHandlerAsync(session, handler!.Value.Name, handler.Value.Plan, token).ConfigureAwait(false);
+                    token.ThrowIfCancellationRequested();
+                    failure ??= TryRelease(session);
                     if (failure is null)
                         return;
                 }
                 session.LastFailure = failure;
                 PostCenterEvent("故障", WorkflowRunEventCategory.Recovery, "FaultHandlingFailed", failure!, "故障处理没有完成：" + failure);
-                var decision = await AskFallbackAsync(session, failure!, handler is not null).ConfigureAwait(false);
+                var decision = await AskFallbackAsync(session, failure!, handler is not null, token).ConfigureAwait(false);
                 switch (decision.Choice)
                 {
                     case WorkflowFaultFallbackChoice.RerunHandler when handler is not null:
@@ -214,7 +228,7 @@ public sealed partial class WorkflowRunCenter
                                 .Select(pair => new WorkflowRollBackTarget(pair.Key, pair.Value.EntryKey!)).ToArray();
                             failure = rollBacks.Length == 0
                                 ? null
-                                : (await session.RollBackAsync(rollBacks, decision.ConfirmManual, "兜底：回退再继续", _lifetime.Token)
+                                : (await session.RollBackAsync(rollBacks, decision.ConfirmManual, "兜底：回退再继续", token)
                                     .ConfigureAwait(false)).Failure;
                             failure ??= TryRelease(session);
                         }
@@ -230,6 +244,10 @@ public sealed partial class WorkflowRunCenter
                         return;
                 }
             }
+        }
+        catch (OperationCanceledException) when (session.AbandonedToken.IsCancellationRequested && !_lifetime.IsCancellationRequested)
+        {
+            ReleaseAllStopped(session, "停着的流程已取消运行，故障处理结束。");
         }
         catch (Exception exception)
         {
@@ -254,12 +272,13 @@ public sealed partial class WorkflowRunCenter
         }
     }
 
-    private async Task<WorkflowFaultFallbackDecision> AskFallbackAsync(WorkflowFaultSession session, string failure, bool hasHandler)
+    private async Task<WorkflowFaultFallbackDecision> AskFallbackAsync(WorkflowFaultSession session, string failure, bool hasHandler,
+        CancellationToken cancellationToken)
     {
         var fallback = _options.FaultFallback ?? _services?.GetService(typeof(IWorkflowFaultFallback)) as IWorkflowFaultFallback;
         if (fallback is null)
             return WorkflowFaultFallbackDecision.StopAll;
-        return await fallback.DecideAsync(new WorkflowFaultFallbackRequest(session, failure, hasHandler), _lifetime.Token).ConfigureAwait(false)
+        return await fallback.DecideAsync(new WorkflowFaultFallbackRequest(session, failure, hasHandler), cancellationToken).ConfigureAwait(false)
                ?? WorkflowFaultFallbackDecision.StopAll;
     }
 
@@ -327,7 +346,8 @@ public sealed partial class WorkflowRunCenter
     /// 执行处理流程：在故障会话里嵌套运行（准备按嵌套作用域声明，不退役也不重新取得根运行的资源），
     /// 处理流程里的节点从服务里取得故障会话。返回出错原因，成功时为空。
     /// </summary>
-    private async Task<string?> RunFaultHandlerAsync(WorkflowFaultSession session, string name, WorkflowExecutionPlan plan)
+    private async Task<string?> RunFaultHandlerAsync(WorkflowFaultSession session, string name, WorkflowExecutionPlan plan,
+        CancellationToken cancellationToken)
     {
         var origin = session.OriginFlow is { } originName ? GetFlow(originName) : null;
         var options = new WorkflowExecutionOptions();
@@ -343,12 +363,12 @@ public sealed partial class WorkflowRunCenter
                         WorkflowRunScopeKind.Nested,
                         session.StopPoints.FirstOrDefault(point => point.Reason != WorkflowStopReason.Requested)?.Position.NodeId,
                         services),
-                    _lifetime.Token).ConfigureAwait(false);
+                    cancellationToken).ConfigureAwait(false);
             var context = new WorkflowContext(services, PublicData);
-            var result = await new WorkflowEngine(bound, context, options).RunAsync(_lifetime.Token).ConfigureAwait(false);
+            var result = await new WorkflowEngine(bound, context, options).RunAsync(cancellationToken).ConfigureAwait(false);
             return result.Success ? null : $"处理流程出错：{result.Message}";
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
