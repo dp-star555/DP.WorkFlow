@@ -42,6 +42,7 @@ internal sealed class VisionFrameEditorControl : UserControl
     private readonly ModernUI.WinForms.ModernSelect _shape = ToolSelect(140);
     private readonly ToolStripControlHost? _shapeHost;
     private readonly ToolStripButton? _run, _previous, _next;
+    private ToolStripButton? _live;
     private readonly ToolStripDropDownButton? _load;
     private readonly ToolStripMenuItem? _upstream;
     private readonly ToolStripLabel _imageName = new() { ForeColor = Theme.Text };
@@ -74,6 +75,14 @@ internal sealed class VisionFrameEditorControl : UserControl
         if (model.CanRun)
             _run = IconButton("运行本节点一次（用当前参数和输入图像，结果只显示在本窗口，不写入流程）", ModernUI.WinForms.ModernIconKind.Play,
                 () => Command(async () => { await model.RunOnceAsync(); SetView(1); }));
+        if (model.CanRun)
+        {
+            // 实时预览：改参数、画 ROI、拖卡尺后自动运行本节点（停顿 0.3 秒，新修改取消旧的一次）。
+            var live = _live = new ToolStripButton("实时") { CheckOnClick = true, Checked = model.LivePreview, ForeColor = Theme.Text,
+                ToolTipText = "实时预览：修改参数或 ROI 后自动运行本节点（不写入流程）", AutoToolTip = false, Padding = new Padding(4) };
+            live.CheckedChanged += (_, _) => { if (_syncing) return; model.LivePreview = live.Checked; if (live.Checked) model.RequestLivePreview(); };
+            _toolbar.Items.Add(live);
+        }
         if (model.CanLoadFiles)
         {
             _load = new ToolStripDropDownButton("加载", ModernUI.WinForms.ModernIcons.CreateBitmap(ModernUI.WinForms.ModernIconKind.FolderOpen, Theme.Text, IconPixels))
@@ -412,6 +421,7 @@ internal sealed class VisionFrameEditorControl : UserControl
             _purposeHost.Visible = regions; _purposeHost.Enabled = editor != null;
             if (_shapeHost is not null && _model.CaliperLayout is { } layout && !Equals(_shape.SelectedItem, layout)) _shape.SelectedItem = layout;
             if (_run is not null) _run.Enabled = !_model.IsRunning;
+            if (_live is not null && _live.Checked != _model.LivePreview) _live.Checked = _model.LivePreview; // 耗时过长时模型会自动关闭
             if (_upstream is not null) _upstream.Checked = _model.ImageSource == EVisionEditorImageSource.Upstream;
             if (_previous is not null && _next is not null) _previous.Visible = _next.Visible = _model.CanStepFolder;
             _imageName.Text = _model.ImageSource == EVisionEditorImageSource.File ? _model.ImageSourceText : "";

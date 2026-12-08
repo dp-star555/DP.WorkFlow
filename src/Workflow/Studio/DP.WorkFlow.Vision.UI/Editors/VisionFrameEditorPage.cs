@@ -19,10 +19,15 @@ public sealed class VisionFrameEditorPageProvider(IWorkflowVisionPreviewSource? 
     public IEnumerable<WorkflowNodeEditorPageDescriptor> CreatePages(WorkflowNodeEditorContext context)
     {
         if (!CanProvide(context)) yield break;
+        var page = new VisionFrameEditorPageModel(context.Node, frames, reader,
+            templates, enableTemplateEditing: false, configurationChanged: context.Session.NotifyNodeConfigurationChanged, runner: runner);
+        // 参数页或图上编辑改了节点参数：按需实时预览（停顿后自动运行本节点）。
+        var session = context.Session;
+        EventHandler<WorkflowDesignerChangedEventArgs> changed = (_, e) => { if (e.Kind == WorkflowDesignerChangeKind.Document) page.RequestLivePreview(); };
+        session.Changed += changed;
+        page.RegisterViewLifetime(() => session.Changed -= changed);
         yield return new WorkflowNodeEditorPageDescriptor("Image", "图像与测量范围",
-            WorkflowNodeEditorPageKind.Custom, 450, new VisionFrameEditorPageModel(context.Node, frames, reader,
-                templates, enableTemplateEditing: false, configurationChanged: context.Session.NotifyNodeConfigurationChanged, runner: runner),
-            IconKey: "Image", RendererKey: RendererKey, Priority: 100);
+            WorkflowNodeEditorPageKind.Custom, 450, page, IconKey: "Image", RendererKey: RendererKey, Priority: 100);
         if (context.Node is IWorkflowVisionTemplateNode && context.RequestedPropertyEditor == WorkflowPropertyEditorKeys.VisionTemplateEditor)
             yield return new WorkflowNodeEditorPageDescriptor("Template", "模板制作/选择", WorkflowNodeEditorPageKind.Custom, 460,
                 new VisionTemplateAuthoringPageModel(new VisionFrameEditorPageModel(context.Node, frames, reader,
@@ -297,7 +302,7 @@ public sealed partial class VisionFrameEditorPageModel : IDisposable, IWorkflowN
         if (IsAuthoringCanvas || _loading || !CanEdit || _node is not AnalyzeVisionFrameNodeModel node) return;
         _lastKey = null;
         if (node.Coordinates is not null && !HasDisplayedCoordinateBinding(node.Coordinates)) { Status = "没有同帧定位预览，不能修改局部ROI。"; return; }
-        if (e.After.Rois.Count == 0) { node.FullImage = true; node.Regions.Clear(); return; }
+        if (e.After.Rois.Count == 0) { node.FullImage = true; node.Regions.Clear(); RequestLivePreview(); return; }
         try
         {
             if (node.RangeCapability == EWorkflowVisionRange.Rectangle)
@@ -311,12 +316,14 @@ public sealed partial class VisionFrameEditorPageModel : IDisposable, IWorkflowN
                 if (left < 0 || top < 0 || right <= left || bottom <= top) throw new ArgumentException("矩形必须位于原图非负范围且宽高为正。");
                 node.X = left; node.Y = top; node.Width = right - left; node.Height = bottom - top; node.FullImage = false; node.Regions.Clear();
                 Status = "已编辑水平单行矩形；确认节点后提交。";
+                RequestLivePreview();
                 return;
             }
             var mapped = e.After.Rois.Select(r => VisionCoordinateRebinding.MapRegion(node.Coordinates is null ? r : new RoiDefinition(r.Id,
                 _displayCoordinates!.ToLocalGeometry(r.Shape), r.Purpose, r.Enabled))).ToList();
             node.Regions = mapped; node.FullImage = true;
             Status = $"已编辑{mapped.Count}个ROI；包含并集减排除并集，确认节点后提交。";
+            RequestLivePreview();
         }
         catch (Exception ex) when (ex is ArgumentException or OverflowException) { Status = ex.Message; }
     }
@@ -567,6 +574,7 @@ public sealed partial class VisionFrameEditorPageModel : IDisposable, IWorkflowN
         lock (_gate)
         {
             if (_disposed) return; _disposed = true;
+            try { Interlocked.Exchange(ref _livePending, null)?.Cancel(); } catch (ObjectDisposedException) { }
             _lifetime.Cancel(); DisposeHistogram(); _manual?.Dispose(); _manual = null; _trial?.Frame.Dispose(); _trial = null;
             foreach (var extension in Extensions) extension.Dispose();
             Editor.DocumentChanged -= OnDocumentChanged; Editor.Cancel();

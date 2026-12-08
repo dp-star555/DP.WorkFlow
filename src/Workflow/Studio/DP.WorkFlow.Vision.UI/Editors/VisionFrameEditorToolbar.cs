@@ -158,11 +158,68 @@ public sealed partial class VisionFrameEditorPageModel
     // 输入图像视图实际显示的手动帧；没有选文件来源时为空。
     private ImageFrame? ManualInputLocked => ImageSource == EVisionEditorImageSource.File ? _manual : null;
 
+    private CancellationTokenSource? _livePending;
+    private int _liveRequests;
+
+    /// <summary>
+    /// 实时预览：改参数、画 ROI、拖卡尺后，停顿 <see cref="LivePreviewDelay"/> 自动用当前参数运行本节点一次（同“运行”，不写入流程）；
+    /// 新的修改会取消还没完成的那次。只在能运行、且已有输入图像（上游运行过或加载了图像）时生效。默认开启。
+    /// </summary>
+    public bool LivePreview { get; set; } = true;
+
+    /// <summary>实时预览单次运行的耗时上限：超过时自动关闭实时预览（耗时长的节点改用手动“运行”）。</summary>
+    public TimeSpan LivePreviewBudget { get; set; } = TimeSpan.FromSeconds(1.5);
+
+    /// <summary>修改停顿多久后开始实时预览。</summary>
+    public TimeSpan LivePreviewDelay { get; set; } = TimeSpan.FromMilliseconds(300);
+
+    /// <summary>已发起的实时预览请求数（测试和诊断用）。</summary>
+    public int LivePreviewRequests => Volatile.Read(ref _liveRequests);
+
+    /// <summary>节点参数被修改（参数页、图上编辑）时调用：按需安排一次实时预览。</summary>
+    public void RequestLivePreview()
+    {
+        if (!LivePreview || !CanRun || _disposed || _node is not AnalyzeVisionFrameNodeModel node) return;
+        lock (_gate)
+        {
+            if (ManualInputLocked is null && !(node.Frame.Binding is { IsPublicData: false } binding && _frames?.Capture(binding.NodeId) is { } upstream && Release(upstream)))
+                return; // 还没有输入图像：不报错，等有图再说。
+        }
+        var pending = new CancellationTokenSource();
+        var previous = Interlocked.Exchange(ref _livePending, pending);
+        previous?.Cancel();
+        Interlocked.Increment(ref _liveRequests);
+        _ = LivePreviewAsync(pending);
+
+        static bool Release(IDisposable snapshot) { snapshot.Dispose(); return true; }
+    }
+
+    private async Task LivePreviewAsync(CancellationTokenSource pending)
+    {
+        var token = pending.Token;
+        try
+        {
+            await Task.Delay(LivePreviewDelay, token).ConfigureAwait(false);
+            // 正在跑的那次（手动或上一轮实时预览）已被取消或即将结束，等它退出再跑。
+            while (IsRunning) await Task.Delay(20, token).ConfigureAwait(false);
+            await RunOnceAsync(true, token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) { }
+        catch (InvalidOperationException error) { if (!token.IsCancellationRequested) Status = "实时预览：" + error.Message; }
+        finally
+        {
+            Interlocked.CompareExchange(ref _livePending, null, pending);
+            pending.Dispose();
+        }
+    }
+
     /// <summary>
     /// 用编辑中的参数执行本节点一次：输入帧取手动图像或上游最近一次运行的图像，其他绑定取最近一次运行的输出；
     /// 结果只在本窗口“结果图像”中显示，不写入流程，下一次流程运行后让位给运行结果。
     /// </summary>
-    public async Task RunOnceAsync()
+    public Task RunOnceAsync() => RunOnceAsync(false, CancellationToken.None);
+
+    private async Task RunOnceAsync(bool live, CancellationToken cancel)
     {
         var runner = _runner ?? throw new InvalidOperationException("宿主没有提供单节点运行。");
         if (_node is not AnalyzeVisionFrameNodeModel node) throw new InvalidOperationException("此节点不支持在编辑器中运行。");
@@ -186,7 +243,8 @@ public sealed partial class VisionFrameEditorPageModel
             var overrides = input is null ? null : new Dictionary<object, object?>(ReferenceEqualityComparer.Instance) { [node.Frame] = input };
             var watch = System.Diagnostics.Stopwatch.StartNew();
             NodeExecutionResult result;
-            try { result = await Task.Run(() => runner.RunAsync(node, overrides, _lifetime.Token)).ConfigureAwait(false); }
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancel);
+            try { result = await Task.Run(() => runner.RunAsync(node, overrides, linked.Token)).ConfigureAwait(false); }
             catch (Exception error) when (error is not OperationCanceledException)
             {
                 var hint = ImageSource == EVisionEditorImageSource.File && (node.Coordinates is not null || node.Mask.Binding is not null)
@@ -201,7 +259,16 @@ public sealed partial class VisionFrameEditorPageModel
             {
                 if (_disposed) { shown.Dispose(); return; }
                 ClearTrialLocked();
-                _trial = new TrialResult(shown, facts, baseline, $"已运行本节点（{watch.ElapsedMilliseconds} ms，未写入流程）。");
+                if (cancel.IsCancellationRequested) { shown.Dispose(); return; } // 参数又变了，丢弃过时的结果
+                string text = live
+                    ? $"实时预览：已按当前参数运行本节点（{watch.ElapsedMilliseconds} ms，未写入流程）。"
+                    : $"已运行本节点（{watch.ElapsedMilliseconds} ms，未写入流程）。";
+                if (live && watch.Elapsed > LivePreviewBudget)
+                {
+                    LivePreview = false;
+                    text += $"本节点单次超过 {LivePreviewBudget.TotalSeconds:0.#} 秒，已暂停实时预览；需要时点“实时”重新打开，或用“运行”手动执行。";
+                }
+                _trial = new TrialResult(shown, facts, baseline, text);
                 _lastKey = null;
             }
         }

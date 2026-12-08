@@ -44,6 +44,7 @@ internal sealed class VisionFrameEditorControl : DockPanel, IDisposable
     private readonly ComboBox _purpose = new() { MinWidth = 80, Height = 30, Margin = new Thickness(2), VerticalContentAlignment = VerticalAlignment.Center, ToolTip = "包含/排除：作用于选中的区域；画笔写入所选用途" };
     private readonly Slider _radius = new() { Width = 110, Minimum = 1, Maximum = 200, Value = 10, IsSnapToTickEnabled = true, TickFrequency = 1, VerticalAlignment = VerticalAlignment.Center, ToolTip = "笔刷半径（像素）" };
     private readonly Button? _run, _load, _previous, _next;
+    private System.Windows.Controls.Primitives.ToggleButton? _live;
     private readonly MenuItem? _upstream;
     private readonly TextBlock _imageName = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 4, 0) };
     private readonly IReadOnlyList<VisionFrameView> _views;
@@ -73,6 +74,12 @@ internal sealed class VisionFrameEditorControl : DockPanel, IDisposable
             _run = IconButton("运行本节点一次（用当前参数和输入图像，结果只显示在本窗口，不写入流程）", VisionToolIcons.Run);
             _run.Click += (_, _) => Command(async () => { await model.RunOnceAsync(); SetView(1); });
             _toolbar.Items.Add(_run);
+            // 实时预览：改参数、画 ROI、拖卡尺后自动运行本节点（停顿 0.3 秒，新修改取消旧的一次）。
+            var live = _live = new System.Windows.Controls.Primitives.ToggleButton { Content = "实时", IsChecked = model.LivePreview, Height = 30, Margin = new Thickness(2),
+                Padding = new Thickness(8, 0, 8, 0), ToolTip = "实时预览：修改参数或 ROI 后自动运行本节点（不写入流程）" };
+            live.Checked += (_, _) => { if (_syncing) return; model.LivePreview = true; model.RequestLivePreview(); };
+            live.Unchecked += (_, _) => { if (!_syncing) model.LivePreview = false; };
+            _toolbar.Items.Add(live);
         }
         if (model.CanLoadFiles)
         {
@@ -356,6 +363,7 @@ internal sealed class VisionFrameEditorControl : DockPanel, IDisposable
             if (_model.CaliperLayout is { } layout && _shape.Items.Cast<ComboBoxItem>().FirstOrDefault(i => Equals(i.Tag, layout)) is { } shapeItem
                 && !ReferenceEquals(_shape.SelectedItem, shapeItem)) _shape.SelectedItem = shapeItem;
             if (_run is not null) _run.IsEnabled = !_model.IsRunning;
+            if (_live is not null && _live.IsChecked != _model.LivePreview) _live.IsChecked = _model.LivePreview; // 耗时过长时模型会自动关闭
             if (_upstream is not null) _upstream.IsChecked = _model.ImageSource == EVisionEditorImageSource.Upstream;
             if (_previous is not null && _next is not null)
                 _previous.Visibility = _next.Visibility = _model.CanStepFolder ? Visibility.Visible : Visibility.Collapsed;
