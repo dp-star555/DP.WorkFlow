@@ -401,26 +401,31 @@ public sealed partial class VisionFrameEditorPageModel : IDisposable, IWorkflowN
             var facts = view == 1 ? trial is not null ? trial.Facts : current?.Facts : null;
             if (view is 0 or 1) UpdateResultTable(trial is not null ? trial.Facts : current?.Facts);
             _lastKey = key; // 失败的显示包不在定时器中反复分配；切换来源或新帧才重试。
-            var shown = Visuals(facts, Describe(facts, frame), _imagePixelsPerScreenPixel, Display).Take(10001).ToArray();
-            var visuals = shown.Select(v => v.Visual).ToArray();
-            if (visuals.Length > 10000) throw new InvalidOperationException("结果超过画布显示预算；未截断运行事实，当前结果不显示叠加。");
+            var (visuals, details) = FactVisuals(facts, frame);
             // 显示预算不是算法结果裁剪；大结果明确拒绝显示并保留完整运行事实。
             var layers = new List<CanvasLayer>();
             string maskStatus = "";
             if (ShowMask && analysis?.RangeCapability == EWorkflowVisionRange.Region && !analysis.HasDedicatedRangeEditor && ShowsEditableOverlays(view))
             {
-                try
+                // 有效掩膜只随图像、范围、ROI、上游掩膜和坐标系变化；缩放、选中行、显示开关不重算（大图上合成区域是毫秒到几十毫秒）。
+                var maskKey = $"{frame.FrameId}:{maskPreview?.Sequence}:{analysis.Mask.Source}:{analysis.Mask.Binding}:{analysis.FullImage}:{analysis.X}:{analysis.Y}:{analysis.Width}:{analysis.Height}:{analysis.AlwaysShowsEffectiveMask}:{(analysis.Coordinates is null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(_displayCoordinates))}:{RegionsFingerprint(analysis.Regions)}";
+                if (_maskCache?.Key != maskKey)
                 {
-                    // 手动图像有独立帧身份，绑定区域仍严格检查同帧；不把旧掩膜绘制到新图。
-                    var range = analysis.ResolvePreviewRange(frame, analysis.Coordinates is null ? null : _displayCoordinates, maskPreview?.Facts as RegionAnalysisResult);
-                    var effective = range.ToRegion();
-                    if (!analysis.FullImage || analysis.Regions.Count > 0 || analysis.Mask.Binding is not null || analysis.AlwaysShowsEffectiveMask)
-                        layers.Add(new CanvasLayer("effective-mask", ELayerKind.Annotation,
-                            new[] { new Visual("effective-mask", effective, 0x4022DD88, $"有效掩膜：{effective.AreaPixels}像素") }, -10, name: "有效掩膜"));
-                    maskStatus = $" 有效掩膜 {effective.AreaPixels}像素；包含并集减排除，再与上游掩膜和矩形范围取交集。";
+                    CanvasLayer? maskLayer = null;
+                    try
+                    {
+                        // 手动图像有独立帧身份，绑定区域仍严格检查同帧；不把旧掩膜绘制到新图。
+                        var range = analysis.ResolvePreviewRange(frame, analysis.Coordinates is null ? null : _displayCoordinates, maskPreview?.Facts as RegionAnalysisResult);
+                        var effective = range.ToRegion();
+                        if (!analysis.FullImage || analysis.Regions.Count > 0 || analysis.Mask.Binding is not null || analysis.AlwaysShowsEffectiveMask)
+                            maskLayer = new CanvasLayer("effective-mask", ELayerKind.Annotation,
+                                new[] { new Visual("effective-mask", effective, 0x4022DD88, $"有效掩膜：{effective.AreaPixels}像素") }, -10, name: "有效掩膜");
+                        _maskCache = (maskKey, maskLayer, $" 有效掩膜 {effective.AreaPixels}像素；包含并集减排除，再与上游掩膜和矩形范围取交集。");
+                    }
+                    catch (Exception error) when (error is ArgumentException or InvalidOperationException)
+                    { _maskCache = (maskKey, null, " 无法预览掩膜：" + error.Message); }
                 }
-                catch (Exception error) when (error is ArgumentException or InvalidOperationException)
-                { maskStatus = " 无法预览掩膜：" + error.Message; }
+                if (_maskCache is { } cached) { if (cached.Layer is not null) layers.Add(cached.Layer); maskStatus = cached.Status; }
             }
             layers.Add(new CanvasLayer("facts", ELayerKind.Annotation, visuals));
             if (view == 1 && SelectionVisuals(_imagePixelsPerScreenPixel) is { Count: > 0 } selection)
@@ -432,7 +437,7 @@ public sealed partial class VisionFrameEditorPageModel : IDisposable, IWorkflowN
             var overlay = new GeometryOverlay(frame.FrameId, layers);
             var canvas = new CanvasFrame(frame.FrameId, ++_sequence, frame.Image, overlay);
             RememberShown(frame.Image, frame.FrameId);
-            _visuals = visuals; _details = shown.ToDictionary(v => v.Visual.Id, v => v.Detail, StringComparer.Ordinal); _lastKey = key;
+            _visuals = visuals; _details = details; _lastKey = key;
             Status = (trial?.Text ?? (manualInput is not null ? $"手动图像 {ImageSourceText}；" : "")) + Describe(facts, frame) + maskStatus;
             // 卡尺尺寸说明放在状态栏，图上不画文字标签。
             if (Caliper is not null)
@@ -488,6 +493,45 @@ public sealed partial class VisionFrameEditorPageModel : IDisposable, IWorkflowN
         EVisionDisplayTone.Ng => 0xFFEF4444,
         _ => RoleColor(item.Role)
     };
+
+    private (string Key, CanvasLayer? Layer, string Status)? _maskCache;
+    private (object? Facts, int DisplayVersion, double Unit, bool HasMarkers, Visual[] Visuals, Dictionary<string, string> Details)? _factsCache;
+
+    // ROI 内容指纹：ROI 是可变对象，按值计算（形状参数和点），几十个 ROI 也只是微秒级。
+    private static string RegionsFingerprint(List<WorkflowVisionRoi> regions)
+    {
+        unchecked
+        {
+            long hash = 1469598103934665603;
+            void Add(long value) => hash = (hash ^ value) * 1099511628211;
+            void AddDouble(double value) => Add(BitConverter.DoubleToInt64Bits(value));
+            Add(regions.Count);
+            foreach (var r in regions)
+            {
+                Add(StringComparer.Ordinal.GetHashCode(r.Id ?? "")); Add((long)r.Shape); Add(r.Enabled ? 1 : 0); Add(r.Exclude ? 1 : 0);
+                AddDouble(r.CenterX); AddDouble(r.CenterY); AddDouble(r.Width); AddDouble(r.Height); AddDouble(r.Angle);
+                Add(r.Points.Count);
+                foreach (var point in r.Points) { AddDouble(point.X); AddDouble(point.Y); }
+            }
+            return hash.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+    }
+
+    // 结果图形只随结果对象和显示开关变化；只有含标记点（屏幕上固定大小的 ×）时才随缩放重建。
+    private (Visual[] Visuals, Dictionary<string, string> Details) FactVisuals(object? facts, ImageFrame frame)
+    {
+        double unit = _imagePixelsPerScreenPixel;
+        if (_factsCache is { } c && ReferenceEquals(c.Facts, facts) && c.DisplayVersion == Display.Version && (!c.HasMarkers || c.Unit == unit))
+            return (c.Visuals, c.Details);
+        var shown = Visuals(facts, Describe(facts, frame), unit, Display).Take(10001).ToArray();
+        if (shown.Length > 10000) throw new InvalidOperationException("结果超过画布显示预算；未截断运行事实，当前结果不显示叠加。");
+        // 显示预算不是算法结果裁剪；大结果明确拒绝显示并保留完整运行事实。
+        var visuals = shown.Select(v => v.Visual).ToArray();
+        var details = shown.ToDictionary(v => v.Visual.Id, v => v.Detail, StringComparer.Ordinal);
+        bool markers = shown.Any(v => v.Visual.Id.EndsWith("-x", StringComparison.Ordinal));
+        _factsCache = (facts, Display.Version, unit, markers, visuals, details);
+        return (visuals, details);
+    }
 
     /// <summary>
     /// 把结果的显示项画成图层：几何按显式颜色、判定状态、角色的顺序着色，标记点画成约 10 屏幕像素的 ×，图上只写显示项的短标签；
