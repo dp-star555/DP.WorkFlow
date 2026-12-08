@@ -81,13 +81,16 @@ internal sealed class VisionPointCloudControl : DockPanel, IDisposable
         // 没有对应属性的点云退回按高度着色，避免整片单色看不出东西。
         if (coloring == EPointCloudColoring.Intensity && cloud is { HasIntensities: false } || coloring == EPointCloudColoring.Rgb && cloud is { HasColors: false })
             coloring = EPointCloudColoring.Height;
-        _view.Options = new PointCloudRenderOptions { Coloring = coloring, PointSize = Math.Max(0, _pointSize.SelectedIndex) + 1 };
+        _view.Options = new PointCloudRenderOptions { Coloring = coloring, PointSize = Math.Max(0, _pointSize.SelectedIndex) + 1, Focus = _model.Scene?.Focus };
     }
 
     private void Refresh()
     {
-        if (_disposed || !_model.Refresh()) return;
-        _view.Cloud = _model.Current?.Cloud;
+        if (_disposed) return;
+        if (!_model.Refresh()) { if (_model.IsLoading) _status.Text = _model.Status; return; }
+        var scene = _model.Scene;
+        _view.Cloud = scene?.Cloud.Cloud;
+        _view.Overlays = scene?.Overlays ?? Array.Empty<PointCloudOverlay>();
         ApplyOptions();
         _status.Text = _model.Status;
         _hover.Text = "";
@@ -99,5 +102,6 @@ internal sealed class VisionPointCloudControl : DockPanel, IDisposable
         _disposed = true;
         _timer.Stop();
         _view.Cloud = null;
+        _view.Overlays = Array.Empty<PointCloudOverlay>();
     }
 }

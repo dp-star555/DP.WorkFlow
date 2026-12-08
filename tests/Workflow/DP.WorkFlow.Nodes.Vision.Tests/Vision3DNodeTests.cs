@@ -24,7 +24,9 @@ public sealed class Vision3DNodeTests : IDisposable
         .Add<IWorkflowVisionFrameScope>(_scope)
         .Add<IPlaneFitter>(new PlaneFitter())
         .Add<IHeightMeasurer>(new HeightMeasurer())
-        .Add<IPointCloudFilter>(new PointCloudFilter());
+        .Add<IPointCloudFilter>(new PointCloudFilter())
+        .Add<IHeightThresholder>(new HeightThresholder())
+        .Add<IHeightProfiler>(new HeightProfiler());
 
     private Task<NodeExecutionResult> Run(IWorkflowNodeModel node, IWorkflowNodeHandler handler, Dictionary<object, object?>? inputs = null) =>
         new WorkflowNodeTrialRunner(new WorkflowNodeHandlerCatalog().Register(handler), new WorkflowContext(Services()))
@@ -270,5 +272,86 @@ public sealed class Vision3DNodeTests : IDisposable
         Assert.Equal(.5 / Math.Sqrt(1.05), measured.Median, 4);
         using var preview = _scope.Capture("m");
         Assert.Same(measured, preview!.Facts);
+    }
+
+    private async Task<(WorkflowHeightMap Map, WorkflowPlaneFit Plane)> MapAndPlane()
+    {
+        var map = await ReadStepMap();
+        var plane = new FitVisionPlaneNodeModel { Id = "p", HeightMap = Bound<WorkflowHeightMap>("h"), DistanceThreshold = .01 };
+        plane.Regions.Add(Rect("base", 30, 30, 40, 40));
+        var fit = Assert.IsType<WorkflowPlaneFit>((await Run(plane, new FitVisionPlaneNodeHandler(), Inputs((plane.Frame, map.Display), (plane.HeightMap, map)))).Output);
+        return (map, fit);
+    }
+
+    [Fact]
+    public async Task HeightThreshold_SelectsBlockAsSameFrameRegion()
+    {
+        var (map, fit) = await MapAndPlane();
+        var node = new VisionHeightThresholdNodeModel { Id = "t", HeightMap = Bound<WorkflowHeightMap>("h"), ReferencePlane = Bound<WorkflowPlaneFit>("p"), Lower = .3 };
+        Assert.Empty(node.ValidateConfiguration());
+        var result = await Run(node, new VisionHeightThresholdNodeHandler(), Inputs((node.Frame, map.Display), (node.HeightMap, map), (node.ReferencePlane, fit)));
+        Assert.True(result.Success, result.Message);
+        var region = Assert.IsType<RegionAnalysisResult>(result.Output);
+        Assert.Equal(map.FrameId, region.FrameId);
+        Assert.Equal(30 * 20, region.Region.AreaPixels);
+        Assert.Equal(new RectD(60, 20, 30, 20), region.Region.Bounds);
+        // 点云页场景：高亮分割结果、叠加基准面网格；点云在第一次读取时才由高度图转换。
+        result.Projection!.Commit(5);
+        var scene = _scope.CapturePointCloud("t")!.Scene;
+        Assert.Same(region.Region, scene.Focus);
+        Assert.Equal("基准面", Assert.Single(scene.Overlays).Name);
+        Assert.False(scene.IsCloudReady);
+        Assert.Equal((100, 60), (scene.Cloud.Cloud.Width, scene.Cloud.Cloud.Height));
+        Assert.True(scene.IsCloudReady);
+        Assert.Equal(map.FrameId, scene.Cloud.FrameId);
+
+        // 无基准面时倾斜底面本身也超过 0.3（z ≥ 1），几乎全选。
+        node.ReferencePlane = WorkflowInput<WorkflowPlaneFit>.FromLiteral(null);
+        var tilted = Assert.IsType<RegionAnalysisResult>((await Run(node, new VisionHeightThresholdNodeHandler(), Inputs((node.Frame, map.Display), (node.HeightMap, map)))).Output);
+        Assert.Equal(100 * 60 - 16, tilted.Region.AreaPixels);
+        // 选无效点：左上 4×4。
+        node.SelectInvalid = true;
+        var holes = Assert.IsType<RegionAnalysisResult>((await Run(node, new VisionHeightThresholdNodeHandler(), Inputs((node.Frame, map.Display), (node.HeightMap, map)))).Output);
+        Assert.Equal(16, holes.Region.AreaPixels);
+
+        Assert.Contains("至少启用下限或上限。", new VisionHeightThresholdNodeModel { HeightMap = Bound<WorkflowHeightMap>("h"), UseLower = false }.ValidateConfiguration());
+        Assert.Contains("下限不能大于上限。", new VisionHeightThresholdNodeModel { HeightMap = Bound<WorkflowHeightMap>("h"), UseUpper = true, Lower = 1, Upper = 0 }.ValidateConfiguration());
+    }
+
+    [Fact]
+    public async Task Profile_AcrossStep_MeasuresPeakToValley()
+    {
+        var (map, fit) = await MapAndPlane();
+        var node = new MeasureVisionProfileNodeModel { Id = "s", HeightMap = Bound<WorkflowHeightMap>("h"), ReferencePlane = Bound<WorkflowPlaneFit>("p"), JudgeLimits = true, Lower = .45, Upper = .55 };
+        Assert.True(node.FitPlaceholderRange(100, 60));
+        Assert.Equal((50d, 30d, 60d), (node.Regions[0].CenterX, node.Regions[0].CenterY, node.Regions[0].Width));
+        node.Regions[0].Width = 80; node.Regions[0].Height = 3;
+        Assert.False(node.FitPlaceholderRange(100, 60));
+        Assert.Empty(node.ValidateConfiguration());
+        var result = await Run(node, new MeasureVisionProfileNodeHandler(), Inputs((node.Frame, map.Display), (node.HeightMap, map), (node.ReferencePlane, fit)));
+        Assert.True(result.Success, result.Message);
+        var profile = Assert.IsType<WorkflowHeightProfile>(result.Output);
+        Assert.Equal(81, profile.Points.Count);
+        Assert.Equal(8, profile.Length, 6); // 80 像素 × 0.1
+        Assert.Equal(.5 / Math.Sqrt(1.05), profile.Max, 3);
+        Assert.Equal(0, profile.Min, 3);
+        Assert.True(profile.Passed, profile.Summary);
+        Assert.Equal(3, profile.DisplayItems.Count);
+        // 点云页：截面线在世界坐标里落回绝对高度（相对基准面的高度加回基准面）。
+        result.Projection!.Commit(6);
+        var scene = _scope.CapturePointCloud("s")!.Scene;
+        Assert.Null(scene.Focus);
+        var line = scene.Overlays.First(o => o.Name == "截面").Polylines.SelectMany(l => l).ToArray();
+        Assert.Equal(81 - 0, line.Length);
+        var mid = line[40]; // 像素 (50, 30) 处：底面 z = 1 + 0.01·49.5 + 0.02·29.5
+        Assert.Equal(4.95, mid.X, 6);
+        Assert.Equal(1 + .01 * 49.5 + .02 * 29.5, mid.Z, 2);
+        Assert.Contains(scene.Overlays, o => o.Name == "基准面");
+
+        // 竖直矩形：沿长边（高度方向）取截面。
+        var (start, end, band) = MeasureVisionProfileNodeModel.Path(10, 20, 4, 30, 0);
+        Assert.Equal((10d, 5d, 10d, 35d, 4d), (start.X, start.Y, end.X, end.Y, band));
+        node.Regions.Add(Rect("extra", 10, 10, 4, 4));
+        Assert.Contains("截面需要且只需要一个启用的包含矩形 ROI（沿长边取截面，短边为平均带宽）。", node.ValidateConfiguration());
     }
 }

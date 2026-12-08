@@ -75,4 +75,67 @@ public sealed class Vision3DPageTests : IDisposable
         Assert.Null(page.Current);
         Assert.Contains("宿主没有提供", new VisionPointCloudPageModel("c", null).Status);
     }
+
+    private static WorkflowProfilePoint[] Points(params double[] heights) =>
+        heights.Select((h, i) => new WorkflowProfilePoint(new DP.Vision.Algorithms.HeightProfileSample(i * .5, h, new PointD(10 + i, 20)))).ToArray();
+
+    [Fact]
+    public void ProfileChart_BreaksAtInvalidSamples_MarksExtremes_AndHitTests()
+    {
+        var chart = VisionProfileChart.Build(Points(0, 1, double.NaN, 3, 2, -1), 400, 200, "mm");
+        Assert.Equal(2, chart.Lines.Count);
+        Assert.Equal(2, chart.Lines[0].Count);
+        Assert.Equal(3, chart.Lines[1].Count);
+        Assert.Equal((3, 5), (chart.Highest, chart.Lowest));
+        Assert.Null(chart.Locate(2));
+        var high = chart.Locate(3)!.Value; var low = chart.Locate(5)!.Value;
+        Assert.True(high.Y < low.Y, "高处在上");
+        Assert.Equal(3, chart.HitTest(high.X + 1));
+        Assert.Null(chart.HitTest(-100));
+        Assert.Contains("无效", chart.Describe(2));
+        Assert.NotEmpty(chart.XTicks);
+        Assert.All(chart.YTicks, t => Assert.InRange(t.Position, chart.Plot.Top - 1e-6, chart.Plot.Top + chart.Plot.Height + 1e-6));
+    }
+
+    [Fact]
+    public void ProfileChart_DecimatesPerPixelColumn_KeepingSpikes()
+    {
+        var heights = new double[200_000];
+        heights[123_457] = 50; // 单点尖峰
+        heights[77_777] = -20;
+        var chart = VisionProfileChart.Build(Points(heights), 300, 150, "");
+        var line = Assert.Single(chart.Lines);
+        Assert.InRange(line.Count, 2, 4 * 300);
+        double top = line.Min(p => p.Y), bottom = line.Max(p => p.Y);
+        Assert.Equal(chart.Locate(123_457)!.Value.Y, top, 6);
+        Assert.Equal(chart.Locate(77_777)!.Value.Y, bottom, 6);
+        // 单个有效点、全部无效、空截面都不抛异常。
+        Assert.Single(VisionProfileChart.Build(Points(double.NaN, 4, double.NaN), 100, 80, "").Lines);
+        Assert.Empty(VisionProfileChart.Build(Points(double.NaN, double.NaN), 100, 80, "").Lines);
+        Assert.Equal(-1, VisionProfileChart.Build(Array.Empty<WorkflowProfilePoint>(), 0, 0, "").Highest);
+    }
+
+    [Fact]
+    public async Task PointCloudPage_ConvertsHeightMapSceneInBackground()
+    {
+        var path = Path.Combine(_folder, "s.tif");
+        HeightMapFile.Write(path, VisionHeightMap.FromHeights(8, 4, Enumerable.Range(0, 32).Select(i => (float)i).ToArray()));
+        var read = new ReadVisionHeightMapNodeModel { Id = "h", FilePath = path };
+        await Run(read, new ReadVisionHeightMapNodeHandler());
+        var page = new VisionPointCloudPageModel("h", _scope);
+        Assert.False(_scope.CapturePointCloud("h")!.Scene.IsCloudReady);
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        bool shown = page.Refresh();
+        while (!shown && DateTime.UtcNow < deadline)
+        {
+            Assert.True(page.IsLoading);
+            Assert.Contains("正在由高度图生成点云", page.Status);
+            await Task.Delay(10);
+            shown = page.Refresh();
+        }
+        Assert.True(shown);
+        Assert.False(page.IsLoading);
+        Assert.Equal((8, 4), (page.Current!.Cloud.Width, page.Current.Cloud.Height));
+        Assert.False(page.Refresh());
+    }
 }

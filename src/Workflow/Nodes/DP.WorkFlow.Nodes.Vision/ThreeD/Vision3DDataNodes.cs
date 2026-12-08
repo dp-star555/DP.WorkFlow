@@ -13,7 +13,7 @@ public enum EWorkflowHeightPalette
 }
 
 /// <summary>产生高度图的节点：共用显示设置（伪彩图只用于显示和画 ROI，不影响测量）。</summary>
-public abstract class WorkflowHeightMapProducerNodeModel : WorkflowNodeModel, IWorkflowNodeConfigurationValidator
+public abstract class WorkflowHeightMapProducerNodeModel : WorkflowNodeModel, IWorkflowNodeConfigurationValidator, IWorkflowPointCloudProducerNode
 {
     /// <summary>配色。</summary>
     [WorkflowProperty("配色", "显示图的配色；只影响显示，不影响测量。", Category = "显示")]
@@ -50,7 +50,8 @@ public abstract class WorkflowHeightMapProducerNodeModel : WorkflowNodeModel, IW
         token.ThrowIfCancellationRequested();
         var display = context.GetRequiredCapability<IWorkflowVisionFrameScope>().Retain(frame);
         var result = new WorkflowHeightMap(map, display, range, range is null ? 0 : map.CountValid());
-        return NodeExecutionResult.Continue(output: result, projection: WorkflowVisionFrameScope.StageOutputWithFacts(context, display, result));
+        return NodeExecutionResult.Continue(output: result, projection: WorkflowVisionFrameScope.Combine(
+            WorkflowVisionFrameScope.StageOutputWithFacts(context, display, result), WorkflowVisionFrameScope.StagePointCloudScene(context, Vision3DScenes.FromHeightMap(result, null, ""))));
     }
 }
 

@@ -9,7 +9,7 @@ namespace DP.WorkFlow;
 /// 在高度图上画 ROI 的三维分析节点。绑定“输入高度图”后，“输入图像”自动跟随为该高度图的伪彩显示图（同帧、同行列），
 /// 因此 ROI 编辑、定位跟随、上游区域掩膜、结果叠加都与二维节点完全一致；算子读取高度数据。
 /// </summary>
-public abstract class AnalyzeVisionHeightMapNodeModel : AnalyzeVisionFrameNodeModel
+public abstract class AnalyzeVisionHeightMapNodeModel : AnalyzeVisionFrameNodeModel, IWorkflowPointCloudProducerNode
 {
     private WorkflowInput<WorkflowHeightMap> _heightMap = WorkflowInput<WorkflowHeightMap>.FromLiteral(null);
 
@@ -127,12 +127,14 @@ public sealed class FitVisionPlaneNodeHandler : WorkflowSideEffectFreeNodeHandle
         var frame = context.ResolveInput(node.Frame) ?? throw new InvalidOperationException("输入图像为空。");
         var map = node.ResolveHeightMap(context, frame);
         var range = node.ResolveRange(frame, context, cancellationToken);
-        var points = HeightMapRegion.Extract(map.HeightMap, range.ToRegion(cancellationToken));
+        var region = range.ToRegion(cancellationToken);
+        var points = HeightMapRegion.Extract(map.HeightMap, region);
         var fit = WorkflowVisionAlgorithmInvocation.Invoke(context, node.Algorithm, "managed.3d-plane-fit",
             (IPlaneFitter algorithm) => algorithm.Fit(points, node.Options(), cancellationToken), cancellationToken)
             ?? throw new InvalidOperationException("平面拟合返回空结果。");
         var result = new WorkflowPlaneFit(frame.FrameId, fit, node.Judge(fit));
-        return Polyfill.FromResult(NodeExecutionResult.Continue(output: result, projection: WorkflowVisionFrameScope.Stage(context, frame, result)));
+        var scene = Vision3DScenes.FromHeightMap(map, region, "高亮：ROI", Vision3DScenes.Plane(map.HeightMap, fit.Plane));
+        return Polyfill.FromResult(NodeExecutionResult.Continue(output: result, projection: Vision3DScenes.Stage(context, frame, result, scene)));
     }
 }
 
@@ -233,12 +235,14 @@ public sealed class MeasureVisionHeightNodeHandler : WorkflowSideEffectFreeNodeH
             referenceValue = WorkflowHeightMeasurement.Pick(reference.Result, node.Statistic);
         }
         var range = node.ResolveRange(frame, context, cancellationToken);
+        var region = range.ToRegion(cancellationToken);
         var measured = WorkflowVisionAlgorithmInvocation.Invoke(context, node.Algorithm, "managed.3d-height-measure",
-            (IHeightMeasurer algorithm) => algorithm.Measure(map.HeightMap, range.ToRegion(cancellationToken), plane, cancellationToken), cancellationToken)
+            (IHeightMeasurer algorithm) => algorithm.Measure(map.HeightMap, region, plane, cancellationToken), cancellationToken)
             ?? throw new InvalidOperationException("高度测量返回空结果。");
         var value = WorkflowHeightMeasurement.Pick(measured, node.Statistic) - (referenceValue ?? 0);
         var result = new WorkflowHeightMeasurement(frame.FrameId, measured, node.Statistic, value, referenceValue, node.Judge(measured, value));
-        return Polyfill.FromResult(NodeExecutionResult.Continue(output: result, projection: WorkflowVisionFrameScope.Stage(context, frame, result)));
+        var scene = Vision3DScenes.FromHeightMap(map, region, "高亮：ROI", Vision3DScenes.Plane(map.HeightMap, plane));
+        return Polyfill.FromResult(NodeExecutionResult.Continue(output: result, projection: Vision3DScenes.Stage(context, frame, result, scene)));
     }
 }
 
@@ -372,6 +376,8 @@ public sealed class FilterVisionPointCloudNodeHandler : WorkflowSideEffectFreeNo
             (IPointCloudFilter algorithm) => algorithm.Filter(input.Cloud, node.Options(), cancellationToken), cancellationToken)
             ?? throw new InvalidOperationException("点云滤波返回空结果。");
         var result = new WorkflowPointCloud(Guid.NewGuid().ToString("N"), input.SourceId, filtered.Cloud, filtered.Summary);
-        return Polyfill.FromResult(NodeExecutionResult.Continue(output: result, projection: WorkflowVisionFrameScope.StagePointCloud(context, result)));
+        var box = node.Options().CropBox is Box3D crop ? PointCloudOverlay.Box(crop, Vision3DScenes.BoxColor) : null;
+        var scene = new WorkflowPointCloudScene(result, overlays: box is null ? null : new[] { box }, caption: box is null ? null : "裁剪盒");
+        return Polyfill.FromResult(NodeExecutionResult.Continue(output: result, projection: WorkflowVisionFrameScope.StagePointCloudScene(context, scene)));
     }
 }

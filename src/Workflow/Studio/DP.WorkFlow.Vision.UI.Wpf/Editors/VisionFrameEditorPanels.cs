@@ -28,6 +28,7 @@ public static class VisionFrameEditorPanels
     private static (string Id, string Title, Func<VisionFrameEditorExtension, FrameworkElement?> Create)[] s_sidePanels =
     [
         ("MeasureItems", "测量项", e => e is VisionMeasureGroupExtension group ? new VisionMeasureItemListControl(group) : null),
+        ("Profile", "截面曲线", e => e is VisionProfileExtension profile ? new VisionProfileChartControl(profile) : null),
     ];
     private static Func<VisionFrameEditorExtension, VisionFrameEditorPaneContext, FrameworkElement?>[] s_panes =
     [
