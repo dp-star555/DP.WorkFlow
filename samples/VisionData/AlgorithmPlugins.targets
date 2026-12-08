@@ -29,11 +29,15 @@
       <OpenCvAlgorithmPayload Include="$(VisionEngineSourceRoot)DP.Vision.OpenCv\bin\$(Configuration)\$(WorkflowPluginTfm)\**\*"
         Exclude="$(VisionEngineSourceRoot)DP.Vision.OpenCv\bin\$(Configuration)\$(WorkflowPluginTfm)\DP.Vision*.dll;$(VisionEngineSourceRoot)DP.Vision.OpenCv\bin\$(Configuration)\$(WorkflowPluginTfm)\*.pdb" />
       <OpenCvAlgorithmPayload Include="$(VisionEngineSourceRoot)DP.Vision.OpenCv\bin\$(Configuration)\$(WorkflowPluginTfm)\DP.Vision.OpenCv.dll" />
-      <ManagedAlgorithmPayload Include="$(VisionEngineSourceRoot)DP.Vision.Algorithms.Managed\bin\$(Configuration)\$(WorkflowPluginTfm)\DP.Vision.Algorithms.Managed.dll" />
       <OnnxAlgorithmPayload Include="$(VisionEngineSourceRoot)DP.Vision.PPOcr.Onnx\bin\$(Configuration)\$(WorkflowPluginTfm)\**\*"
         Exclude="$(VisionEngineSourceRoot)DP.Vision.PPOcr.Onnx\bin\$(Configuration)\$(WorkflowPluginTfm)\DP.Vision*.dll;$(VisionEngineSourceRoot)DP.Vision.PPOcr.Onnx\bin\$(Configuration)\$(WorkflowPluginTfm)\*.pdb" />
       <OnnxAlgorithmPayload Include="$(VisionEngineSourceRoot)DP.Vision.PPOcr.Onnx\bin\$(Configuration)\$(WorkflowPluginTfm)\DP.Vision.PPOcr.Onnx.dll" />
     </ItemGroup>
+    <!-- 托管引擎不在解决方案里：解决方案构建会把它按默认配置（Debug）构建，这里按宿主的配置和目标框架构建并取输出。 -->
+    <MSBuild Projects="$(VisionEngineSourceRoot)DP.Vision.Algorithms.Managed\DP.Vision.Algorithms.Managed.csproj" Targets="Build"
+             Properties="Configuration=$(Configuration);TargetFramework=$(WorkflowPluginTfm)" RemoveProperties="RuntimeIdentifier;SelfContained">
+      <Output TaskParameter="TargetOutputs" ItemName="ManagedAlgorithmPayload" />
+    </MSBuild>
     <Copy SourceFiles="@(BarcodeNodePayload)" DestinationFolder="$(TargetDir)plugins\workflow.vision.barcode" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(OcrNodePayload)" DestinationFolder="$(TargetDir)plugins\workflow.vision.ocr-line" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(GeometryNodePayload)" DestinationFolder="$(TargetDir)plugins\workflow.vision.geometry" SkipUnchangedFiles="true" />
