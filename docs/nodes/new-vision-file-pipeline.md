@@ -24,7 +24,7 @@
 | Vision.MeasureGroup | Frame绑定、测量项（找线/找圆/找矩形，各自的搜索范围与卡尺、拟合参数）、失败策略 | VisionMeasureGroupResult |
 | Vision.LocateTemplatePose | Frame绑定、模板资源或模板图像绑定、搜索ROI、角度/尺度区间、最小分数 | TemplatePoseResult |
 | Vision.SolveCalibration | 对应点及可选目标旋转轨迹 | AffineCalibration |
-| Vision.MapCoordinate | Calibration绑定、X/Y绑定、RotationRadians | Coordinate2D |
+| Vision.MapCoordinate | Calibration绑定（求解仿射标定或标定（像素→世界））、X/Y绑定、RotationRadians | Coordinate2D |
 
 控制流和数据来源独立。File→Blobs→Color中Color仍应绑定File的原图根输出，而非Blobs的结果：
 

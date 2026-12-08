@@ -61,7 +61,7 @@ public sealed class FilterVisionImageNodeHandler : WorkflowSideEffectFreeNodeHan
         using var pixels = WorkflowVisionAlgorithmInvocation.Invoke(context, node.Algorithm, "opencv.band-pass",
             (IImageBandPassFilter algorithm) => algorithm.Filter(input.Image, node.LowPassSigma, node.HighPassSigma, node.Gain, node.Offset, cancellationToken), cancellationToken)
             ?? throw new InvalidOperationException("频带滤波返回空图像。");
-        return Polyfill.FromResult(VisionImageOutput.Publish(context, pixels, cancellationToken));
+        return Polyfill.FromResult(VisionImageOutput.Publish(context, pixels, input.SourceId, cancellationToken));
     }
 }
 
@@ -136,7 +136,7 @@ public sealed class FlatFieldVisionImageNodeHandler : WorkflowSideEffectFreeNode
         using var pixels = WorkflowVisionAlgorithmInvocation.Invoke(context, node.Algorithm, "opencv.flat-field",
             (IFlatFieldCorrector algorithm) => algorithm.Correct(input.Image, model, cancellationToken), cancellationToken)
             ?? throw new InvalidOperationException("平场校正返回空图像。");
-        return VisionImageOutput.Publish(context, pixels, cancellationToken);
+        return VisionImageOutput.Publish(context, pixels, input.SourceId, cancellationToken);
     }
 }
 
@@ -178,9 +178,10 @@ internal static class FlatFieldModelCache
 /// <summary>以新帧为输出的图像节点共用的发布步骤：新 FrameId、进帧仓、登记预览。</summary>
 internal static class VisionImageOutput
 {
-    public static NodeExecutionResult Publish(IWorkflowNodeExecutionContext context, IImageSource pixels, CancellationToken token)
+    /// <summary>发布新帧。<paramref name="sourceId"/>：像素几何不变时沿用输入帧的拍摄来源（标定仍适用）；几何改变时传新的来源身份或空。</summary>
+    public static NodeExecutionResult Publish(IWorkflowNodeExecutionContext context, IImageSource pixels, string sourceId, CancellationToken token)
     {
-        using var frame = new ImageFrame(Guid.NewGuid().ToString("N"), pixels);
+        using var frame = new ImageFrame(Guid.NewGuid().ToString("N"), pixels, sourceId);
         token.ThrowIfCancellationRequested();
         var output = context.GetRequiredCapability<IWorkflowVisionFrameScope>().Retain(frame);
         return NodeExecutionResult.Continue(output: output, projection: WorkflowVisionFrameScope.StageOutput(context, output));

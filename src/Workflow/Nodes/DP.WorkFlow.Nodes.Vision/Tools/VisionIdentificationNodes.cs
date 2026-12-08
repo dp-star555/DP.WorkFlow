@@ -21,7 +21,7 @@ public sealed class WorkflowVisionTemplateClass
 [WorkflowOutputPorts(WorkflowPorts.Success, FailurePort = true)]
 public sealed class ClassifyVisionTemplatesNodeModel : AnalyzeVisionFrameNodeModel, IWorkflowVisionAlgorithmNode
 {
-    internal const string DefaultModel = "opencv.template-pose-model";
+    internal const string DefaultModel = "opencv.template-shape-model";
 
     /// <summary>各模板（与“类别”一一对应），每个模板的实现和清单在算法属性里设置。</summary>
     [Browsable(false)]
@@ -157,7 +157,9 @@ public sealed class VerifyVisionCharactersNodeModel : AnalyzeVisionFrameNodeMode
     /// <inheritdoc/>
     public override string NodeType => "Vision.VerifyCharacters";
     /// <inheritdoc/>
-    public override EWorkflowVisionRange RangeCapability => EWorkflowVisionRange.Rectangle;
+    public override EWorkflowVisionRange RangeCapability => EWorkflowVisionRange.Region;
+    /// <inheritdoc/>
+    public override bool SupportsRegionMask => false;
 
     /// <summary>期望文本。</summary>
     [WorkflowProperty("期望文本", "这一行应印的内容（区分大小写，空格不参与比较）；可绑定上游的文本。", Category = "验证")]
@@ -183,6 +185,7 @@ public sealed class VerifyVisionCharactersNodeModel : AnalyzeVisionFrameNodeMode
     public override IReadOnlyList<string> ValidateConfiguration()
     {
         var errors = base.ValidateConfiguration().ToList();
+        errors.AddRange(WorkflowVisionCrop.Validate(this));
         if (ExpectedText is null) errors.Add("期望文本不能为空引用。");
         if (string.IsNullOrWhiteSpace(GlyphFolder) || !Directory.Exists(GlyphFolder)) errors.Add("参考字形文件夹为空或不存在。");
         if (!Enum.IsDefined(typeof(EGlyphBinarization), Binarization)) errors.Add("二值化方式无效。");
@@ -196,17 +199,29 @@ public sealed class VerifyVisionCharactersNodeModel : AnalyzeVisionFrameNodeMode
 /// <summary>一个字的验证结果。</summary>
 public sealed class WorkflowVisionVerifiedCharacter
 {
-    internal WorkflowVisionVerifiedCharacter(string character, PixelBounds bounds, string status, double? difference)
+    internal WorkflowVisionVerifiedCharacter(string character, PixelBounds bounds, string status, double? difference, CoordinateMatrix2D? cropToImage = null)
     {
         Character = character; Bounds = bounds; Status = status; Difference = difference;
+        var box = new RectangleGeometry(new PointD(bounds.X + bounds.Width / 2.0, bounds.Y + bounds.Height / 2.0), bounds.Width, bounds.Height);
+        if (cropToImage is not null)
+        {
+            var c = cropToImage.Map(new Coordinate2D(box.Center.X, box.Center.Y));
+            double su = Math.Sqrt(cropToImage.M11 * cropToImage.M11 + cropToImage.M21 * cropToImage.M21);
+            double sv = Math.Sqrt(cropToImage.M12 * cropToImage.M12 + cropToImage.M22 * cropToImage.M22);
+            box = new RectangleGeometry(new PointD(c.X, c.Y), box.Width * su, box.Height * sv, Math.Atan2(cropToImage.M21, cropToImage.M11));
+        }
+        Box = box;
     }
 
     /// <summary>字符。</summary>
     [DisplayName("字符")]
     public string Character { get; }
-    /// <summary>原图位置。</summary>
+    /// <summary>字在范围图中的位置：没有摆正裁剪时就是原图位置，摆正裁剪时为裁图坐标。</summary>
     [DisplayName("位置")]
     public PixelBounds Bounds { get; }
+    /// <summary>字在原图中的框（跟随定位时随范围旋转）。</summary>
+    [DisplayName("原图框")]
+    public RectangleGeometry Box { get; }
     /// <summary>compared（合格）、exceeds_threshold（超差）、missing_template（缺参考图）或比较未完成的原因。</summary>
     [DisplayName("状态")]
     public string Status { get; }
@@ -223,12 +238,16 @@ public sealed class WorkflowVisionCharacterVerificationFact : IWorkflowVisionFra
 {
     /// <summary>从文字质量结果提取（结果随后释放）。</summary>
     public WorkflowVisionCharacterVerificationFact(string frameId, string expected, PixelBounds bounds, TextQualityResult quality)
+        : this(frameId, expected, bounds, quality, null) { }
+
+    /// <summary>从文字质量结果提取；<paramref name="cropToImage"/> 不为空时结果在摆正裁图上，字框据此换回原图。</summary>
+    public WorkflowVisionCharacterVerificationFact(string frameId, string expected, PixelBounds bounds, TextQualityResult quality, CoordinateMatrix2D? cropToImage)
     {
         FrameId = frameId; Expected = expected; Bounds = bounds;
         Completed = quality.Completed; Passed = quality.Passed;
         Segmentation = quality.Segmentation?.Status ?? "none";
         Characters = quality.Glyphs.Select(g => new WorkflowVisionVerifiedCharacter(g.Character.Character, g.Character.Bounds, g.Status,
-            g.Comparison?.Status == EAlgorithmStatus.Completed ? g.Comparison.Difference : null)).ToArray();
+            g.Comparison?.Status == EAlgorithmStatus.Completed ? g.Comparison.Difference : null, cropToImage)).ToArray();
     }
 
     /// <inheritdoc/>
@@ -237,7 +256,7 @@ public sealed class WorkflowVisionCharacterVerificationFact : IWorkflowVisionFra
     /// <summary>期望文本。</summary>
     [DisplayName("期望文本")]
     public string Expected { get; }
-    /// <summary>文字行范围。</summary>
+    /// <summary>文字行范围（摆正裁剪时为裁图中的范围）。</summary>
     [DisplayName("范围")]
     public PixelBounds Bounds { get; }
     /// <summary>每个字都完成了比较。</summary>
@@ -265,8 +284,7 @@ public sealed class WorkflowVisionCharacterVerificationFact : IWorkflowVisionFra
         : $"“{Expected}”{FailedCount} 个字不合格：{string.Join("、", Characters.Where(c => !c.Passed).Select(c => c.Character + "(" + c.Status + ")"))}";
     /// <inheritdoc/>
     [DisplayName("显示项")]
-    public IReadOnlyList<VisionDisplayItem> DisplayItems => Characters.Select(c => new VisionDisplayItem(
-            new RectangleGeometry(new PointD(c.Bounds.X + c.Bounds.Width / 2.0, c.Bounds.Y + c.Bounds.Height / 2.0), c.Bounds.Width, c.Bounds.Height), EVisionDisplayRole.Result, c.Character)
+    public IReadOnlyList<VisionDisplayItem> DisplayItems => Characters.Select(c => new VisionDisplayItem(c.Box, EVisionDisplayRole.Result, c.Character)
         .WithTone(c.Passed ? EVisionDisplayTone.Ok : EVisionDisplayTone.Ng)).ToArray();
 }
 
@@ -281,7 +299,9 @@ public sealed class VerifyVisionCharactersNodeHandler : WorkflowSideEffectFreeNo
     protected override async ValueTask<NodeExecutionResult> ExecuteAsync(VerifyVisionCharactersNodeModel node, IWorkflowNodeExecutionContext context, CancellationToken cancellationToken)
     {
         var frame = context.ResolveInput(node.Frame) ?? throw new InvalidOperationException("输入帧为空。");
-        var bounds = node.Bounds(frame); // 轴对齐矩形范围：不接受掩码或定位。
+        // 原图矩形，或画的矩形 ROI 摆正裁出（可跟随定位）；字符分割和比较都在摆正后的图上做。
+        using var crop = WorkflowVisionCrop.Resolve(node, frame, context, EImageInterpolation.Bilinear, cancellationToken);
+        var bounds = crop.Bounds;
         var expected = new string((context.ResolveInput(node.ExpectedText) ?? string.Empty).Where(c => !char.IsWhiteSpace(c)).ToArray());
         if (expected.Length == 0) throw new InvalidOperationException("期望文本为空。");
         var glyphs = await GlyphLibraryCache.GetAsync(node.GlyphFolder, (path, token) => WorkflowVisionAlgorithmInvocation.InvokeAsync(context, "reader", node.ReaderAlgorithm, "opencv.image-read",
@@ -296,11 +316,11 @@ public sealed class VerifyVisionCharactersNodeHandler : WorkflowSideEffectFreeNo
                 images.Add(image);
                 references[pair.Key] = new GlyphTemplate(image, node.Binarization);
             }
-            var request = new TextQualityRequest(frame.Image, bounds, expected, false, references, node.Threshold, node.Tolerance, node.MaximumDifference);
+            var request = new TextQualityRequest(crop.Frame.Image, bounds, expected, false, references, node.Threshold, node.Tolerance, node.MaximumDifference);
             using var quality = WorkflowVisionAlgorithmInvocation.Invoke(context, "inspector", node.Algorithm, "managed.text-quality",
                 (ITextQualityInspector inspector) => inspector.Inspect(request, cancellationToken), cancellationToken)
                 ?? throw new InvalidOperationException("文字质量返回空结果。");
-            var fact = new WorkflowVisionCharacterVerificationFact(frame.FrameId, expected, bounds, quality);
+            var fact = new WorkflowVisionCharacterVerificationFact(frame.FrameId, expected, bounds, quality, crop.CropToImage);
             return NodeExecutionResult.Continue(output: fact, projection: WorkflowVisionFrameScope.Stage(context, frame, fact));
         }
         finally { foreach (var image in images) image.Dispose(); }

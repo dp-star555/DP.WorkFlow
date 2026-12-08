@@ -221,7 +221,12 @@ public sealed class WorkflowNodeDescriptor
             ?? throw new InvalidOperationException($"节点 {modelType.FullName} 没有 [WorkflowNode] 特性。");
         if (!typeof(IWorkflowNodeModel).IsAssignableFrom(modelType) || modelType.IsAbstract || modelType.GetConstructor(Type.EmptyTypes) is null)
             throw new InvalidOperationException($"节点 {modelType.FullName} 必须是实现 IWorkflowNodeModel、有公开无参构造函数的具体类型。");
-        IWorkflowNodeModel Create() => (IWorkflowNodeModel)Activator.CreateInstance(modelType)!;
+        IWorkflowNodeModel Create()
+        {
+            var node = (IWorkflowNodeModel)Activator.CreateInstance(modelType)!;
+            (node as IWorkflowNewNodeDefaults)?.ApplyNewNodeDefaults();
+            return node;
+        }
         var sample = Create();
         if (!string.Equals(attribute.Key, sample.NodeType, StringComparison.Ordinal))
             throw new InvalidOperationException($"节点 {modelType.FullName} 的 Attribute Key 与 NodeType 不一致。");
@@ -271,7 +276,7 @@ public sealed class WorkflowNodeDescriptor
             nodeType,
             nodeVersion,
             modelType,
-            static () => new TNode(),
+            static () => { var node = new TNode(); (node as IWorkflowNewNodeDefaults)?.ApplyNewNodeDefaults(); return node; },
             attribute?.DisplayName,
             attribute?.Category,
             attribute?.Description,

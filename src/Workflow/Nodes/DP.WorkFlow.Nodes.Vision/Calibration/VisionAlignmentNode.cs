@@ -59,7 +59,7 @@ public sealed class VisionAlignmentResult
 /// <summary>
 /// 对位计算（XYθ / UVW）：把当前特征和示教的目标特征（都是图像坐标）经标定映射到机械坐标，
 /// 求平台绕旋转中心转 dθ 再平移 (dX, dY) 后与目标重合的补偿量；可再换算成 UVW 等多轴平台的各轴位移。
-/// 标定需绑定“求解仿射标定”的结果，且已拟合旋转中心。
+/// 标定需绑定“标定（像素→世界）”或“求解仿射标定”的结果，且已拟合旋转中心。
 /// </summary>
 [WorkflowNode("Vision.ComputeAlignment", DisplayName = "对位计算", Category = WorkflowVisionCategories.Calibration, OutputType = typeof(VisionAlignmentResult))]
 [WorkflowOutputPorts(WorkflowPorts.Success, FailurePort = true)]
@@ -68,7 +68,7 @@ public sealed class ComputeVisionAlignmentNodeModel : WorkflowNodeModel, IWorkfl
     /// <inheritdoc/>
     public override string NodeType => "Vision.ComputeAlignment";
     /// <summary>标定结果绑定。</summary>
-    public WorkflowInput<AffineCalibration> Calibration { get; set; } = WorkflowInput<AffineCalibration>.FromLiteral(null);
+    public WorkflowInput<IPlaneTransform> Calibration { get; set; } = WorkflowInput<IPlaneTransform>.FromLiteral(null);
     /// <summary>对位特征。</summary>
     [WorkflowProperty("对位特征", "单点+角度（如模板定位的中心和角度）或两点（如两个Mark）。", Category = "对位")]
     public EVisionAlignmentMode Mode { get; set; }
@@ -126,7 +126,7 @@ public sealed class ComputeVisionAlignmentNodeHandler : WorkflowSideEffectFreeNo
     {
         cancellationToken.ThrowIfCancellationRequested();
         var calibration = context.ResolveInput(node.Calibration) ?? throw new InvalidOperationException("标定结果为空。");
-        var center = calibration.RotationCenter ?? throw new InvalidOperationException("标定结果没有旋转中心，请在“求解仿射标定”中提供旋转轨迹点。");
+        var center = calibration.RotationCenter ?? throw new InvalidOperationException("标定结果没有旋转中心，请在标定节点中提供旋转轨迹点。");
         Coordinate2D Point(WorkflowInput<double> x, WorkflowInput<double> y) => new(context.ResolveInput(x), context.ResolveInput(y));
         AlignmentCorrection correction;
         if (node.Mode == EVisionAlignmentMode.TwoPoints)

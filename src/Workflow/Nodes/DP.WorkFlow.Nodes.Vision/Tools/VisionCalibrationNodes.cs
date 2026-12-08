@@ -144,8 +144,11 @@ public sealed class UndistortVisionImageNodeHandler : WorkflowSideEffectFreeNode
         using var pixels = WorkflowVisionAlgorithmInvocation.Invoke(context, node.Algorithm, "opencv.undistort",
             (IImageUndistorter algorithm) => algorithm.Undistort(input.Image, camera, node.Scale, node.Interpolation, (byte)node.Border, cancellationToken), cancellationToken)
             ?? throw new InvalidOperationException("图像去畸变返回空图像。");
-        return VisionImageOutput.Publish(context, pixels, cancellationToken);
+        return VisionImageOutput.Publish(context, pixels, UndistortedSource(input.SourceId), cancellationToken);
     }
+
+    /// <summary>去畸变图的拍摄来源：几何已改变，原相机的标定不适用，但同一相机去畸变后的图彼此一致，可以单独标定。</summary>
+    public static string UndistortedSource(string sourceId) => sourceId.Length == 0 ? string.Empty : sourceId + "/去畸变";
 }
 
 /// <summary>

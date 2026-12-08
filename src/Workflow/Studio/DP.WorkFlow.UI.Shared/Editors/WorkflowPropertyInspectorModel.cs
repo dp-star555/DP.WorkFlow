@@ -732,11 +732,16 @@ public sealed class WorkflowPropertyInspectorModel : IDisposable
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, object?> Prototypes = new();
 
-    // 新建节点的样本：有无参构造的节点类型才有默认值；构造失败时不比较。
+    // 新建节点的样本（与设计器添加节点一致，含推荐默认值）：有无参构造的节点类型才有默认值；构造失败时不比较。
     private static object? Prototype(Type type) => Prototypes.GetOrAdd(type, t =>
     {
         if (t.IsAbstract || t.GetConstructor(Type.EmptyTypes) is null) return null;
-        try { return Activator.CreateInstance(t); }
+        try
+        {
+            var prototype = Activator.CreateInstance(t);
+            (prototype as IWorkflowNewNodeDefaults)?.ApplyNewNodeDefaults();
+            return prototype;
+        }
         catch (Exception error) when (error is TargetInvocationException or MemberAccessException or InvalidOperationException or NotSupportedException) { return null; }
     });
 

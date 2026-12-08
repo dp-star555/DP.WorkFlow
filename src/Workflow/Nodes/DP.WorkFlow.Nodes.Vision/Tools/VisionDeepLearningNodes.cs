@@ -102,7 +102,9 @@ public sealed class DeepClassifyVisionNodeModel : DeepVisionNodeModel
     /// <inheritdoc/>
     public override string NodeType => "Vision.DeepClassify";
     /// <inheritdoc/>
-    public override EWorkflowVisionRange RangeCapability => EWorkflowVisionRange.Rectangle;
+    public override EWorkflowVisionRange RangeCapability => EWorkflowVisionRange.Region;
+    /// <inheritdoc/>
+    public override bool SupportsRegionMask => false;
 
     /// <summary>是否做 softmax。</summary>
     [WorkflowProperty("Softmax", "模型输出是原始分数（logits）时打开；模型已输出概率时关闭。", Category = "后处理")]
@@ -115,6 +117,7 @@ public sealed class DeepClassifyVisionNodeModel : DeepVisionNodeModel
     public override IReadOnlyList<string> ValidateConfiguration()
     {
         var errors = base.ValidateConfiguration().ToList();
+        errors.AddRange(WorkflowVisionCrop.Validate(this));
         if (double.IsNaN(MinimumScore) || MinimumScore < 0 || MinimumScore > 1) errors.Add("最低分数必须为0..1。");
         return errors;
     }
@@ -131,10 +134,10 @@ public sealed class DeepClassifyVisionNodeHandler : WorkflowSideEffectFreeNodeHa
     protected override ValueTask<NodeExecutionResult> ExecuteAsync(DeepClassifyVisionNodeModel node, IWorkflowNodeExecutionContext context, CancellationToken cancellationToken)
     {
         var frame = context.ResolveInput(node.Frame) ?? throw new InvalidOperationException("输入帧为空。");
-        var bounds = node.Bounds(frame); // 轴对齐矩形范围：网络输入本来就是矩形。
-        var output = node.Infer(context, frame, bounds, out _, cancellationToken);
-        var area = new RectangleGeometry(new PointD(bounds.X + bounds.Width / 2.0, bounds.Y + bounds.Height / 2.0), bounds.Width, bounds.Height);
-        var result = DeepVision.Classify(frame.FrameId, output, node.LabelList(), node.Softmax, node.MinimumScore, area);
+        // 网络输入是矩形：原图矩形，或画的矩形 ROI 摆正裁出（可跟随定位）。
+        using var crop = WorkflowVisionCrop.Resolve(node, frame, context, EImageInterpolation.Bilinear, cancellationToken);
+        var output = node.Infer(context, crop.Frame, crop.Bounds, out _, cancellationToken);
+        var result = DeepVision.Classify(frame.FrameId, output, node.LabelList(), node.Softmax, node.MinimumScore, crop.Area);
         return Polyfill.FromResult(NodeExecutionResult.Continue(output: result, projection: WorkflowVisionFrameScope.Stage(context, frame, result)));
     }
 }
@@ -150,7 +153,9 @@ public sealed class DeepDetectVisionNodeModel : DeepVisionNodeModel
     /// <inheritdoc/>
     public override string NodeType => "Vision.DeepDetect";
     /// <inheritdoc/>
-    public override EWorkflowVisionRange RangeCapability => EWorkflowVisionRange.Rectangle;
+    public override EWorkflowVisionRange RangeCapability => EWorkflowVisionRange.Region;
+    /// <inheritdoc/>
+    public override bool SupportsRegionMask => false;
 
     /// <summary>置信度。</summary>
     [WorkflowProperty("置信度", "0..1：低于它的框丢弃。", Category = "后处理")]
@@ -166,6 +171,7 @@ public sealed class DeepDetectVisionNodeModel : DeepVisionNodeModel
     public override IReadOnlyList<string> ValidateConfiguration()
     {
         var errors = base.ValidateConfiguration().ToList();
+        errors.AddRange(WorkflowVisionCrop.Validate(this));
         if (double.IsNaN(Confidence) || Confidence < 0 || Confidence > 1) errors.Add("置信度必须为0..1。");
         if (double.IsNaN(Iou) || Iou <= 0 || Iou > 1) errors.Add("重叠抑制IoU必须在(0,1]。");
         if (MaximumCount < 1 || MaximumCount > 1000) errors.Add("最多目标数必须为1..1000。");
@@ -184,8 +190,11 @@ public sealed class DeepDetectVisionNodeHandler : WorkflowSideEffectFreeNodeHand
     protected override ValueTask<NodeExecutionResult> ExecuteAsync(DeepDetectVisionNodeModel node, IWorkflowNodeExecutionContext context, CancellationToken cancellationToken)
     {
         var frame = context.ResolveInput(node.Frame) ?? throw new InvalidOperationException("输入帧为空。");
-        var output = node.Infer(context, frame, node.Bounds(frame), out var map, cancellationToken);
+        using var crop = WorkflowVisionCrop.Resolve(node, frame, context, EImageInterpolation.Bilinear, cancellationToken);
+        var output = node.Infer(context, crop.Frame, crop.Bounds, out var map, cancellationToken);
         var result = DeepVision.Detect(frame.FrameId, output, node.LabelList(), map, node.Confidence, node.Iou, node.MaximumCount);
+        // 裁图上的框换回原图，框随范围方向旋转。
+        if (crop.CropToImage is { } cropToImage) result = DeepVision.MapDetections(result, frame.FrameId, cropToImage);
         return Polyfill.FromResult(NodeExecutionResult.Continue(output: result, projection: WorkflowVisionFrameScope.Stage(context, frame, result)));
     }
 }

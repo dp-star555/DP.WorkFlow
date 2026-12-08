@@ -55,7 +55,7 @@ public sealed class MapVisionCoordinateNodeModel : WorkflowNodeModel, IWorkflowN
     /// <inheritdoc/>
     public override string NodeType => "Vision.MapCoordinate";
     /// <summary>标定标准输出绑定。</summary>
-    public WorkflowInput<AffineCalibration> Calibration { get; set; } = WorkflowInput<AffineCalibration>.FromLiteral(null);
+    public WorkflowInput<IPlaneTransform> Calibration { get; set; } = WorkflowInput<IPlaneTransform>.FromLiteral(null);
     /// <summary>输入X，可绑定测量结果成员。</summary>
     public WorkflowInput<double> X { get; set; } = WorkflowInput<double>.FromLiteral(0);
     /// <summary>输入Y。</summary>
@@ -78,7 +78,17 @@ public sealed class MapVisionCoordinateNodeHandler : WorkflowSideEffectFreeNodeH
     {
         cancellationToken.ThrowIfCancellationRequested();
         var calibration = context.ResolveInput(node.Calibration) ?? throw new InvalidOperationException("标定结果为空。");
-        return Polyfill.FromResult(NodeExecutionResult.Continue(output: calibration.TransformWithRotation(
+        return Polyfill.FromResult(NodeExecutionResult.Continue(output: TransformWithRotation(calibration,
             new Coordinate2D(context.ResolveInput(node.X), context.ResolveInput(node.Y)), node.RotationRadians)));
+    }
+
+    /// <summary>映射后绕目标旋转中心旋转；正角从目标+X转向+Y（与 <see cref="AffineCalibration.TransformWithRotation"/> 一致）。</summary>
+    public static Coordinate2D TransformWithRotation(IPlaneTransform calibration, Coordinate2D point, double angleRadians)
+    {
+        var mapped = calibration.Transform(point);
+        if (angleRadians == 0) return mapped;
+        var center = calibration.RotationCenter ?? throw new InvalidOperationException("非零旋转需要标定结果含旋转中心。");
+        double dx = mapped.X - center.X, dy = mapped.Y - center.Y, cos = Math.Cos(angleRadians), sin = Math.Sin(angleRadians);
+        return new Coordinate2D(center.X + dx * cos - dy * sin, center.Y + dx * sin + dy * cos);
     }
 }

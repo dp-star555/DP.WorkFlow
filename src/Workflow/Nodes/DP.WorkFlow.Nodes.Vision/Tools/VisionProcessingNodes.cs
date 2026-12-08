@@ -59,7 +59,7 @@ public sealed class PreprocessVisionImageNodeHandler : WorkflowSideEffectFreeNod
             ?? throw new InvalidOperationException("预处理返回空图像。");
         if (pixels.Info.Width != input.Image.Info.Width || pixels.Info.Height != input.Image.Info.Height || pixels.Info.Layout != EPixelLayout.Gray8)
             throw new InvalidOperationException("预处理返回了错误尺寸或格式。");
-        using var frame = new ImageFrame(Guid.NewGuid().ToString("N"), pixels);
+        using var frame = new ImageFrame(Guid.NewGuid().ToString("N"), pixels, input.SourceId);
         cancellationToken.ThrowIfCancellationRequested();
         var output = context.GetRequiredCapability<IWorkflowVisionFrameScope>().Retain(frame);
         var projection = WorkflowVisionFrameScope.StageOutput(context, output);
