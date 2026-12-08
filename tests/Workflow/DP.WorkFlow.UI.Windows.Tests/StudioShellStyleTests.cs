@@ -19,8 +19,9 @@ public sealed class StudioShellStyleTests
             Assert.All(controls.OfType<SplitContainer>(), split => Assert.IsType<ModernSplitter>(split));
             Assert.DoesNotContain(controls, control => control is TabControl or TreeView && control.GetType().Namespace != typeof(ModernTheme).Namespace
                 && control.Parent?.GetType().Namespace != typeof(ModernTheme).Namespace);
-            Assert.All(controls.OfType<ModernListView>(), list => Assert.Same(ModernTheme.Dark, list.Theme));
-            Assert.Same(ModernTheme.Dark, Assert.Single(controls.OfType<ModernTreeView>()).Theme);
+            // 列表和树跟随工作台当前主题（调色板可切换，不固定为深色）。
+            Assert.All(controls.OfType<ModernListView>(), list => Assert.Same(DP.WorkFlow.UI.WinForms.WorkflowWinFormsTheme.Modern, list.Theme));
+            Assert.Same(DP.WorkFlow.UI.WinForms.WorkflowWinFormsTheme.Modern, Assert.Single(controls.OfType<ModernTreeView>()).Theme);
         });
     }
 

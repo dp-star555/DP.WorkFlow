@@ -137,7 +137,8 @@ public sealed class WorkflowPropertyPanelIntegrationTests
                 Assert.True(value is ModernUI.WinForms.ModernInput or ModernUI.WinForms.ModernButton);
                 var sourceBounds = row.RectangleToClient(source.RectangleToScreen(source.ClientRectangle));
                 var valueBounds = row.RectangleToClient(value.RectangleToScreen(value.ClientRectangle));
-                Assert.True(row.ClientRectangle.Contains(sourceBounds));
+                Assert.True(row.ClientRectangle.Contains(sourceBounds), $"来源按钮超出参数行: row={row.ClientRectangle}, source={sourceBounds}, value={valueBounds}, "
+                    + $"layout={layout.Bounds}/{layout.DisplayRectangle}, rows={string.Join(",", layout.GetRowHeights())}, source={source.Dock}/{source.MinimumSize}, value={value.Dock}/{value.MinimumSize}/{value.Margin}。");
                 Assert.True(row.ClientRectangle.Contains(valueBounds));
                 Assert.InRange(Math.Abs((sourceBounds.Top + sourceBounds.Height / 2d) - (valueBounds.Top + valueBounds.Height / 2d)), 0, 4);
             }
@@ -182,7 +183,9 @@ public sealed class WorkflowPropertyPanelIntegrationTests
                 var row = Ancestors(layout).Single(c => c.GetType().Name == "PropertyRowPanel");
                 var textBounds = row.RectangleToClient(text.RectangleToScreen(text.ClientRectangle));
                 var buttonBounds = row.RectangleToClient(browse.RectangleToScreen(browse.ClientRectangle));
-                Assert.True(row.ClientRectangle.Contains(buttonBounds), $"浏览按钮超出参数行: row={row.ClientRectangle}, button={buttonBounds}, text={textBounds}。");
+                Assert.True(row.ClientRectangle.Contains(buttonBounds), $"浏览按钮超出参数行: row={row.ClientRectangle}, button={buttonBounds}, text={textBounds}, "
+                    + $"layout={layout.Bounds}/{layout.DisplayRectangle}/{layout.Dock}/{layout.Margin}/{layout.MinimumSize}/{layout.AutoSize}, rowDisplay={row.DisplayRectangle}, "
+                    + $"text={text.Dock}/{text.Anchor}/{text.Margin}/{text.MinimumSize}, rows={string.Join(",", layout.GetRowHeights())}, cols={string.Join(",", ((TableLayoutPanel)row).GetColumnWidths())}。");
                 Assert.True(row.ClientRectangle.Contains(textBounds));
                 Assert.True(textBounds.Right <= buttonBounds.Left);
                 Assert.InRange(Math.Abs((textBounds.Top + textBounds.Height / 2d) - (buttonBounds.Top + buttonBounds.Height / 2d)), 0, 4);
