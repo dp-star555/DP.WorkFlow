@@ -24,7 +24,7 @@ public sealed class VisionRoiListModel
     public VisionRoiListModel(VisionFrameEditorPageModel frame) => _frame = frame ?? throw new ArgumentNullException(nameof(frame));
 
     /// <summary>节点是否有可编辑的测量范围；无范围能力的节点不显示 ROI 页。</summary>
-    public bool IsAvailable => _frame.CanEdit && !_frame.IsTemplateEditor;
+    public bool IsAvailable => _frame.CanEdit && !_frame.IsAuthoringCanvas;
 
     /// <summary>是否支持包含/排除等完整面积 ROI。</summary>
     public bool SupportsRegions => _frame.SupportsRegions;

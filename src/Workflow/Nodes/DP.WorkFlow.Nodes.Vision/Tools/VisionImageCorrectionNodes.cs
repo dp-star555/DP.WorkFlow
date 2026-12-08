@@ -100,7 +100,7 @@ public sealed class FlatFieldVisionImageNodeModel : AnalyzeVisionFrameNodeModel,
     [WorkflowProperty("目标灰度", "校正后均匀区域的灰度，1..255；0 表示取白参考（减暗参考后）的平均灰度。", Category = "平场")]
     public double Target { get; set; }
     /// <summary>增益上限。</summary>
-    [WorkflowProperty("增益上限", "单个像素的最大放大倍数，1..64，防止暗角或坏点被放大成噪声。", Category = "平场")]
+    [WorkflowProperty("增益上限", "单个像素的最大放大倍数，1..64，防止暗角或坏点被放大成噪声。", Category = "平场", Advanced = true)]
     public double MaximumGain { get; set; } = 4;
 
     /// <inheritdoc/>

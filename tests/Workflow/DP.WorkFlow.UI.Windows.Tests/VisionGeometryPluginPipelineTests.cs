@@ -225,7 +225,8 @@ public sealed class VisionGeometryPluginPipelineTests
                 Assert.Null(Assert.Single(forms.Controls.OfType<DP.Vision.Winform.VisionCanvasControl>()).Editor);
                 var wpf = Assert.IsAssignableFrom<System.Windows.Controls.DockPanel>(new DP.WorkFlow.Vision.UI.Wpf.VisionFrameEditorRenderer().CreateElement(descriptor));
                 Refresh(wpf);
-                Assert.Null(Assert.Single(wpf.Children.OfType<DP.Vision.WPF.VisionCanvasControl>()).Editor);
+                // 画布和结果卡片叠在同一格子里。
+                Assert.Null(Assert.Single(wpf.Children.OfType<System.Windows.Controls.Grid>().SelectMany(g => g.Children.OfType<DP.Vision.WPF.VisionCanvasControl>())).Editor);
             }
             catch (Exception error) { failure = error; }
         });
@@ -256,7 +257,7 @@ public sealed class VisionGeometryPluginPipelineTests
     {
         using var rig = new Rig();
         Assert.DoesNotContain(GetType().Assembly.GetReferencedAssemblies(), a => a.Name == "DP.WorkFlow.Nodes.Vision.Geometry");
-        Assert.Equal(54, rig.Nodes.Snapshot().Count); // 40 个核心视觉节点 + 几何插件包 14 个节点。
+        Assert.Equal(58, rig.Nodes.Snapshot().Count); // 44 个核心视觉节点 + 几何插件包 14 个节点。
         var document = rig.BasicDocument();
         var store = new WorkflowDocumentJsonStore(rig.Nodes); document = store.Deserialize(store.Serialize(document)).Document;
         var json = store.Serialize(document);

@@ -117,6 +117,7 @@ public sealed class WorkflowVisionFrameScope : IWorkflowVisionFrameScope, IWorkf
             DP.Vision.Algorithms.RegionAnalysisResult result => result.FrameId,
             DP.Vision.Algorithms.CaliperResult result => result.FrameId,
             DP.Vision.Algorithms.RobustLineResult result => result.FrameId,
+            DP.Vision.Algorithms.RobustCircleResult result => result.FrameId,
             DP.Vision.Algorithms.BlobAnalysisResult result => result.FrameId,
             DP.Vision.Algorithms.ColorAnalysisResult result => result.FrameId,
             _ => null

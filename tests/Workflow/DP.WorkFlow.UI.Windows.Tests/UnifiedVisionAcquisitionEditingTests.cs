@@ -14,7 +14,9 @@ public sealed class UnifiedVisionAcquisitionEditingTests
     {
         var nodes = new WorkflowNodeCatalog().RegisterImageNodes();
         var session = new WorkflowDesignerSession(new WorkflowDocument(), nodes);
-        var acquisition = session.GetToolboxItems().Where(item => item.Category == WorkflowVisionCategories.Acquisition).ToArray();
+        // “取图”分组里另有“图像存储”（输出），取图入口只有一个。
+        var acquisition = session.GetToolboxItems().Where(item => item.Category == WorkflowVisionCategories.Acquisition && item.NodeType != "Vision.SaveImage").ToArray();
+        Assert.Contains(session.GetToolboxItems(), item => item.Category == WorkflowVisionCategories.Acquisition && item.NodeType == "Vision.SaveImage");
         Assert.Equal("Vision.AcquireFrame", Assert.Single(acquisition).NodeType);
         Assert.Equal("图像获取", acquisition[0].DisplayName);
         var document = new WorkflowDocument { EntryNodeId = "file" };

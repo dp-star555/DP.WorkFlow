@@ -82,25 +82,25 @@ public sealed class LocateVisionTemplatePoseNodeModel : AnalyzeVisionFrameNodeMo
     [WorkflowProperty("匹配最大尺度", "例如0.9至1.1表示搜索整个区间；NCC须设为1至1。", Category = "搜索")]
     public double MaximumScale { get; set; } = 1;
     /// <summary>采样引擎的角度步长。</summary>
-    [WorkflowProperty("采样角度步长", "OpenCV按此步长采样搜索区间；HALCON使用原生范围搜索，不使用此参数。与模型制作步长独立。", Category = "搜索采样", DisplayRadiansAsDegrees = true)]
+    [WorkflowProperty("采样角度步长", "OpenCV按此步长采样搜索区间；HALCON使用原生范围搜索，不使用此参数。与模型制作步长独立。", Category = "搜索采样", DisplayRadiansAsDegrees = true, Advanced = true)]
     public double AngleStepRadians { get; set; } = Math.PI / 180;
     /// <summary>采样引擎的尺度步长。</summary>
-    [WorkflowProperty("采样尺度步长", "OpenCV按此步长采样，包含区间端点；HALCON不使用此参数。", Category = "搜索采样")]
+    [WorkflowProperty("采样尺度步长", "OpenCV按此步长采样，包含区间端点；HALCON不使用此参数。", Category = "搜索采样", Advanced = true)]
     public double ScaleStep { get; set; } = .01;
     /// <summary>最小分数，非概率。</summary>
     [WorkflowProperty("最小分数", "得分由所选引擎定义；OpenCV平方差、HALCON NCC相关性或形状得分需分别确认阈值。", Category = "搜索")]
     public double MinimumScore { get; set; } = .9;
     /// <summary>保守工作量预算。</summary>
-    [WorkflowProperty("比较预算", "最多20亿；OpenCV约束像素比较量，HALCON约束候选ROI验证量。超限失败，不截断候选。", Category = "搜索")]
+    [WorkflowProperty("比较预算", "最多20亿；OpenCV约束像素比较量，HALCON约束候选ROI验证量。超限失败，不截断候选。", Category = "搜索", Advanced = true)]
     public long MaximumWork { get; set; } = 200000000;
     /// <summary>搜索内部保留的候选数。</summary>
-    [WorkflowProperty("最大候选数", "1..1024，只影响搜索耗时和召回，不决定输出个数（内部取它与最大匹配数中较大者）。HALCON为原生返回数，逐个检查模板是否完整落在搜索区域内；OpenCV金字塔为顶层保留数；OpenCV平方差逐位置比较，不使用此参数。", Category = "搜索")]
+    [WorkflowProperty("最大候选数", "1..1024，只影响搜索耗时和召回，不决定输出个数（内部取它与最大匹配数中较大者）。HALCON为原生返回数，逐个检查模板是否完整落在搜索区域内；OpenCV金字塔为顶层保留数；OpenCV平方差逐位置比较，不使用此参数。", Category = "搜索", Advanced = true)]
     public int MaximumCandidates { get; set; } = 32;
     /// <summary>最多输出的匹配个数。</summary>
     [WorkflowProperty("最大匹配数", "1..1024，默认1。大于1时输出“全部匹配”，第一个为最佳，与中心、角度等单个结果相同；各引擎用同一条重叠和分数规则筛选。", Category = "搜索")]
     public int MaximumMatches { get; set; } = 1;
     /// <summary>两个匹配允许的最大重叠比例。</summary>
-    [WorkflowProperty("最大重叠", "0..1，默认0.5：两个匹配框（按位姿旋转的模板矩形）重叠面积超过较小框的这个比例时只保留分数高的。目标紧挨着时调大，误把同一目标报多次时调小。", Category = "搜索")]
+    [WorkflowProperty("最大重叠", "0..1，默认0.5：两个匹配框（按位姿旋转的模板矩形）重叠面积超过较小框的这个比例时只保留分数高的。目标紧挨着时调大，误把同一目标报多次时调小。", Category = "搜索", Advanced = true)]
     public double MaximumOverlap { get; set; } = .5;
     internal TemplatePoseOptions Options(VisionCoordinateSystem? parent = null)
     {
@@ -111,6 +111,10 @@ public sealed class LocateVisionTemplatePoseNodeModel : AnalyzeVisionFrameNodeMo
     }
     /// <summary>制作界面沿用运行搜索区间、采样步长和比较预算。</summary>
     public TemplatePoseOptions OptionsForPreview(VisionCoordinateSystem? parent = null) => Options(parent);
+    /// <inheritdoc/>
+    public TemplatePoseOptions SelfTestOptions() => new(0d, 0d, 1d, 1d, MinimumScore, MaximumWork, maximumCandidates: MaximumCandidates);
+    /// <inheritdoc/>
+    WorkflowInput<ImageFrame> IWorkflowVisionTemplateNode.TemplateImage => Template;
     /// <inheritdoc/>
     public override IReadOnlyList<string> ValidateConfiguration()
     {

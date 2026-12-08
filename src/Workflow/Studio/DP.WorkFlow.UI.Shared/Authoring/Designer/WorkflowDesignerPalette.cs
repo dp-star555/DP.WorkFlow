@@ -75,6 +75,10 @@ public static class WorkflowDesignerPalette
     public static readonly WorkflowColor Icon = WorkflowColor.FromRgb(0xa1a1aa);
     /// <summary>耗时文字（中性色，不随状态变化）。</summary>
     public static readonly WorkflowColor Duration = WorkflowColor.FromRgb(0x8e8e98);
+    /// <summary>节点判定 OK 文字。</summary>
+    public static readonly WorkflowColor VerdictOk = WorkflowColor.FromRgb(0x22c55e);
+    /// <summary>节点判定 NG 文字。</summary>
+    public static readonly WorkflowColor VerdictNg = WorkflowColor.FromRgb(0xef4444);
     /// <summary>端口名称文字。</summary>
     public static readonly WorkflowColor PortLabel = WorkflowColor.FromRgb(0xa1a1aa);
     /// <summary>失败端口名称文字。</summary>

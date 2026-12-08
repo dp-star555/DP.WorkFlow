@@ -63,6 +63,11 @@ public sealed class WorkflowPropertyPanel : UserControl
         _details.SetResourceReference(Border.CornerRadiusProperty, ModernKeys.Radius);
         var layout = new DockPanel();
         layout.Children.Add(_search.Dock(Dock.Top));
+        layout.Children.Add(_advanced.Dock(Dock.Top));
+        layout.Children.Add(_modifiedOnly.Dock(Dock.Top));
+        _modifiedOnly.Click += (_, _) => Rebuild(force: true);
+        _advanced.IsChecked = s_showAdvanced;
+        _advanced.Click += (_, _) => { s_showAdvanced = _advanced.IsChecked == true; Rebuild(force: true); };
         layout.Children.Add(_details.Dock(Dock.Bottom));
         layout.Children.Add(_scroll);
         Content = layout;
@@ -173,7 +178,16 @@ public sealed class WorkflowPropertyPanel : UserControl
         else Dispatcher.BeginInvoke(new Action(() => Rebuild(force: false)));
     }
 
-    private bool ShowsEntry(WorkflowPropertyEntry entry) => !HideScriptProperty || entry.Name != nameof(IWorkflowScriptNode.Script);
+    // 高级参数默认隐藏；勾选“显示高级参数”或搜索时出现。勾选状态在本次程序运行内对所有参数面板保持。
+    private static bool s_showAdvanced;
+    private readonly CheckBox _advanced = new() { Content = "显示高级参数", Margin = new Thickness(2, 0, 0, 8), Visibility = Visibility.Collapsed };
+
+    // “只看已修改”：只列出与新建节点取值不同的参数，便于对照调过哪些参数。
+    private readonly CheckBox _modifiedOnly = new() { Content = "只看已修改", Margin = new Thickness(2, 0, 0, 8), Visibility = Visibility.Collapsed };
+
+    private bool ShowsEntry(WorkflowPropertyEntry entry) => (!HideScriptProperty || entry.Name != nameof(IWorkflowScriptNode.Script))
+        && (!entry.IsAdvanced || s_showAdvanced || _search.Text.Trim().Length > 0 || _modifiedOnly.IsChecked == true && entry.IsModified)
+        && (_modifiedOnly.IsChecked != true || entry.IsModified);
 
     private string SchemaKey() => (_model!.SelectedNode?.Id ?? string.Empty) + "\u001d" + _search.Text.Trim() + "\u001d" + string.Join("\u001f", _model.Entries
         .Where(ShowsEntry)
@@ -208,6 +222,13 @@ public sealed class WorkflowPropertyPanel : UserControl
                 ShowDetails(null);
                 return;
             }
+            int advanced = _model.Entries.Count(entry => entry.IsAdvanced);
+            _advanced.Visibility = advanced > 0 ? Visibility.Visible : Visibility.Collapsed;
+            _advanced.Content = $"显示高级参数（{advanced}）";
+            _advanced.IsChecked = s_showAdvanced;
+            int modified = _model.Entries.Count(entry => entry.IsModified);
+            _modifiedOnly.Visibility = modified > 0 || _modifiedOnly.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+            _modifiedOnly.Content = $"只看已修改（{modified}）";
             var schema = SchemaKey();
             var inputs = InputStates();
             if (!force && schema == _schemaKey)
@@ -352,6 +373,7 @@ public sealed class WorkflowPropertyPanel : UserControl
             ? $"    范围：{entry.NumberMinimum?.ToString(CultureInfo.CurrentCulture) ?? "—"} ~ {entry.NumberMaximum?.ToString(CultureInfo.CurrentCulture) ?? "—"}" : string.Empty;
         _detailText.Text = (string.IsNullOrWhiteSpace(entry.Description) ? string.Empty : entry.Description + Environment.NewLine)
             + $"属性：{entry.Name}    类型：{WorkflowTypeText.Describe(entry.WorkflowInputType ?? entry.ValueType)}{range}"
+            + (entry.HasDefault ? $"    默认值：{entry.DefaultText}" + (entry.IsModified ? "（已修改）" : "") : string.Empty)
             + (entry.EditorKind == WorkflowPropertyEditorKind.Action && entry.ActionBlockReason.Length > 0 ? Environment.NewLine + entry.ActionBlockReason : string.Empty);
     }
 
@@ -751,7 +773,8 @@ public sealed class WorkflowPropertyPanel : UserControl
             ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.4, GridUnitType.Star), MinWidth = 90 });
             ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.6, GridUnitType.Star) });
             var label = Ui.Text(entry.DisplayName);
-            label.Fore(ModernKeys.TextMuted);
+            _label = label;
+            MarkModified(entry);
             label.Margin = new Thickness(entry.GroupPath.Count * 14 + 20, 0, 8, 0);
             label.ToolTip = string.IsNullOrWhiteSpace(entry.Description) ? entry.DisplayName : entry.DisplayName + Environment.NewLine + entry.Description;
             Children.Add(label);
@@ -759,10 +782,25 @@ public sealed class WorkflowPropertyPanel : UserControl
             Children.Add(editor.At(0, 1));
             Background = Brushes.Transparent;
             AddHandler(PreviewMouseDownEvent, new MouseButtonEventHandler((_, _) => owner.ShowDetails(Entry)), true);
+            // 右键“恢复默认值”：经同一提交路径写回新建节点时的取值，可撤销。
+            if (entry.HasDefault && !entry.IsReadOnly)
+            {
+                var reset = new MenuItem();
+                reset.Click += (_, _) => owner.TryEdit(() => owner._model!.SetValue(Entry, Entry.DefaultValue));
+                ContextMenu = new ContextMenu { Items = { reset } };
+                ContextMenuOpening += (_, _) => { reset.Header = $"恢复默认值（{Entry.DefaultText}）"; reset.IsEnabled = Entry.IsModified; };
+            }
             AddHandler(Keyboard.GotKeyboardFocusEvent, new KeyboardFocusChangedEventHandler((_, _) => owner.ShowDetails(Entry)), true);
         }
 
         public WorkflowPropertyEntry Entry { get; private set; }
+        private readonly TextBlock _label;
+
+        // 已修改的参数名用强调色，悬停说明默认值。
+        private void MarkModified(WorkflowPropertyEntry entry)
+        {
+            if (entry.IsModified) _label.Fore(ModernKeys.Accent); else _label.Fore(ModernKeys.TextMuted);
+        }
 
         public void ReplaceEditor(FrameworkElement editor)
         {
@@ -776,6 +814,7 @@ public sealed class WorkflowPropertyPanel : UserControl
         public void Refresh(WorkflowPropertyEntry entry)
         {
             Entry = entry;
+            MarkModified(entry);
             if (_editor.IsKeyboardFocusWithin) return;
             switch (_editor)
             {

@@ -28,6 +28,7 @@ public enum E_NodeState
 /// <param name="CompletedAt">最近一次执行结束的 UTC 时间；运行中为空。</param>
 /// <param name="Elapsed">最近一次执行截至快照时刻的耗时。</param>
 /// <param name="Message">失败、取消或宿主附加的状态消息。</param>
+/// <param name="Passed">最近一次成功执行的输出判定（见 <see cref="WorkflowVerdict"/>）；没有判定或未完成时为空。</param>
 public sealed record WorkflowNodeRuntimeInfo(
     string NodeId,
     E_NodeState State,
@@ -36,7 +37,8 @@ public sealed record WorkflowNodeRuntimeInfo(
     DateTimeOffset? StartedAt,
     DateTimeOffset? CompletedAt,
     TimeSpan Elapsed,
-    string? Message = null);
+    string? Message = null,
+    bool? Passed = null);
 
 /// <summary>表示当前正在执行或等待调度的路径 Token。</summary>
 /// <param name="TokenId">本次运行中唯一的 Token ID。</param>

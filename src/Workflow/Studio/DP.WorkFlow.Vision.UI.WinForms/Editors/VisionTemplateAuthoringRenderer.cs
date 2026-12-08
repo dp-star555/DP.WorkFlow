@@ -70,7 +70,7 @@ internal sealed class VisionTemplateWorkspaceControl : UserControl
         catch (Exception ex) { _model.Draft.ReportFailure(ex); }
         finally { _running = false; _model.IsOperating = false; if (!IsDisposed && !_model.Draft.IsDisposed) { RefreshProperties(); RefreshState(); _frame.RefreshPreview(); } }
     }
-    private void RefreshPropertiesIfChanged() { if (_revision != _model.Draft.EditRevision || !ReferenceEquals(_listed, _model.Draft.Resources) || _reference != _model.Frame.TemplateReference) RefreshProperties(); }
+    private void RefreshPropertiesIfChanged() { if (_revision != _model.Draft.EditRevision || !ReferenceEquals(_listed, _model.Draft.Resources) || _reference != _model.Template.TemplateReference) RefreshProperties(); }
     /// <summary>
     /// 属性结构（名称、类型、分组、候选及所选项、范围、只读）未变时只同步值，保留编辑器、焦点和滚动位置；
     /// 结构变化时才重建表格。<paramref name="edited"/>为刚提交的属性，不回写它的编辑器，避免打断正在输入的数字。
@@ -78,7 +78,7 @@ internal sealed class VisionTemplateWorkspaceControl : UserControl
     private void RefreshProperties(string? edited = null)
     {
         if (_model.Draft.IsDisposed) return;
-        _revision = _model.Draft.EditRevision; _listed = _model.Draft.Resources; _reference = _model.Frame.TemplateReference;
+        _revision = _model.Draft.EditRevision; _listed = _model.Draft.Resources; _reference = _model.Template.TemplateReference;
         var entries = _model.Properties(ExecuteCommand);
         var schema = Schema(entries);
         if (_properties.SelectedObject is PropertyObject current && schema == _schema)

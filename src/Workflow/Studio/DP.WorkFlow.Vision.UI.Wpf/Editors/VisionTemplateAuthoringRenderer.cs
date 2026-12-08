@@ -102,7 +102,7 @@ internal sealed class VisionTemplateWorkspaceControl : Grid, IDisposable
     private void OnClock()
     {
         if (_disposed) return;
-        if (_revision != _model.Draft.EditRevision || !ReferenceEquals(_listed, _model.Draft.Resources) || _reference != _model.Frame.TemplateReference)
+        if (_revision != _model.Draft.EditRevision || !ReferenceEquals(_listed, _model.Draft.Resources) || _reference != _model.Template.TemplateReference)
             RefreshProperties();
         RefreshState();
     }
@@ -132,7 +132,7 @@ internal sealed class VisionTemplateWorkspaceControl : Grid, IDisposable
     {
         if (_model.Draft.IsDisposed) return;
         _revision = _model.Draft.EditRevision;
-        _reference = _model.Frame.TemplateReference;
+        _reference = _model.Template.TemplateReference;
         _listed = _model.Draft.Resources;
         var entries = _model.Properties(ExecuteCommand);
         var schema = Schema(entries);

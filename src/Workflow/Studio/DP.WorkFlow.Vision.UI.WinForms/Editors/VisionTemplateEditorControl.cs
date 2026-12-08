@@ -5,8 +5,10 @@ using DP.WorkFlow.UI;
 namespace DP.WorkFlow.Vision.UI.WinForms;
 
 /// <summary>嵌入节点页面的制作区；参数根据引擎描述展开。</summary>
-internal sealed class VisionTemplateEditorControl : UserControl
+internal sealed class VisionTemplateEditorControl : UserControl, IVisionFramePickPane
 {
+    bool IVisionFramePickPane.IsPicking => PickOrigin || PickDirection;
+    void IVisionFramePickPane.Pick(PointD point) => Pick(point);
     private readonly VisionTemplateEditorModel _model;
     private readonly FlowLayoutPanel _fields = new() { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true };
     private readonly Label _status = new() { AutoSize = true, MaximumSize = new Size(540, 0) };

@@ -160,12 +160,29 @@ public sealed class WorkflowNodeVisualTests
         public override string NodeType => Key;
     }
 
-    private static WorkflowRuntimeSnapshot Snapshot(E_WorkflowExecutionState state, string nodeId, E_NodeState nodeState) => new(
+    [Fact]
+    public void NodeCard_ShowsVerdictBeforeDuration()
+    {
+        var session = new WorkflowDesignerSession(new WorkflowDocument { Name = "Verdict" }, new WorkflowNodeCatalog().RegisterStandardNodes());
+        var node = session.AddNode("Delay", 0, 0);
+        Assert.Null(WorkflowDesignerInteraction.GetRuntimeVerdictText(session, node));
+        session.SetRuntimeSnapshot(Snapshot(E_WorkflowExecutionState.Completed, node.Node.Id, E_NodeState.Completed));
+        Assert.Null(WorkflowDesignerInteraction.GetRuntimeVerdictText(session, node)); // 输出没有判定
+        Assert.Equal("5.0ms", WorkflowDesignerInteraction.GetRuntimeDetailText(session, node));
+        session.SetRuntimeSnapshot(Snapshot(E_WorkflowExecutionState.Completed, node.Node.Id, E_NodeState.Completed, passed: false));
+        Assert.Equal("NG", WorkflowDesignerInteraction.GetRuntimeVerdictText(session, node));
+        Assert.Equal("NG  5.0ms", WorkflowDesignerInteraction.GetRuntimeDetailText(session, node));
+        Assert.Equal(WorkflowDesignerPalette.VerdictNg, WorkflowDesignerInteraction.VerdictColor("NG"));
+        session.SetRuntimeSnapshot(Snapshot(E_WorkflowExecutionState.Running, node.Node.Id, E_NodeState.Running, passed: true));
+        Assert.Null(WorkflowDesignerInteraction.GetRuntimeVerdictText(session, node)); // 运行中不显示上一次的判定
+    }
+
+    private static WorkflowRuntimeSnapshot Snapshot(E_WorkflowExecutionState state, string nodeId, E_NodeState nodeState, bool? passed = null) => new(
         Guid.NewGuid(), 1, DateTimeOffset.UtcNow, "Visual", state, nodeId,
         Array.Empty<string>(), new Dictionary<long, WorkflowActiveTokenInfo>(), TimeSpan.Zero,
         new Dictionary<string, WorkflowNodeRuntimeInfo>
         {
-            [nodeId] = new(nodeId, nodeState, 1, 1, DateTimeOffset.UtcNow, null, TimeSpan.FromMilliseconds(5))
+            [nodeId] = new(nodeId, nodeState, 1, 1, DateTimeOffset.UtcNow, null, TimeSpan.FromMilliseconds(5), Passed: passed)
         },
         new Dictionary<long, WorkflowParallelScopeInfo>(),
         new Dictionary<string, WorkflowChildRuntimeInfo>(),

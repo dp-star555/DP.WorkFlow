@@ -48,72 +48,21 @@ public static class VisionCoordinateRebinding
         node.Coordinates = null; node.FullImage = true;
     }
 
-    // 先算出全部新值再一次写入；任何一项失败都不留下半改的配置。
+    // 先算出全部新值再一次写入；任何一项失败都不留下半改的配置。面积ROI在这里统一换算，节点自有参数（端点、长度、角度）由节点自己换算。
     private static void Apply(AnalyzeVisionFrameNodeModel node, VisionCoordinateSystem? from, VisionCoordinateSystem? to)
     {
-        double fromScale = from?.SimilarityScaleOrOne(node) ?? 1, toScale = to?.SimilarityScaleOrOne(node) ?? 1;
-        Coordinate2D Point(double x, double y)
-        {
-            var image = from?.LocalToImage.Map(new Coordinate2D(x, y)) ?? new Coordinate2D(x, y);
-            return to?.ImageToLocal.Map(image) ?? image;
-        }
         List<WorkflowVisionRoi> Map(IEnumerable<WorkflowVisionRoi> source) => source.Select(r =>
         {
             var geometry = r.ToGeometry();
             var image = from?.ToImageGeometry(geometry) ?? geometry;
             return MapRegion(new RoiDefinition(r.Id, to?.ToLocalGeometry(image) ?? image, r.Exclude ? ERoiPurpose.Exclude : ERoiPurpose.Include, r.Enabled));
         }).ToList();
+        var remap = new VisionLocalRemap(from, to, node.UsesLocalDistances, Map);
         List<WorkflowVisionRoi>? regions = node.RangeCapability != EWorkflowVisionRange.Region ? null : Map(node.Regions);
-        // 测量组：每个测量项的搜索范围和长度参数按同样规则换算，先全部算好再写入。
-        var items = node is MeasureVisionGroupNodeModel group
-            ? group.Items.Where(i => i.Shape is not null).Select(i => (Shape: i.Shape!, Regions: Map(i.Shape!.Regions))).ToArray()
-            : Array.Empty<(FindVisionShapeNodeModel Shape, List<WorkflowVisionRoi> Regions)>();
-        if (node is MeasureVisionCaliperNodeModel { Shape: EVisionCaliperShape.Arc } arc)
-        {
-            double ratio = fromScale / toScale;
-            double fromRotation = from is null ? 0 : from.RotationRadians * 180 / Math.PI, toRotation = to is null ? 0 : to.RotationRadians * 180 / Math.PI;
-            // 在原图表达中校验圆弧采样带，避免换算后才发现参数无效。
-            var imageCenter = from?.LocalToImage.Map(new Coordinate2D(arc.CenterX, arc.CenterY)) ?? new Coordinate2D(arc.CenterX, arc.CenterY);
-            _ = new VisionArcCaliperOptions(new PointD(imageCenter.X, imageCenter.Y), arc.Radius * fromScale, arc.StartAngle + fromRotation, arc.SweepAngle,
-                arc.HalfWidth, arc.MinimumGradient, arc.Polarity, arc.MinimumSeparation * fromScale, arc.BandSampleStep * fromScale);
-            var center = Point(arc.CenterX, arc.CenterY);
-            arc.CenterX = center.X; arc.CenterY = center.Y; arc.Radius *= ratio;
-            arc.StartAngle += fromRotation - toRotation;
-            arc.MinimumSeparation *= ratio; arc.BandSampleStep *= ratio; arc.ScanStep *= ratio; arc.MinimumPairWidth *= ratio; arc.MaximumPairWidth *= ratio;
-        }
-        else if (node is MeasureVisionCaliperNodeModel caliper)
-        {
-            var start = Point(caliper.StartX, caliper.StartY); var end = Point(caliper.EndX, caliper.EndY);
-            double ratio = fromScale / toScale;
-            // 在原图表达中校验采样带，避免换算后才发现参数无效。
-            var imageStart = from?.LocalToImage.Map(new Coordinate2D(caliper.StartX, caliper.StartY)) ?? new Coordinate2D(caliper.StartX, caliper.StartY);
-            var imageEnd = from?.LocalToImage.Map(new Coordinate2D(caliper.EndX, caliper.EndY)) ?? new Coordinate2D(caliper.EndX, caliper.EndY);
-            _ = new CaliperOptions(new PointD(imageStart.X, imageStart.Y), new PointD(imageEnd.X, imageEnd.Y), caliper.HalfWidth, caliper.MinimumGradient,
-                caliper.Polarity, caliper.MinimumSeparation * fromScale, caliper.BandSampleStep * fromScale);
-            caliper.StartX = start.X; caliper.StartY = start.Y; caliper.EndX = end.X; caliper.EndY = end.Y;
-            caliper.MinimumSeparation *= ratio; caliper.BandSampleStep *= ratio; caliper.ScanStep *= ratio; caliper.MinimumPairWidth *= ratio; caliper.MaximumPairWidth *= ratio;
-        }
-        if (node is FitVisionRobustLineNodeModel fit) fit.DistanceThreshold *= fromScale / toScale;
-        foreach (var (itemShape, itemRegions) in items) { ScaleShape(itemShape, from, to, fromScale / toScale); itemShape.Regions = itemRegions; }
-        if (node is FindVisionShapeNodeModel shape) ScaleShape(shape, from, to, fromScale / toScale);
+        var write = node.PrepareCoordinateRemap(remap);
+        write?.Invoke();
         if (regions is not null) node.Regions = regions;
     }
-
-    // 搜索ROI随 Regions 换算；这里换算卡尺与拟合的长度参数（含找圆、找矩形的搜索长度），找圆的起始角随坐标系方向调整。
-    private static void ScaleShape(FindVisionShapeNodeModel shape, VisionCoordinateSystem? from, VisionCoordinateSystem? to, double ratio)
-    {
-        shape.BandSampleStep *= ratio; shape.MinimumSeparation *= ratio; shape.DistanceThreshold *= ratio; shape.MinimumPairWidth *= ratio; shape.MaximumPairWidth *= ratio;
-        if (shape is FindVisionRectangleNodeModel rectangle) rectangle.SearchLength *= ratio;
-        if (shape is FindVisionCircleNodeModel circle)
-        {
-            circle.SearchLength *= ratio;
-            circle.StartAngle += ((from?.RotationRadians ?? 0) - (to?.RotationRadians ?? 0)) * 180 / Math.PI;
-        }
-    }
-
-    // 卡尺、鲁棒拟合与找线找圆用单一尺度换算距离参数，要求相似变换；其它节点不需要尺度。
-    private static double SimilarityScaleOrOne(this VisionCoordinateSystem system, AnalyzeVisionFrameNodeModel node) =>
-        node is MeasureVisionCaliperNodeModel or FitVisionRobustLineNodeModel or FindVisionShapeNodeModel or MeasureVisionGroupNodeModel ? system.SimilarityScale : 1;
 
     private static WorkflowVisionPreview CaptureInput(AnalyzeVisionFrameNodeModel node, IWorkflowVisionPreviewSource frames)
     {

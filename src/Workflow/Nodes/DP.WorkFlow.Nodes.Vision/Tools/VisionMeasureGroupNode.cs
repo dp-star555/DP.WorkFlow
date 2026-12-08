@@ -99,6 +99,19 @@ public sealed class VisionMeasureItem
 [WorkflowOutputPorts(WorkflowPorts.Success, FailurePort = true)]
 public sealed class MeasureVisionGroupNodeModel : AnalyzeVisionFrameNodeModel, IWorkflowVisionAlgorithmNode, IWorkflowDynamicOutputNode
 {
+    /// <inheritdoc/>
+    public override bool UsesLocalDistances => true;
+    /// <inheritdoc/>
+    public override bool FitPlaceholderRange(int imageWidth, int imageHeight) =>
+        Coordinates is null && Items.Select(i => i.Shape?.FitPlaceholderSearchRoi(imageWidth, imageHeight) == true).ToArray().Any(changed => changed);
+    /// <inheritdoc/>
+    public override Action? PrepareCoordinateRemap(VisionLocalRemap remap)
+    {
+        // 每个测量项的搜索范围和长度参数按同样规则换算，先全部算好再写入。
+        var items = Items.Where(i => i.Shape is not null).Select(i => (Shape: i.Shape!, Regions: remap.MapRegions(i.Shape!.Regions))).ToArray();
+        return () => { foreach (var (shape, regions) in items) { shape.ScaleLocal(remap); shape.Regions = regions; } };
+    }
+
     internal const string LineFitterSlot = "line-fitter", CircleFitterSlot = "circle-fitter", CaliperSlot = "caliper";
 
     /// <inheritdoc/>

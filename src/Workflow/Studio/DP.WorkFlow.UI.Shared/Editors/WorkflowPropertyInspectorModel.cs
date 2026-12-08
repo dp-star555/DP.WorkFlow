@@ -56,6 +56,7 @@ public sealed class WorkflowPropertyEntry
 {
     private readonly object _owner;
     private readonly PropertyInfo _property;
+    internal PropertyInfo Property => _property;
     private Func<object?>? _read;
     private Action<object?>? _write;
     private Func<Task>? _action;
@@ -174,6 +175,15 @@ public sealed class WorkflowPropertyEntry
     /// <summary>获取适合属性面板显示的名称。</summary>
     public string DisplayName { get; private set; }
 
+    /// <summary>是否为高级参数（见 <see cref="WorkflowPropertyAttribute.Advanced"/>）；参数页默认隐藏。</summary>
+    public bool IsAdvanced { get; internal set; }
+
+    /// <summary>分组排序值，越小越靠前（见 <see cref="WorkflowPropertyInspectorModel.CategoryRank"/>）；领域追加的属性默认排在节点自身参数之后、判定与输出之前。</summary>
+    public int CategoryOrder { get; internal set; } = 500;
+
+    /// <summary>组内排序值（声明顺序）。</summary>
+    public int Order { get; internal set; }
+
     /// <summary>获取属性面板分组名称。</summary>
     public string Category { get; private set; }
 
@@ -286,6 +296,40 @@ public sealed class WorkflowPropertyEntry
     public IReadOnlyList<WorkflowPropertyChoice> Choices { get; }
 
     public bool IsReadOnly => EditorKind is WorkflowPropertyEditorKind.ReadOnly or WorkflowPropertyEditorKind.Action;
+
+    private bool _hasDefault;
+    private object? _defaultStored;
+
+    internal void WithDefault(object? stored) { _hasDefault = true; _defaultStored = stored; }
+
+    /// <summary>有新建节点时的取值可比较（数值、开关、枚举、候选和文本参数）。</summary>
+    public bool HasDefault => _hasDefault;
+
+    /// <summary>新建节点时的取值（面板显示单位）；没有时为空。</summary>
+    public object? DefaultValue => _hasDefault ? AngleValue(_defaultStored, false) : null;
+
+    /// <summary>当前值与新建节点时不同。</summary>
+    public bool IsModified => _hasDefault && !Equals(ReadStoredValue(), _defaultStored);
+
+    /// <summary>默认值的显示文字（候选显示其标签）。</summary>
+    public string DefaultText
+    {
+        get
+        {
+            if (!_hasDefault) return "";
+            var value = DefaultValue;
+            if (Choices.FirstOrDefault(c => Equals(c.Value, value)) is { } choice) return choice.Label;
+            return value switch
+            {
+                null => "（空）",
+                bool b => b ? "是" : "否",
+                double d => d.ToString("0.######", CultureInfo.CurrentCulture),
+                float f => f.ToString("0.######", CultureInfo.CurrentCulture),
+                string text when text.Length == 0 => "（空）",
+                _ => Convert.ToString(value, CultureInfo.CurrentCulture) ?? ""
+            };
+        }
+    }
 
     /// <summary>获取面板显示单位下的当前值；WorkflowInput通过GetInputLiteral投影固定值。</summary>
     public object? Value => EditorKind == WorkflowPropertyEditorKind.WorkflowInput ? ReadStoredValue() : AngleValue(ReadStoredValue(), false);
@@ -673,11 +717,67 @@ public sealed class WorkflowPropertyInspectorModel : IDisposable
                 propertyEditor,
                 candidates);
             if (workflowMetadata?.DisplayRadiansAsDegrees == true) entry.WithRadiansAsDegrees();
+            if (kind is WorkflowPropertyEditorKind.Number or WorkflowPropertyEditorKind.Boolean or WorkflowPropertyEditorKind.Enum
+                    or WorkflowPropertyEditorKind.Choice or WorkflowPropertyEditorKind.Text
+                && property.Name != nameof(IWorkflowNodeModel.Title) && Prototype(node.GetType()) is { } prototype)
+            {
+                try { entry.WithDefault(property.GetValue(prototype)); }
+                catch (Exception error) when (error is TargetInvocationException or InvalidOperationException or NotSupportedException) { }
+            }
+            entry.IsAdvanced = workflowMetadata?.Advanced == true;
             entries.Add(entry);
         }
-        return entries.OrderBy(entry => entry.Category, StringComparer.Ordinal)
-            .ThenBy(entry => entry.DisplayName, StringComparer.Ordinal)
-            .ToArray();
+        return Arrange(entries);
+    }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, object?> Prototypes = new();
+
+    // 新建节点的样本（与设计器添加节点一致，含推荐默认值）：有无参构造的节点类型才有默认值；构造失败时不比较。
+    private static object? Prototype(Type type) => Prototypes.GetOrAdd(type, t =>
+    {
+        if (t.IsAbstract || t.GetConstructor(Type.EmptyTypes) is null) return null;
+        try
+        {
+            var prototype = Activator.CreateInstance(t);
+            (prototype as IWorkflowNewNodeDefaults)?.ApplyNewNodeDefaults();
+            return prototype;
+        }
+        catch (Exception error) when (error is TargetInvocationException or MemberAccessException or InvalidOperationException or NotSupportedException) { return null; }
+    });
+
+    // 通用分组顺序：输入、范围、坐标系在前；筛选、判定、验证、结果、输出、保存、格式在后；其余按声明顺序（基类在前）。
+    private static readonly string[] LeadingCategories = { "输入", "范围", "坐标系" };
+    private static readonly string[] TrailingCategories = { "筛选", "判定", "验证", "结果", "输出", "保存", "格式" };
+
+    /// <summary>
+    /// 排列属性：分组按通用顺序，组内按声明顺序（基类在前、同一类型按源码顺序），不按名称排序，
+    /// 使“最小值/最大值”“起点/终点”等成对参数保持作者写的顺序。结果写入 <see cref="WorkflowPropertyEntry.CategoryOrder"/> 与 <see cref="WorkflowPropertyEntry.Order"/>。
+    /// </summary>
+    private static WorkflowPropertyEntry[] Arrange(IReadOnlyList<WorkflowPropertyEntry> entries)
+    {
+        static int Depth(Type? type) { int depth = 0; for (; type is not null; type = type.BaseType) depth++; return depth; }
+        var declared = entries.Select((entry, index) => (Entry: entry, Depth: Depth(entry.Property.DeclaringType),
+                Token: entry.Property.MetadataToken, Index: index))
+            .OrderBy(e => e.Depth).ThenBy(e => e.Token).ThenBy(e => e.Index).Select(e => e.Entry).ToArray();
+        var first = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var entry in declared) if (!first.ContainsKey(entry.Category)) first[entry.Category] = first.Count;
+        var arranged = declared.OrderBy(entry => CategoryRank(entry.Category, first[entry.Category])).ToArray();
+        for (int i = 0; i < arranged.Length; i++)
+        {
+            arranged[i].CategoryOrder = CategoryRank(arranged[i].Category, first[arranged[i].Category]);
+            arranged[i].Order = i;
+        }
+        return arranged;
+    }
+
+    /// <summary>分组的通用排序值：前置组 0–9，其余 100 起按首次出现，后置组 900 起。</summary>
+    /// <param name="category">分组名。</param><param name="firstAppearance">按声明顺序首次出现的序号。</param>
+    public static int CategoryRank(string category, int firstAppearance)
+    {
+        int leading = Array.IndexOf(LeadingCategories, category);
+        if (leading >= 0) return leading;
+        int trailing = Array.IndexOf(TrailingCategories, category);
+        return trailing >= 0 ? 900 + trailing : 100 + firstAppearance;
     }
 
     /// <summary>判断属性是否声明了候选编辑器；该键允许作用在非字符串的取值对象上。</summary>

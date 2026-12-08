@@ -11,6 +11,25 @@ namespace DP.WorkFlow;
 /// </summary>
 public abstract class FindVisionShapeNodeModel : AnalyzeVisionFrameNodeModel, IWorkflowVisionAlgorithmNode
 {
+    /// <inheritdoc/>
+    public override bool HasDedicatedRangeEditor => true;
+    /// <inheritdoc/>
+    public override bool UsesLocalDistances => true;
+    /// <inheritdoc/>
+    public override string? NoImageHint => "还没有图像：先运行一次流程取图，再在图上调整搜索范围；新建节点已带默认搜索范围，取到图像后自动居中。";
+    /// <inheritdoc/>
+    public override bool FitPlaceholderRange(int imageWidth, int imageHeight) => FitPlaceholderSearchRoi(imageWidth, imageHeight);
+    /// <inheritdoc/>
+    public override Action? PrepareCoordinateRemap(VisionLocalRemap remap) => () => ScaleLocal(remap);
+
+    /// <summary>换算卡尺与拟合的长度参数；搜索ROI随 Regions 由调用方换算。派生类追加自己的长度和角度参数。</summary>
+    /// <param name="remap">换算规则。</param>
+    protected internal virtual void ScaleLocal(VisionLocalRemap remap)
+    {
+        var ratio = remap.Ratio;
+        BandSampleStep *= ratio; MinimumSeparation *= ratio; DistanceThreshold *= ratio; MinimumPairWidth *= ratio; MaximumPairWidth *= ratio;
+    }
+
     /// <summary>卡尺实现选择。</summary>
     [Browsable(false)]
     public VisionAlgorithmSelection CaliperAlgorithm { get; set; } = new() { ImplementationId = "managed.caliper" };
@@ -37,7 +56,7 @@ public abstract class FindVisionShapeNodeModel : AnalyzeVisionFrameNodeModel, IW
     [WorkflowProperty("采样半宽", "每把卡尺垂直于扫描方向的单侧采样步数0..63，实际半宽=半宽×间隔。", Category = "卡尺")]
     public int HalfWidth { get; set; } = 2;
     /// <summary>垂直采样间隔；绑定坐标系时为业务单位。</summary>
-    [WorkflowProperty("垂直采样间隔", "原图有效间隔须在0.1..10像素；绑定坐标系时为业务单位。", Category = "卡尺")]
+    [WorkflowProperty("垂直采样间隔", "原图有效间隔须在0.1..10像素；绑定坐标系时为业务单位。", Category = "卡尺", Advanced = true)]
     public double BandSampleStep { get; set; } = 1;
     /// <summary>最小绝对灰度梯度。</summary>
     [WorkflowProperty("最小梯度", "绝对灰度变化/像素，低于此值不算边缘。", Category = "边缘")]
@@ -49,7 +68,7 @@ public abstract class FindVisionShapeNodeModel : AnalyzeVisionFrameNodeModel, IW
     [WorkflowProperty("边缘选择", "一把卡尺找到多条边（边缘对模式为多对）时取哪一条（对）。", Category = "边缘")]
     public EVisionEdgeChoice EdgeChoice { get; set; }
     /// <summary>边缘模式。</summary>
-    [WorkflowProperty("边缘模式", "单边缘：每把卡尺取一个边缘点拟合；边缘对：每把卡尺取一对相邻、极性相反的边缘，用中点拟合中心线/中心圆并输出各卡尺宽度。边缘对模式下“边缘极性”指第一个边缘。", Category = "边缘")]
+    [WorkflowProperty("边缘模式", "单边缘：每把卡尺取一个边缘点拟合；边缘对：每把卡尺取一对相邻、极性相反的边缘，用中点拟合中心线/中心圆并输出各卡尺宽度。边缘对模式下“边缘极性”指第一个边缘。", Category = "边缘", Advanced = true)]
     public EVisionCaliperEdgeMode EdgeMode { get; set; }
     /// <summary>边缘对最小宽度；绑定坐标系时为业务单位。</summary>
     [WorkflowPropertyVisibleWhen(nameof(EdgeMode), nameof(EVisionCaliperEdgeMode.Pair))]
@@ -60,16 +79,16 @@ public abstract class FindVisionShapeNodeModel : AnalyzeVisionFrameNodeModel, IW
     [WorkflowProperty("最大宽度", "边缘对宽度上限（含）；原图像素，绑定坐标系时为业务单位。", Category = "边缘对")]
     public double MaximumPairWidth { get; set; } = 1000;
     /// <summary>边缘最小间距；绑定坐标系时为业务单位。</summary>
-    [WorkflowProperty("边缘最小间距", "同一把卡尺内梯度强者优先的非极大抑制距离；原图像素，绑定坐标系时为业务单位。", Category = "边缘")]
+    [WorkflowProperty("边缘最小间距", "同一把卡尺内梯度强者优先的非极大抑制距离；原图像素，绑定坐标系时为业务单位。", Category = "边缘", Advanced = true)]
     public double MinimumSeparation { get; set; } = 2;
     /// <summary>内点距离阈值；绑定坐标系时为业务单位。</summary>
     [WorkflowProperty("内点距离阈值", "边缘点到拟合结果的距离不超过此值才算内点；原图像素，绑定坐标系时为业务单位。", Category = "拟合")]
     public double DistanceThreshold { get; set; } = 1;
     /// <summary>拟合时剔除的点数。</summary>
-    [WorkflowProperty("忽略点数", "拟合时按残差从大到小剔除的点数（逐个剔除并重新拟合），用于排除毛刺、缺口等干扰；被剔除的点显示为忽略点。0..卡尺数量−最少内点。", Category = "拟合")]
+    [WorkflowProperty("忽略点数", "拟合时按残差从大到小剔除的点数（逐个剔除并重新拟合），用于排除毛刺、缺口等干扰；被剔除的点显示为忽略点。0..卡尺数量−最少内点。", Category = "拟合", Advanced = true)]
     public int IgnoreCount { get; set; }
     /// <summary>最少内点数。</summary>
-    [WorkflowProperty("最少内点", "至少3，内点不足时执行失败。", Category = "拟合")]
+    [WorkflowProperty("最少内点", "至少3，内点不足时执行失败。", Category = "拟合", Advanced = true)]
     public int MinimumInliers { get; set; } = 3;
 
     /// <inheritdoc/>
@@ -224,6 +243,16 @@ public sealed class FindVisionLineNodeModel : FindVisionShapeNodeModel
 [WorkflowOutputPorts(WorkflowPorts.Success, FailurePort = true)]
 public sealed class FindVisionCircleNodeModel : FindVisionShapeNodeModel
 {
+    /// <inheritdoc/>
+    public override bool KeepsCircularRegions => true;
+    /// <inheritdoc/>
+    protected internal override void ScaleLocal(VisionLocalRemap remap)
+    {
+        base.ScaleLocal(remap);
+        SearchLength *= remap.Ratio;
+        StartAngle += remap.RotationDeltaDegrees;
+    }
+
     private const string CircleMessage = "请在图像页绘制一个圆形ROI作为期望圆（只能有一个，宽高相等，且不能是排除ROI）。";
     /// <summary>新建时带一个占位期望圆，首次拿到图像时自动居中。</summary>
     public FindVisionCircleNodeModel() => Regions = new() { PlaceholderRoi() };
@@ -294,6 +323,9 @@ public sealed class FindVisionCircleNodeModel : FindVisionShapeNodeModel
 [WorkflowOutputPorts(WorkflowPorts.Success, FailurePort = true)]
 public sealed class FindVisionRectangleNodeModel : FindVisionShapeNodeModel
 {
+    /// <inheritdoc/>
+    protected internal override void ScaleLocal(VisionLocalRemap remap) { base.ScaleLocal(remap); SearchLength *= remap.Ratio; }
+
     private const string BoxMessage = "请在图像页绘制一个矩形ROI作为期望矩形（可旋转；只能有一个，且不能是排除ROI）。";
     /// <summary>四条边的名称，与卡尺、结果中各边的顺序一致（顺时针，图像Y向下）。</summary>
     public static IReadOnlyList<string> SideNames => VisionFindRectangleResult.SideNames;

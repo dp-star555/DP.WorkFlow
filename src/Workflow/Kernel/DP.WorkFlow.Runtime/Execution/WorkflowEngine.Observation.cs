@@ -163,7 +163,7 @@ public sealed partial class WorkflowEngine
                 info.ExecutionStartedTimestamp = Stopwatch.GetTimestamp();
     }
 
-    private void MarkNodeFinished(string nodeId, long tokenId, E_NodeState state, string? message)
+    private void MarkNodeFinished(string nodeId, long tokenId, E_NodeState state, string? message, bool? passed = null)
     {
         lock (_stateSync)
         {
@@ -175,6 +175,7 @@ public sealed partial class WorkflowEngine
                     ? Polyfill.GetElapsedTime(info.ExecutionStartedTimestamp)
                     : info.CompletedAt.Value - info.StartedAt.GetValueOrDefault(info.CompletedAt.Value);
                 info.Message = message;
+                info.Passed = passed;
             }
             _activeTokens.Remove(tokenId);
             _activeNodeIds.Clear();
@@ -295,6 +296,8 @@ public sealed partial class WorkflowEngine
 
         public string? Message { get; set; }
 
+        public bool? Passed { get; set; }
+
         public WorkflowNodeRuntimeInfo ToSnapshot(DateTimeOffset now)
         {
             var elapsed = State == E_NodeState.Running && StartedAt.HasValue
@@ -308,7 +311,8 @@ public sealed partial class WorkflowEngine
                 StartedAt,
                 CompletedAt,
                 elapsed,
-                Message);
+                Message,
+                Passed);
         }
     }
 }

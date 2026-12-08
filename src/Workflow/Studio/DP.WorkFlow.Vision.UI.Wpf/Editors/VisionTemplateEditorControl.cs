@@ -7,8 +7,10 @@ using DP.WorkFlow.UI;
 namespace DP.WorkFlow.Vision.UI.Wpf;
 
 /// <summary>节点页面内展开的模板制作区。</summary>
-internal sealed class VisionTemplateEditorControl : Expander
+internal sealed class VisionTemplateEditorControl : Expander, IVisionFramePickPane
 {
+    bool IVisionFramePickPane.IsPicking => PickOrigin || PickDirection;
+    void IVisionFramePickPane.Pick(PointD point) => Pick(point);
     private readonly VisionTemplateEditorModel _model;
     private readonly StackPanel _fields = new();
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(4) };

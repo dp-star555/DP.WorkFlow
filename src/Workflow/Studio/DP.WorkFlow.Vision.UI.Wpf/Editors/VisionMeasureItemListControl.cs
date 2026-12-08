@@ -7,7 +7,7 @@ namespace DP.WorkFlow.Vision.UI.Wpf;
 /// <summary>测量组节点左侧“测量项”页：按类型新增、删除、启用/停用测量项；选中项在右侧画布上编辑，参数在参数页的“测量项”分组里。</summary>
 internal sealed class VisionMeasureItemListControl : DockPanel
 {
-    private readonly VisionFrameEditorPageModel _model;
+    private readonly VisionMeasureGroupExtension _model;
     private readonly DataGrid _grid = new()
     {
         IsReadOnly = true, AutoGenerateColumns = false, CanUserAddRows = false, CanUserDeleteRows = false,
@@ -21,7 +21,7 @@ internal sealed class VisionMeasureItemListControl : DockPanel
     private readonly Button _delete, _toggle;
     private bool _syncing;
 
-    public VisionMeasureItemListControl(VisionFrameEditorPageModel model)
+    public VisionMeasureItemListControl(VisionMeasureGroupExtension model)
     {
         _model = model;
         Column("名称", nameof(VisionMeasureItemRow.Name), .8);

@@ -5,7 +5,7 @@ namespace DP.WorkFlow.Vision.UI.WinForms;
 /// <summary>测量组节点左侧“测量项”页：按类型新增、删除、启用/停用测量项；选中项在右侧画布上编辑，参数在参数页的“测量项”分组里。</summary>
 internal sealed class VisionMeasureItemListControl : UserControl
 {
-    private readonly VisionFrameEditorPageModel _model;
+    private readonly VisionMeasureGroupExtension _model;
     private readonly ModernDataGridView _grid = new()
     {
         Dock = DockStyle.Fill, Theme = DP.WorkFlow.UI.WinForms.WorkflowWinFormsTheme.Modern, ReadOnly = true, AllowUserToAddRows = false, AllowUserToDeleteRows = false,
@@ -16,7 +16,7 @@ internal sealed class VisionMeasureItemListControl : UserControl
     private readonly ModernButton _delete, _toggle;
     private bool _syncing;
 
-    public VisionMeasureItemListControl(VisionFrameEditorPageModel model)
+    public VisionMeasureItemListControl(VisionMeasureGroupExtension model)
     {
         _model = model;
         foreach (var (name, header, weight) in new[] { ("Name", "名称", 80f), ("Kind", "类型", 50f), ("Enabled", "启用", 36f), ("Status", "结果", 110f), ("Id", "标识", 70f) })

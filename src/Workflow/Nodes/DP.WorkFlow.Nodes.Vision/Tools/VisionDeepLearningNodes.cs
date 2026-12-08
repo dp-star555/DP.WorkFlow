@@ -26,28 +26,28 @@ public abstract class DeepVisionNodeModel : AnalyzeVisionFrameNodeModel, IWorkfl
     public string ModelPath { get => Setting("modelPath"); set => SetSetting("modelPath", value); }
     /// <summary>模型 SHA-256（可选）。</summary>
     [JsonIgnore]
-    [WorkflowProperty("模型SHA-256", "可选：填了就在加载时校验，防止现场换错模型。", Category = "模型")]
+    [WorkflowProperty("模型SHA-256", "可选：填了就在加载时校验，防止现场换错模型。", Category = "模型", Advanced = true)]
     public string ModelSha256 { get => Setting("expectedSha256"); set => SetSetting("expectedSha256", value); }
     /// <summary>网络输入宽。</summary>
-    [WorkflowProperty("输入宽", "网络输入宽度（像素），按模型填写。", Category = "预处理")]
+    [WorkflowProperty("输入宽", "网络输入宽度（像素），按模型填写。", Category = "预处理", Advanced = true)]
     public int InputWidth { get; set; } = 224;
     /// <summary>网络输入高。</summary>
-    [WorkflowProperty("输入高", "网络输入高度（像素），按模型填写。", Category = "预处理")]
+    [WorkflowProperty("输入高", "网络输入高度（像素），按模型填写。", Category = "预处理", Advanced = true)]
     public int InputHeight { get; set; } = 224;
     /// <summary>缩放方式。</summary>
-    [WorkflowProperty("缩放方式", "拉伸：直接缩放到输入尺寸；等比填充：保持宽高比，空白填灰（YOLO 系检测/分割模型通常用这个）。", Category = "预处理")]
+    [WorkflowProperty("缩放方式", "拉伸：直接缩放到输入尺寸；等比填充：保持宽高比，空白填灰（YOLO 系检测/分割模型通常用这个）。", Category = "预处理", Advanced = true)]
     public EDeepResize Resize { get; set; } = EDeepResize.Stretch;
     /// <summary>通道顺序。</summary>
-    [WorkflowProperty("通道", "模型训练时的通道顺序；灰度图输入时三通道都取灰度。", Category = "预处理")]
+    [WorkflowProperty("通道", "模型训练时的通道顺序；灰度图输入时三通道都取灰度。", Category = "预处理", Advanced = true)]
     public EDeepChannels Channels { get; set; } = EDeepChannels.Rgb;
     /// <summary>像素比例。</summary>
-    [WorkflowProperty("像素比例", "先乘这个数：0.003921569（1/255）把像素换到 0..1；模型直接吃 0..255 时填 1。", Category = "预处理")]
+    [WorkflowProperty("像素比例", "先乘这个数：0.003921569（1/255）把像素换到 0..1；模型直接吃 0..255 时填 1。", Category = "预处理", Advanced = true)]
     public double PixelScale { get; set; } = 1.0 / 255;
     /// <summary>均值。</summary>
-    [WorkflowProperty("均值", "逗号分隔，每通道一个或全部共用一个（如 0.485,0.456,0.406）；留空为 0。", Category = "预处理")]
+    [WorkflowProperty("均值", "逗号分隔，每通道一个或全部共用一个（如 0.485,0.456,0.406）；留空为 0。", Category = "预处理", Advanced = true)]
     public string Mean { get; set; } = string.Empty;
     /// <summary>标准差。</summary>
-    [WorkflowProperty("标准差", "逗号分隔，每通道一个或全部共用一个（如 0.229,0.224,0.225）；留空为 1。", Category = "预处理")]
+    [WorkflowProperty("标准差", "逗号分隔，每通道一个或全部共用一个（如 0.229,0.224,0.225）；留空为 1。", Category = "预处理", Advanced = true)]
     public string Std { get; set; } = string.Empty;
     /// <summary>类别名。</summary>
     [WorkflowProperty("类别名", "按模型输出顺序，用逗号、分号或换行分隔；缺的类别显示为序号。", Category = "后处理")]

@@ -68,7 +68,7 @@ public sealed class AcquireVisionImageNodeModel : WorkflowNodeModel, IWorkflowNo
     public string FolderPath { get; set; } = string.Empty;
 
     /// <summary>目录筛选的扩展名。</summary>
-    [WorkflowProperty("文件类型", "用分号分隔图像扩展名，例如 .png;.bmp;.jpg。", Category = "文件夹参数")]
+    [WorkflowProperty("文件类型", "用分号分隔图像扩展名，例如 .png;.bmp;.jpg。", Category = "文件夹参数", Advanced = true)]
     [WorkflowPropertyVisibleWhen(nameof(SourceMode), nameof(EWorkflowVisionImageSource.Folder))]
     public string Extensions { get; set; } = ".png;.bmp;.jpg;.jpeg;.tif;.tiff;.pgm;.ppm";
 

@@ -154,6 +154,16 @@ public sealed class VisionCaliperGizmo : IVisionCanvasGizmo
         ? _node.Radius > 0 && Math.Abs(_node.SweepAngle) > 1e-9 && Polyfill.IsFinite(_node.Radius) && Polyfill.IsFinite(_node.SweepAngle)
         : Length >= 1e-9);
 
+    /// <inheritdoc/>
+    public IReadOnlyList<VisionCaliperLayoutChoice> Layouts { get; } = Array.AsReadOnly(new[] { VisionCaliperLayoutChoice.Line, VisionCaliperLayoutChoice.Annulus });
+    /// <inheritdoc/>
+    public VisionCaliperLayoutChoice? Layout => _node.Shape == EVisionCaliperShape.Arc ? VisionCaliperLayoutChoice.Annulus : VisionCaliperLayoutChoice.Line;
+    /// <inheritdoc/>
+    public bool CanSwitchLayout => true;
+    /// <inheritdoc/>
+    public bool SetLayout(EVisionCaliperLayout layout) => layout != EVisionCaliperLayout.Rectangle
+        && SetShape(layout == EVisionCaliperLayout.Annulus ? EVisionCaliperShape.Arc : EVisionCaliperShape.Line);
+
     /// <summary>
     /// 切换卡尺形状并保持在图上的位置：直线转圆弧时得到经过原起点和终点的半圆，圆弧转直线时取圆弧两端为起终点。
     /// </summary>

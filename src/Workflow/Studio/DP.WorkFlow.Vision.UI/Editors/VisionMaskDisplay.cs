@@ -7,8 +7,10 @@ public sealed partial class VisionFrameEditorPageModel
     public bool ShowMask
     {
         get => _showMask;
-        set { _showMask = value; if (Template is not null) Template.ShowMask = value; _lastKey = null; }
+        set { _showMask = value; foreach (var extension in Extensions) extension.OnShowMaskChanged(value); _lastKey = null; }
     }
+    /// <summary>工具栏是否显示“有效掩膜”开关。</summary>
+    public bool ShowsMaskToggle => SupportsMaskPreview || Extensions.Any(e => e.ShowsMaskToggle);
     /// <summary>面积范围与模板制作页面展示掩膜预览开关。</summary>
-    public bool SupportsMaskPreview => IsTemplateEditor || _node is AnalyzeVisionFrameNodeModel { RangeCapability: EWorkflowVisionRange.Region } and not FindVisionShapeNodeModel;
+    public bool SupportsMaskPreview => IsAuthoringCanvas || _node is AnalyzeVisionFrameNodeModel { RangeCapability: EWorkflowVisionRange.Region, HasDedicatedRangeEditor: false };
 }

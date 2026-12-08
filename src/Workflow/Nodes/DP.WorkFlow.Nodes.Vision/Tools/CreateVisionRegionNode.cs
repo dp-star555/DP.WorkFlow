@@ -8,6 +8,8 @@ namespace DP.WorkFlow;
 public sealed class CreateVisionRegionNodeModel : AnalyzeVisionFrameNodeModel
 {
     /// <inheritdoc/>
+    public override bool AlwaysShowsEffectiveMask => true;
+    /// <inheritdoc/>
     public override string NodeType => "Vision.CreateRegion";
     /// <inheritdoc/>
     public override EWorkflowVisionRange RangeCapability => EWorkflowVisionRange.Region;

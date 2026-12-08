@@ -378,6 +378,26 @@ public static class WorkflowDesignerInteraction
         return FormatElapsed(elapsed);
     }
 
+    /// <summary>
+    /// 最近一次成功执行的判定文字：“OK”或“NG”；节点输出没有判定（见 <see cref="WorkflowVerdict"/>）、未执行或正在运行时为空。
+    /// </summary>
+    public static string? GetRuntimeVerdictText(WorkflowDesignerSession session, WorkflowCanvasNode node)
+    {
+        var info = session.GetNodeRuntimeInfo(node.Node.Id);
+        return info is not { ExecutionCount: > 0, State: E_NodeState.Completed, Passed: { } passed } ? null : passed ? "OK" : "NG";
+    }
+
+    /// <summary>判定文字的颜色：OK 绿、NG 红。</summary>
+    public static WorkflowColor VerdictColor(string verdict) => verdict == "OK" ? WorkflowDesignerPalette.VerdictOk : WorkflowDesignerPalette.VerdictNg;
+
+    /// <summary>标题行右侧运行文字：有判定时为“NG  12ms”，判定在前（单独着色）。</summary>
+    public static string? GetRuntimeDetailText(WorkflowDesignerSession session, WorkflowCanvasNode node)
+    {
+        var duration = GetRuntimeDurationText(session, node);
+        var verdict = GetRuntimeVerdictText(session, node);
+        return verdict is null ? duration : duration is null ? verdict : verdict + "  " + duration;
+    }
+
     /// <summary>运行耗时的短文字，统一带单位：1.5s、530ms、9.7ms、&lt;1ms。</summary>
     public static string FormatElapsed(TimeSpan elapsed) => elapsed.TotalSeconds >= 1
         ? elapsed.TotalSeconds.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + "s"

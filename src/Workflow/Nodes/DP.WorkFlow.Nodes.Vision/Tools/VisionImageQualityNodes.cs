@@ -39,13 +39,13 @@ public sealed class CheckVisionImageQualityNodeModel : AnalyzeVisionFrameNodeMod
     [WorkflowProperty("平均灰度上限", "高于它判偏亮；255 表示不判。", Category = "曝光")]
     public double MaximumMean { get; set; } = 255;
     /// <summary>过曝灰度。</summary>
-    [WorkflowProperty("过曝灰度", "灰度不低于它算过曝像素。", Category = "曝光")]
+    [WorkflowProperty("过曝灰度", "灰度不低于它算过曝像素。", Category = "曝光", Advanced = true)]
     public int BrightLevel { get; set; } = 250;
     /// <summary>过曝比例上限。</summary>
     [WorkflowProperty("过曝比例上限(%)", "过曝像素占比超过它判 NG；100 表示不判。", Category = "曝光")]
     public double MaximumBrightPercent { get; set; } = 100;
     /// <summary>欠曝灰度。</summary>
-    [WorkflowProperty("欠曝灰度", "灰度不高于它算欠曝像素。", Category = "曝光")]
+    [WorkflowProperty("欠曝灰度", "灰度不高于它算欠曝像素。", Category = "曝光", Advanced = true)]
     public int DarkLevel { get; set; } = 5;
     /// <summary>欠曝比例上限。</summary>
     [WorkflowProperty("欠曝比例上限(%)", "欠曝像素占比超过它判 NG；100 表示不判。", Category = "曝光")]
@@ -58,7 +58,7 @@ public sealed class CheckVisionImageQualityNodeModel : AnalyzeVisionFrameNodeMod
     [WorkflowPropertyVisibleWhen(nameof(MeasureSharpness), "True")]
     public double MinimumLaplacianVariance { get; set; }
     /// <summary>Tenengrad 下限。</summary>
-    [WorkflowProperty("Tenengrad下限", "低于它判失焦；0 表示不判。", Category = "清晰度")]
+    [WorkflowProperty("Tenengrad下限", "低于它判失焦；0 表示不判。", Category = "清晰度", Advanced = true)]
     [WorkflowPropertyVisibleWhen(nameof(MeasureSharpness), "True")]
     public double MinimumTenengrad { get; set; }
 
