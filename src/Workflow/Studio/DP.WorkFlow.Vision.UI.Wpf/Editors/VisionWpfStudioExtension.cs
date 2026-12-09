@@ -22,5 +22,8 @@ public sealed class VisionWpfStudioExtension : IWorkflowWpfStudioExtension
         extensions.RegisterPageProvider(new VisionFrameEditorPageProvider(FrameSource, FileReader, Templates, NodeRunner))
             .RegisterRenderer(new VisionFrameEditorRenderer())
             .RegisterRenderer(new VisionTemplateAuthoringRenderer());
+        // 三维：点云节点的查看页（高度图节点用上面的图像页显示伪彩图）。点云预览由帧仓一并保存。
+        extensions.RegisterPageProvider(new VisionPointCloudPageProvider(FrameSource as IWorkflowPointCloudPreviewSource))
+            .RegisterRenderer(new VisionPointCloudRenderer());
     }
 }

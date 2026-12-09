@@ -45,7 +45,7 @@ public sealed class WorkflowVisionPreview : IDisposable
 /// 有界运行帧仓和最新预览源。作为 <see cref="IWorkflowRunResourceOwner"/> 在根运行开始时释放上一轮仓内租约，使结果查看窗口结束后自然回收；准备阶段只校验，不清空。UI已Retain的快照不受影响。
 /// 经 <see cref="StageOutput"/> 登记的输出帧在同一节点的新输出取代它时提前释放仓内租约，环形流程因此不会随循环次数累积帧。
 /// </summary>
-public sealed class WorkflowVisionFrameScope : IWorkflowVisionFrameScope, IWorkflowVisionPreviewSource, IWorkflowNodeOutputProjectionSink, IWorkflowRunPreparationService, IWorkflowRunResourceOwner, IDisposable
+public sealed partial class WorkflowVisionFrameScope : IWorkflowVisionFrameScope, IWorkflowVisionPreviewSource, IWorkflowNodeOutputProjectionSink, IWorkflowRunPreparationService, IWorkflowRunResourceOwner, IDisposable
 {
     private readonly object _gate = new();
     private readonly List<ImageFrame> _frames = new();
@@ -103,6 +103,15 @@ public sealed class WorkflowVisionFrameScope : IWorkflowVisionFrameScope, IWorkf
     public static IWorkflowNodeOutputProjection? StageOutput(IWorkflowNodeExecutionContext context, ImageFrame output) =>
         Stage(context, output, null, ownsFrame: true);
 
+    /// <summary>
+    /// 登记随节点输出一起产生的新帧及其同帧事实（例如高度图的伪彩显示图）：提交后发布预览，输出被取代后释放仓内租约。
+    /// <paramref name="output"/> 必须是本节点经 <see cref="Retain"/> 取得的租约。
+    /// </summary>
+    /// <param name="context">节点执行上下文。</param><param name="output">仓内帧租约。</param><param name="facts">同帧事实。</param>
+    /// <returns>投影；宿主没有注册帧作用域时为空。</returns>
+    public static IWorkflowNodeOutputProjection? StageOutputWithFacts(IWorkflowNodeExecutionContext context, ImageFrame output, object facts) =>
+        Stage(context, output, facts ?? throw new ArgumentNullException(nameof(facts)), ownsFrame: true);
+
     private static IWorkflowNodeOutputProjection? Stage(IWorkflowNodeExecutionContext context, ImageFrame frame, object? facts, bool ownsFrame)
     {
         // 以新帧为输出的节点（预处理、几何变换、图像运算）没有事实；其余分析节点必须有。
@@ -159,6 +168,7 @@ public sealed class WorkflowVisionFrameScope : IWorkflowVisionFrameScope, IWorkf
             if (_disposed) return;
             foreach (var pair in _previews.Where(item => item.Value.ExecutionSequence >= executionSequence).ToArray())
                 if (_previews.Remove(pair.Key, out var removed)) removed.Dispose();
+            InvalidatePointCloudsFrom(executionSequence);
         }
     }
 
@@ -220,6 +230,7 @@ public sealed class WorkflowVisionFrameScope : IWorkflowVisionFrameScope, IWorkf
         foreach (var frame in _frames) frame.Dispose();
         foreach (var preview in _previews.Values) preview.Dispose();
         _frames.Clear(); _previews.Clear(); _bytes = 0;
+        _pointClouds.Clear();
     }
 
     /// <summary>
