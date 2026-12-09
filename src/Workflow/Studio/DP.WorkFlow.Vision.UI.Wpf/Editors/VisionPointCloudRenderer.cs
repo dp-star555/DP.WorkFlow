@@ -34,6 +34,7 @@ internal sealed class VisionPointCloudControl : DockPanel, IDisposable
     private readonly ComboBox _pointSize = new() { MinWidth = 70, Height = 30, Margin = new Thickness(2), VerticalContentAlignment = VerticalAlignment.Center, ToolTip = "点大小（像素）" };
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private bool _disposed;
+    private WorkflowPointCloudScene? _appliedScene;
 
     internal VisionPointCloudControl(VisionPointCloudPageModel model)
     {
@@ -91,6 +92,16 @@ internal sealed class VisionPointCloudControl : DockPanel, IDisposable
         var scene = _model.Scene;
         _view.Cloud = scene?.Cloud.Cloud;
         _view.Overlays = scene?.Overlays ?? Array.Empty<PointCloudOverlay>();
+        // 节点建议的着色（例如聚类、匹配结果按 RGB 区分）只在换了场景时套用一次，之后用户可以自己切换。
+        if (!ReferenceEquals(scene, _appliedScene))
+        {
+            _appliedScene = scene;
+            if (scene?.Coloring is EPointCloudColoring suggested)
+            {
+                int index = Array.FindIndex(Colorings, c => c.Coloring == suggested);
+                if (index >= 0 && index != _coloring.SelectedIndex) _coloring.SelectedIndex = index;
+            }
+        }
         ApplyOptions();
         _status.Text = _model.Status;
         _hover.Text = "";

@@ -20,9 +20,28 @@ public interface IWorkflowVisionAlgorithmFolderSource : IWorkflowVisionFolderSou
     Task<IImageSource> NextAsync(string nodeId, Func<string, CancellationToken, Task<IImageSource>> read, CancellationToken token);
 }
 
+/// <summary>按文件夹顺序读取的通用文件序列（点云、高度图等非图像文件）；与图像文件夹共用冻结清单与游标规则。</summary>
+public interface IWorkflowFileSequenceSource
+{
+    /// <summary>读取节点序列的下一个文件，只有 <paramref name="read"/> 成功后推进游标；取消时释放已读到的可释放结果。</summary>
+    Task<T> NextFileAsync<T>(string nodeId, Func<string, CancellationToken, Task<T>> read, CancellationToken token);
+}
+
+/// <summary>文件序列参数。</summary>
+/// <param name="FolderPath">文件夹。</param><param name="Extensions">分号分隔的扩展名。</param>
+/// <param name="Loop">末尾回到第一个。</param><param name="RestartEachRun">每次根运行从头读。</param>
+public sealed record WorkflowFileSequenceSpec(string FolderPath, string Extensions, bool Loop, bool RestartEachRun);
+
+/// <summary>按文件夹顺序读取文件的节点；运行准备时由 <see cref="WorkflowVisionAcquisitionSession"/> 冻结清单。</summary>
+public interface IWorkflowFileSequenceNode
+{
+    /// <summary>当前配置为文件夹读取时的参数；读单个文件时为 null。</summary>
+    WorkflowFileSequenceSpec? FileSequence { get; }
+}
+
 /// <summary>在运行准备时冻结目录清单；各节点独立游标并串行推进。准备阶段只校验并产出候选清单，由 <see cref="IWorkflowRunResourceOwner.ReleasePreviousRunAsync"/> 启用。</summary>
 public sealed class WorkflowVisionAcquisitionSession(IImageFileReader reader, IWorkflowRunPreparationService? next = null)
-    : IWorkflowVisionAlgorithmFolderSource, IWorkflowRunPreparationService, IWorkflowRunResourceOwner
+    : IWorkflowVisionAlgorithmFolderSource, IWorkflowFileSequenceSource, IWorkflowRunPreparationService, IWorkflowRunResourceOwner
 {
     private readonly IImageFileReader _reader = reader ?? throw new ArgumentNullException(nameof(reader));
     private Dictionary<string, Sequence> _sequences = new(StringComparer.Ordinal);
@@ -43,6 +62,7 @@ public sealed class WorkflowVisionAcquisitionSession(IImageFileReader reader, IW
             {
                 AcquireVisionImageNodeModel { SourceMode: EWorkflowVisionImageSource.Folder } input =>
                     (input.FolderPath, input.Extensions, input.Loop, Restart: input.RestartFolderEachRun),
+                IWorkflowFileSequenceNode { FileSequence: { } spec } => (spec.FolderPath, spec.Extensions, spec.Loop, Restart: spec.RestartEachRun),
                 _ => default
             };
             if (folder.FolderPath is null) continue;
@@ -53,7 +73,7 @@ public sealed class WorkflowVisionAcquisitionSession(IImageFileReader reader, IW
             var filter = string.Join(";", extensions.OrderBy(extension => extension, StringComparer.OrdinalIgnoreCase));
             var files = Directory.EnumerateFiles(path, "*", SearchOption.TopDirectoryOnly)
                 .Where(f => extensions.Contains(Path.GetExtension(f))).OrderBy(f => f, StringComparer.Ordinal).ToArray();
-            if (files.Length == 0) throw new InvalidOperationException($"图像文件夹没有匹配文件：{folder.FolderPath}");
+            if (files.Length == 0) throw new InvalidOperationException($"文件夹没有匹配文件：{folder.FolderPath}");
             var sequence = !folder.Restart && _sequences.TryGetValue(node.Id, out var previous)
                 && previous.Loop == folder.Loop && StringComparer.OrdinalIgnoreCase.Equals(previous.FolderPath, path)
                 && StringComparer.OrdinalIgnoreCase.Equals(previous.Filter, filter) && previous.Files.SequenceEqual(files, StringComparer.Ordinal)
@@ -87,18 +107,21 @@ public sealed class WorkflowVisionAcquisitionSession(IImageFileReader reader, IW
     public Task<IImageSource> NextAsync(string nodeId, CancellationToken token) => NextAsync(nodeId, _reader.ReadAsync, token);
 
     /// <inheritdoc/>
-    public async Task<IImageSource> NextAsync(string nodeId, Func<string, CancellationToken, Task<IImageSource>> read, CancellationToken token)
+    public Task<IImageSource> NextAsync(string nodeId, Func<string, CancellationToken, Task<IImageSource>> read, CancellationToken token) => NextFileAsync(nodeId, read, token);
+
+    /// <inheritdoc/>
+    public async Task<T> NextFileAsync<T>(string nodeId, Func<string, CancellationToken, Task<T>> read, CancellationToken token)
     {
         Guard.NotNull(read);
         if (!_sequences.TryGetValue(nodeId, out var sequence)) throw new InvalidOperationException("文件夹节点尚未进行运行准备。");
         await sequence.Gate.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            if (sequence.Index >= sequence.Files.Length) throw new InvalidOperationException("图像文件序列已经结束。");
+            if (sequence.Index >= sequence.Files.Length) throw new InvalidOperationException("文件序列已经结束。");
             var image = await read(sequence.Files[sequence.Index], token).ConfigureAwait(false);
             if (token.IsCancellationRequested)
             {
-                image.Dispose();
+                (image as IDisposable)?.Dispose();
                 token.ThrowIfCancellationRequested();
             }
             sequence.Index++;

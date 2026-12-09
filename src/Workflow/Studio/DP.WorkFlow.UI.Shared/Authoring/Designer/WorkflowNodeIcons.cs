@@ -183,6 +183,7 @@ public static class WorkflowNodeIcons
         ("5.Vision/4.定位", "target"), ("5.Vision/5.测量", "ruler"), ("5.Vision/6.几何", "geometry"),
         ("5.Vision/7.检测", "inspect"), ("5.Vision/8.识别", "text"), ("5.Vision/9.标定", "calibration"),
         ("6.Vision3D/1.数据", "cube"), ("6.Vision3D/2.处理", "sliders"), ("6.Vision3D/3.测量", "height"),
+        ("6.Vision3D/4.定位", "target"), ("6.Vision3D/5.手眼", "robot"),
         ("业务检测", "tag")
     };
 }
