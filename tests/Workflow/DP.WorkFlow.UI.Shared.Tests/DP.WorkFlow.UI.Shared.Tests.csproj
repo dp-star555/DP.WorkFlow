@@ -22,4 +22,8 @@
     <ProjectReference Include="..\..\..\src\Workflow\Studio\DP.WorkFlow.Vision.UI\DP.WorkFlow.Vision.UI.csproj" />
     <ProjectReference Include="..\..\..\..\DP.Vision\src\DP.Vision.Algorithms.Managed\DP.Vision.Algorithms.Managed.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- 测试台的三维示例数据与预置流程：保证节点改动后示例仍能跑通。 -->
+    <Compile Include="..\..\..\samples\VisionData\WorkflowVision3DDemo.cs" Link="WorkflowVision3DDemo.cs" />
+  </ItemGroup>
 </Project>

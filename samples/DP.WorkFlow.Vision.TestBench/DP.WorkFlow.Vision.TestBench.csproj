@@ -1,0 +1,57 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    视觉算子测试台：WPF 流程编辑器 + 全部视觉节点（二维、三维、条码、OCR、几何），算法用 OpenCV 与托管实现；
+    不带相机、标签检测和厂商采集插件。装了 HALCON（设置了 HALCONROOT）时，HALCON 算子插件也一起投放。
+    三维示例数据启动时由代码生成，不入库。
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>DP.WorkFlow.Samples.TestBench</RootNamespace>
+    <AssemblyName>DP.WorkFlow.Vision.TestBench</AssemblyName>
+    <HalconAlgorithmRoot>$(MSBuildThisFileDirectory)..\..\..\DP.Vision\src\DP.Vision.Halcon.Algorithms\</HalconAlgorithmRoot>
+    <HalconDotNetPath Condition="'$(HalconDotNetPath)' == '' and '$(HALCONROOT)' != ''">$(HALCONROOT)\bin\dotnet35\halcondotnet.dll</HalconDotNetPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Workflow\Kernel\DP.WorkFlow.Abstractions\DP.WorkFlow.Abstractions.csproj" />
+    <ProjectReference Include="..\..\src\Workflow\Kernel\DP.WorkFlow.Core\DP.WorkFlow.Core.csproj" />
+    <ProjectReference Include="..\..\src\Workflow\Kernel\DP.WorkFlow.Runtime\DP.WorkFlow.Runtime.csproj" />
+    <ProjectReference Include="..\..\src\Workflow\Nodes\DP.WorkFlow.Nodes.Standard\DP.WorkFlow.Nodes.Standard.csproj" />
+    <ProjectReference Include="..\..\src\Workflow\Nodes\DP.WorkFlow.Nodes.Composite\DP.WorkFlow.Nodes.Composite.csproj" />
+    <ProjectReference Include="..\..\src\Workflow\Nodes\DP.WorkFlow.Nodes.Vision\DP.WorkFlow.Nodes.Vision.csproj" />
+    <ProjectReference Include="..\..\src\Workflow\Persistence\DP.WorkFlow.Persistence.Json\DP.WorkFlow.Persistence.Json.csproj" />
+    <ProjectReference Include="..\..\src\Workflow\Studio\DP.WorkFlow.UI.Shared\DP.WorkFlow.UI.Shared.csproj" />
+    <ProjectReference Include="..\..\src\Workflow\Studio\DP.WorkFlow.UI.Wpf\DP.WorkFlow.UI.Wpf.csproj" />
+    <ProjectReference Include="..\..\src\Workflow\Studio\DP.WorkFlow.Vision.UI\DP.WorkFlow.Vision.UI.csproj" />
+    <ProjectReference Include="..\..\src\Workflow\Studio\DP.WorkFlow.Vision.UI.Wpf\DP.WorkFlow.Vision.UI.Wpf.csproj" />
+    <!-- 算法（OpenCV、托管含三维/手眼、OCR）和条码/几何/OCR 节点都从 plugins 目录加载，宿主不编译引用具体实现。 -->
+    <ProjectReference Include="..\..\..\DP.Vision\src\DP.Vision.OpenCv\DP.Vision.OpenCv.csproj" ReferenceOutputAssembly="false" Private="false" SkipGetTargetFrameworkProperties="true" UndefineProperties="TargetFramework;RuntimeIdentifier" SetConfiguration="Configuration=$(Configuration)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\VisionData\WorkflowImageDemo.cs" Link="Demos\WorkflowImageDemo.cs" />
+    <Compile Include="..\VisionData\WorkflowVision3DDemo.cs" Link="Demos\WorkflowVision3DDemo.cs" />
+    <Content Include="..\VisionData\demo.pgm" Link="VisionData\demo.pgm" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- 可选：装了 HALCON 时构建并投放 HALCON 算子插件（halcondotnet 随包，契约程序集不进包）。 -->
+  <ItemGroup Condition="Exists('$(HalconDotNetPath)')">
+    <ProjectReference Include="$(HalconAlgorithmRoot)DP.Vision.Halcon.Algorithms.csproj" ReferenceOutputAssembly="false" Private="false" />
+  </ItemGroup>
+  <Target Name="StageHalconAlgorithmPlugin" AfterTargets="Build" Condition="Exists('$(HalconDotNetPath)')">
+    <ItemGroup>
+      <HalconAlgorithmPayload Include="$(HalconAlgorithmRoot)bin\$(Configuration)\$(TargetFramework)\*.dll"
+                              Exclude="$(HalconAlgorithmRoot)bin\$(Configuration)\$(TargetFramework)\DP.Vision.dll;$(HalconAlgorithmRoot)bin\$(Configuration)\$(TargetFramework)\DP.Vision.Algorithms.dll" />
+      <HalconAlgorithmPayload Include="$(HalconAlgorithmRoot)bin\$(Configuration)\$(TargetFramework)\DP.Vision.Halcon.Algorithms.deps.json" Condition="Exists('$(HalconAlgorithmRoot)bin\$(Configuration)\$(TargetFramework)\DP.Vision.Halcon.Algorithms.deps.json')" />
+    </ItemGroup>
+    <Copy SourceFiles="@(HalconAlgorithmPayload)" DestinationFolder="$(OutDir)plugins\dp.vision.halcon-algorithms" SkipUnchangedFiles="true" />
+  </Target>
+
+  <Import Project="..\VisionData\AlgorithmPlugins.targets" />
+
+</Project>

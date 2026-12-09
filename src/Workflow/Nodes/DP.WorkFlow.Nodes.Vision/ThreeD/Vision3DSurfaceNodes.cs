@@ -416,7 +416,7 @@ public sealed class MeasureVisionGapFlushNodeHandler : WorkflowSideEffectFreeNod
             start = Map(start); end = Map(end); band *= coordinates.SimilarityScale;
         }
         var profileOptions = new HeightProfileOptions { Step = node.Step, BandWidth = Math.Max(1, (int)Math.Round(band)) };
-        var profile = WorkflowVisionAlgorithmInvocation.Invoke(context, node.ProfileAlgorithm, "managed.3d-profile",
+        var profile = WorkflowVisionAlgorithmInvocation.Invoke(context, "profile", node.ProfileAlgorithm, "managed.3d-profile",
             (IHeightProfiler algorithm) => algorithm.Extract(map.HeightMap, start, end, profileOptions, cancellationToken), cancellationToken)
             ?? throw new InvalidOperationException("截面轮廓返回空结果。");
         var measured = WorkflowVisionAlgorithmInvocation.Invoke(context, node.Algorithm, "managed.3d-gap-flush",
