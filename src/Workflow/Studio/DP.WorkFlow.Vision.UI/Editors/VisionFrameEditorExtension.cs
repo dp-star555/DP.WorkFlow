@@ -101,7 +101,7 @@ public static class VisionFrameEditorExtensions
     [
         page => page.IsAuthoringCanvas || page.Node is not MeasureVisionGroupNodeModel ? null : new VisionMeasureGroupExtension(page),
         page => page.TemplateEditingEnabled && page.Node is IWorkflowVisionTemplateNode ? new VisionTemplateExtension(page) : null,
-        page => page.IsAuthoringCanvas || page.Node is not MeasureVisionProfileNodeModel ? null : new VisionProfileExtension(page),
+        page => page.IsAuthoringCanvas || page.Node is not IWorkflowHeightProfileNode ? null : new VisionProfileExtension(page),
     ];
 
     /// <summary>注册工厂；对不适用的页面返回空。</summary>

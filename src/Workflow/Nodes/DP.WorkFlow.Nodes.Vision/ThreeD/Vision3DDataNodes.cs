@@ -79,7 +79,7 @@ public sealed class ReadVisionHeightMapNodeModel : WorkflowHeightMapProducerNode
     /// <summary>文件夹。</summary>
     [WorkflowProperty("文件夹", "按文件名排序，每执行一次节点读取下一个高度图；清单变化时从头读取。", Category = "输入")]
     [WorkflowPropertyVisibleWhen(nameof(SourceMode), nameof(EWorkflow3DFileSource.Folder))]
-    [WorkflowPropertyEditor(WorkflowPropertyEditorKeys.FolderPath)]
+    [WorkflowPropertyEditor(WorkflowPropertyEditorKeys.FolderPath, DialogTitle = "选择深度图文件夹")]
     public string FolderPath { get; set; } = string.Empty;
     /// <summary>文件类型。</summary>
     [WorkflowProperty("文件类型", "用分号分隔扩展名。", Category = "输入", Advanced = true)]
@@ -99,7 +99,7 @@ public sealed class ReadVisionHeightMapNodeModel : WorkflowHeightMapProducerNode
     /// <summary>文件路径。</summary>
     [WorkflowProperty("文件路径", "深度图 TIFF（.tif/.tiff）的完整路径。", Category = "输入")]
     [WorkflowPropertyVisibleWhen(nameof(SourceMode), nameof(EWorkflow3DFileSource.File))]
-    [WorkflowPropertyEditor(WorkflowPropertyEditorKeys.FilePath)]
+    [WorkflowPropertyEditor(WorkflowPropertyEditorKeys.FilePath, Filter = "深度图|*.tif;*.tiff|所有文件|*.*", DialogTitle = "选择深度图", CheckExists = true)]
     public string FilePath { get; set; } = string.Empty;
     /// <summary>路径绑定。</summary>
     [WorkflowProperty("路径绑定", "可选：绑定上游输出的路径，非空时代替文件路径。", Category = "输入")]
@@ -290,7 +290,7 @@ public sealed class ReadVisionPointCloudNodeModel : WorkflowNodeModel, IWorkflow
     /// <summary>文件夹。</summary>
     [WorkflowProperty("文件夹", "按文件名排序，每执行一次节点读取下一个点云；清单变化时从头读取。", Category = "输入")]
     [WorkflowPropertyVisibleWhen(nameof(SourceMode), nameof(EWorkflow3DFileSource.Folder))]
-    [WorkflowPropertyEditor(WorkflowPropertyEditorKeys.FolderPath)]
+    [WorkflowPropertyEditor(WorkflowPropertyEditorKeys.FolderPath, DialogTitle = "选择点云文件夹")]
     public string FolderPath { get; set; } = string.Empty;
     /// <summary>文件类型。</summary>
     [WorkflowProperty("文件类型", "用分号分隔扩展名。", Category = "输入", Advanced = true)]
@@ -310,7 +310,7 @@ public sealed class ReadVisionPointCloudNodeModel : WorkflowNodeModel, IWorkflow
     /// <summary>文件路径。</summary>
     [WorkflowProperty("文件路径", "点云文件完整路径（.ply/.pcd/.xyz/.txt/.csv/.asc/.pts）。", Category = "输入")]
     [WorkflowPropertyVisibleWhen(nameof(SourceMode), nameof(EWorkflow3DFileSource.File))]
-    [WorkflowPropertyEditor(WorkflowPropertyEditorKeys.FilePath)]
+    [WorkflowPropertyEditor(WorkflowPropertyEditorKeys.FilePath, Filter = "点云文件|*.ply;*.pcd;*.xyz;*.txt;*.csv;*.asc;*.pts|所有文件|*.*", DialogTitle = "选择点云文件", CheckExists = true)]
     public string FilePath { get; set; } = string.Empty;
     /// <summary>路径绑定。</summary>
     [WorkflowProperty("路径绑定", "可选：绑定上游输出的路径，非空时代替文件路径。", Category = "输入")]

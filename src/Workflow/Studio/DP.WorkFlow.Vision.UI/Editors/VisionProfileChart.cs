@@ -66,6 +66,10 @@ public sealed class VisionProfileChart
     public static VisionProfileChart Build(IReadOnlyList<WorkflowProfilePoint> points, double width, double height, string unit) =>
         new(points ?? throw new ArgumentNullException(nameof(points)), width, height, unit);
 
+    /// <summary>“距离—高度”坐标在屏幕上的位置（不裁剪）。</summary>
+    /// <param name="distance">沿截面距离。</param><param name="height">高度。</param>
+    public PointD Map(double distance, double height) => new(X(distance), Y(height));
+
     /// <summary>采样点在屏幕上的位置；无效采样为空。</summary>
     /// <param name="index">采样序号。</param>
     public PointD? Locate(int index)
@@ -155,7 +159,7 @@ public sealed class VisionProfileChart
     }
 }
 
-/// <summary>截面轮廓节点的图像页专用部分：左侧“截面曲线”分页；悬停曲线时在图上标出对应位置。</summary>
+/// <summary>带截面曲线的节点（截面轮廓、间隙面差）的图像页专用部分：左侧“截面曲线”分页；悬停曲线时在图上标出对应位置。</summary>
 public sealed class VisionProfileExtension : VisionFrameEditorExtension
 {
     private int? _hover;
@@ -166,7 +170,7 @@ public sealed class VisionProfileExtension : VisionFrameEditorExtension
     public VisionProfileExtension(VisionFrameEditorPageModel page) : base(page) { }
 
     /// <summary>最近一次运行的截面（本窗口运行优先）；没有时为空。</summary>
-    public WorkflowHeightProfile? Profile => Page.LatestFacts() as WorkflowHeightProfile;
+    public IWorkflowHeightProfileFact? Profile => Page.LatestFacts() as IWorkflowHeightProfileFact;
 
     /// <summary>运行结果变化。处理器可能在页面锁内被调用，界面应异步刷新。</summary>
     public event EventHandler? ProfileChanged;

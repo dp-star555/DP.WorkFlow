@@ -120,6 +120,19 @@ public sealed class Vision3DLocateNodeTests : IDisposable
         Assert.Equal(1, result.Gap, 1);
         Assert.Equal(.2, result.Flush, 3);
         Assert.True(result.Passed, result.Summary);
+
+        // “截面曲线”页：节点声明有截面，结果给出采样、两条表面拟合线和两条边缘标记（间距即间隙）。
+        Assert.IsAssignableFrom<IWorkflowHeightProfileNode>(node);
+        var profile = Assert.IsAssignableFrom<IWorkflowHeightProfileFact>(result);
+        Assert.True(profile.Points.Count > 100);
+        Assert.Equal(2, profile.Guides.Count);
+        Assert.Equal(1, profile.Guides[0].FromHeight, 3);
+        Assert.Equal(1.2, profile.Guides[1].ToHeight, 3);
+        Assert.Equal(profile.Guides[0].ToDistance, profile.Guides[1].FromDistance, 9);
+        Assert.Equal(2, profile.Markers.Count);
+        Assert.Equal(result.Gap, profile.Markers[1].Distance - profile.Markers[0].Distance, 9);
+        // 采样只给曲线页用，不作为输出成员（否则结果表格会改成显示采样）。
+        Assert.Null(typeof(WorkflowGapFlush).GetProperty("Points"));
     }
 
     private static VisionPointCloud Spheres(params (double X, double Y, double Z, double R)[] spheres)
@@ -256,6 +269,50 @@ public sealed class Vision3DLocateNodeTests : IDisposable
         Assert.Contains("抓取偏移：机器人位姿需要 6 个数（x y z a b c），现有 2 个：1 2", new VisionPoseToRobotNodeModel { Pose = Bound<Pose3D>("a"), CalibrationPath = output, GraspOffset = "1 2" }.ValidateConfiguration());
         File.WriteAllLines(samples, new[] { "1 2 3" });
         await Assert.ThrowsAsync<FormatException>(() => Run<WorkflowHandEyeCalibration>(calibrate, new CalibrateVisionHandEyeNodeHandler()));
+    }
+
+    [Fact]
+    public async Task HandEye_PointCloudPageMarksTheBadSample()
+    {
+        var x = Pose3D.FromEuler(30, -15, 120, 2, -3, 91); var z = Pose3D.FromEuler(520, 20, -150, 0, 1, 15);
+        var random = new Random(5); var lines = new List<string>();
+        for (int i = 0; i < 12; i++)
+        {
+            var robot = Pose3D.FromEuler(500 + (random.NextDouble() - .5) * 300, (random.NextDouble() - .5) * 300, 400, 180 + (random.NextDouble() - .5) * 50, (random.NextDouble() - .5) * 50, (random.NextDouble() - .5) * 90);
+            var camera = x.Inverse() * robot.Inverse() * z;
+            if (i == 5) camera = Pose3D.FromTranslation(15, 0, 0) * camera; // 第 6 组录错。
+            lines.Add(WorkflowRobotPoseText.Format(robot, EEulerOrder.FixedXYZ, 9) + " " + WorkflowRobotPoseText.Format(camera, EEulerOrder.FixedXYZ, 9));
+        }
+        var samples = Path.Combine(_folder, "bad.txt"); File.WriteAllLines(samples, lines);
+        var calibrate = new CalibrateVisionHandEyeNodeModel { Id = "he", SamplesPath = samples, MaxTranslationRms = 0, MaxRotationRms = 0 };
+        Assert.IsAssignableFrom<IWorkflowPointCloudProducerNode>(calibrate);
+        var cal = await Run<WorkflowHandEyeCalibration>(calibrate, new CalibrateVisionHandEyeNodeHandler());
+        Assert.StartsWith("第 6 组", cal.WorstSamples);
+
+        var scene = _scope.CapturePointCloud("he")!.Scene;
+        Assert.Equal(EPointCloudColoring.Rgb, scene.Coloring);
+        Assert.Equal(24, scene.Cloud.Cloud.Count);
+        int Color(int i) { var (r, g, b) = scene.Cloud.Cloud.GetColor(i); return (r << 16) | (g << 8) | b; }
+        // 前 12 个是工具位置，后 12 个是各组算出的标定物位置：只有第 6 组标红。
+        Assert.Equal(new[] { 5 }, Enumerable.Range(0, 12).Where(i => Color(12 + i) == 0xFF4040).ToArray());
+        Assert.Contains(scene.Overlays, o => o.Name == "第 6 组误差");
+        Assert.Contains(scene.Overlays, o => o.Name == "基座X");
+        Assert.Contains("红 1 组", scene.Caption);
+    }
+
+    [Fact]
+    public void FileEditors_DeclareFiltersAndExistenceChecks()
+    {
+        WorkflowPropertyEditorAttribute Editor<T>(string property) =>
+            typeof(T).GetProperty(property)!.GetCustomAttributes(typeof(WorkflowPropertyEditorAttribute), true).Cast<WorkflowPropertyEditorAttribute>().Single();
+        Assert.Contains("*.ply", Editor<ReadVisionPointCloudNodeModel>(nameof(ReadVisionPointCloudNodeModel.FilePath)).Filter);
+        Assert.Contains("*.tif", Editor<ReadVisionHeightMapNodeModel>(nameof(ReadVisionHeightMapNodeModel.FilePath)).Filter);
+        Assert.Contains("*.pcd", Editor<MatchVisionSurfaceNodeModel>(nameof(MatchVisionSurfaceNodeModel.ModelPath)).Filter);
+        Assert.True(Editor<ReadVisionPointCloudNodeModel>(nameof(ReadVisionPointCloudNodeModel.FilePath)).CheckExists);
+        Assert.True(Editor<CalibrateVisionHandEyeNodeModel>(nameof(CalibrateVisionHandEyeNodeModel.SamplesPath)).CheckExists);
+        Assert.True(Editor<VisionPoseToRobotNodeModel>(nameof(VisionPoseToRobotNodeModel.CalibrationPath)).CheckExists);
+        // 保存位置可以是还不存在的新文件。
+        Assert.False(Editor<CalibrateVisionHandEyeNodeModel>(nameof(CalibrateVisionHandEyeNodeModel.OutputPath)).CheckExists);
     }
 
     [Fact]
