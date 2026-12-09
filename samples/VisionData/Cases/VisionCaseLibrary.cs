@@ -1,3 +1,4 @@
+using System.IO;
 namespace DP.WorkFlow.Samples.Cases;
 
 /// <summary>全部验证案例，按组排列。</summary>

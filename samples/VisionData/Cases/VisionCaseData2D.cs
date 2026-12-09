@@ -1,3 +1,4 @@
+using System.IO;
 namespace DP.WorkFlow.Samples.Cases;
 
 /// <summary>二维案例的已知真值（生成图像时用的参数），检查项拿它比对。</summary>

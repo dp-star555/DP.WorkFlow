@@ -1,3 +1,4 @@
+using System.IO;
 using System.Collections;
 using System.Diagnostics;
 using System.Globalization;
@@ -52,7 +53,7 @@ public sealed class VisionCaseEnvironment
 {
     /// <summary>创建。</summary>
     /// <param name="nodes">节点目录（已注册全部视觉节点）。</param><param name="handlers">处理器目录。</param>
-    /// <param name="algorithms">算法目录。</param><param name="createServices">每次批量验证新建一套运行服务（帧仓、算法绑定等），返回服务和释放器。</param>
+    /// <param name="algorithms">算法目录。</param><param name="runtime">算法运行时。</param><param name="createServices">每次批量验证新建一套运行服务（帧仓、算法绑定等），返回服务和释放器。</param>
     /// <param name="dataRoot">案例数据目录。</param>
     public VisionCaseEnvironment(WorkflowNodeCatalog nodes, WorkflowNodeHandlerCatalog handlers, VisionAlgorithmCatalog algorithms,
         VisionAlgorithmRuntime runtime, Func<(IServiceProvider Services, IDisposable Lifetime)> createServices, string dataRoot)

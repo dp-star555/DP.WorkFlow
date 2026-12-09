@@ -1,3 +1,4 @@
+using System.IO;
 using DP.Vision;
 using DP.Vision.Algorithms;
 using static DP.WorkFlow.Samples.Cases.VisionCaseBuilder;

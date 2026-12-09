@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows;
 using DP.Plugins;
 using DP.Vision.Algorithms;
+using DP.WorkFlow.Samples.Cases;
 using DP.WorkFlow.UI;
 using DP.WorkFlow.Vision.UI;
 using DP.WorkFlow.Vision.UI.Wpf;
@@ -9,8 +10,8 @@ using DP.WorkFlow.Vision.UI.Wpf;
 namespace DP.WorkFlow.Samples.TestBench;
 
 /// <summary>
-/// 测试台宿主：与现场宿主同一套装配（插件目录、算法绑定、帧仓、节点窗口扩展），只是不接相机。
-/// 左侧是示例与“用自己的数据”入口，右侧是完整的流程编辑器。
+/// 视觉验证平台：与现场宿主同一套装配（插件目录、算法绑定、帧仓、节点窗口扩展），只是不接相机。
+/// 左侧是案例清单（勾选运行、解析、检查结果、节点覆盖）和“用自己的数据”入口，右侧是完整的流程编辑器。
 /// </summary>
 public partial class MainWindow : Window
 {
@@ -58,9 +59,9 @@ public partial class MainWindow : Window
         _workspace.DocumentChanged += (_, _) => _algorithmDiagnostics.Invalidate();
 
         var dataRoot = TestBenchData.Prepare(startupProblems);
-        var demos = TestBenchDemos.Create(dataRoot);
-        _workspace.New(demos[0].Title);
-        demos[0].Populate(_workspace.Navigator!.RootSession);
+        var cases = VisionCaseLibrary.All;
+        _workspace.New(cases[0].FlowName);
+        cases[0].Populate(new VisionCaseBuilder(_workspace.Navigator!.RootSession, dataRoot));
 
         Studio.Workspace = _workspace;
         Studio.Diagnostics.Provider = _algorithmDiagnostics;
@@ -94,12 +95,28 @@ public partial class MainWindow : Window
         Studio.ConfirmDiscardChanges = ConfirmDiscard;
         Studio.InteractionError += OnInteractionError;
 
-        var panel = new TestBenchPanel(demos, dataRoot, algorithmCatalog, startupProblems);
-        panel.OpenRequested += (_, populate) =>
+        // 批量验证每次新建自己的帧仓和算法绑定，与编辑器里正在打开的流程互不影响；算法运行时共用（已加载的模型不重复加载）。
+        var environment = VisionCaseHosting.Create(catalog, handlers, algorithmCatalog, _algorithmRuntime, dataRoot, Resources);
+        var panel = new CaseBenchPanel(environment, cases, startupProblems);
+        panel.OpenCaseRequested += async item =>
         {
             if (_workspace.IsDirty && !ConfirmDiscard()) return;
-            _workspace.New(populate.Title);
-            populate.Populate(_workspace.Navigator!.RootSession);
+            try
+            {
+                if (item.Prepare is { } prepare) await Task.Run(() => prepare(environment, CancellationToken.None));
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "案例准备失败：" + ex.Message, "打开案例", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+            _workspace.New(item.FlowName);
+            item.Populate(new VisionCaseBuilder(_workspace.Navigator!.RootSession, dataRoot));
+        };
+        panel.OpenDemoRequested += (_, demo) =>
+        {
+            if (_workspace.IsDirty && !ConfirmDiscard()) return;
+            _workspace.New(demo.Title);
+            demo.Populate(_workspace.Navigator!.RootSession);
         };
         Side.Child = panel;
         Closing += OnClosing;

@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    视觉算子测试台：WPF 流程编辑器 + 全部视觉节点（二维、三维、条码、OCR、几何），算法用 OpenCV 与托管实现；
+    视觉验证平台：案例清单（勾选运行、解析、检查）+ WPF 流程编辑器 + 全部视觉节点（二维、三维、条码、OCR、几何），算法用 OpenCV 与托管实现；
     不带相机、标签检测和厂商采集插件。装了 HALCON（设置了 HALCONROOT）时，HALCON 算子插件也一起投放。
     三维示例数据启动时由代码生成，不入库。
   -->
@@ -34,8 +34,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Compile Include="..\VisionData\WorkflowImageDemo.cs" Link="Demos\WorkflowImageDemo.cs" />
     <Compile Include="..\VisionData\WorkflowVision3DDemo.cs" Link="Demos\WorkflowVision3DDemo.cs" />
+    <Compile Include="..\VisionData\Cases\*.cs" Link="Cases\%(Filename)%(Extension)" />
     <Content Include="..\VisionData\demo.pgm" Link="VisionData\demo.pgm" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

@@ -1,3 +1,4 @@
+using System.IO;
 namespace DP.WorkFlow.Samples.Cases;
 
 /// <summary>案例数据：全部由代码生成到数据目录，版本号变化时重新生成。</summary>

@@ -1,3 +1,4 @@
+using System.IO;
 using DP.Vision.Algorithms;
 
 namespace DP.WorkFlow.Samples.Cases;
