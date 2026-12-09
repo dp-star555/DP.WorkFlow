@@ -124,10 +124,59 @@ public sealed class VisionCaseCanvas
         return crop;
     }
 
-    /// <summary>保存为 PGM（灰度）或 PPM（彩色）。</summary>
+    /// <summary>逐像素改写灰度（彩色画布三个通道同样改写）：参数为 x、y、原值。</summary>
+    public VisionCaseCanvas Map(Func<int, int, double, double> map)
+    {
+        for (int y = 0; y < Height; y++)
+            for (int x = 0; x < Width; x++)
+            {
+                int i = y * Width + x;
+                _r[i] = map(x, y, _r[i]);
+                if (IsColor) { _g[i] = map(x, y, _g[i]); _b[i] = map(x, y, _b[i]); } else _g[i] = _b[i] = _r[i];
+            }
+        return this;
+    }
+
+    /// <summary>高斯模糊（模拟失焦）。</summary>
+    public VisionCaseCanvas Blur(double sigma)
+    {
+        int radius = Math.Max(1, (int)Math.Ceiling(sigma * 3));
+        var kernel = Enumerable.Range(-radius, 2 * radius + 1).Select(k => Math.Exp(-k * k / (2 * sigma * sigma))).ToArray();
+        double sum = kernel.Sum();
+        for (int k = 0; k < kernel.Length; k++) kernel[k] /= sum;
+        foreach (var channel in IsColor ? new[] { _r, _g, _b } : new[] { _r })
+        {
+            var temp = new double[channel.Length];
+            for (int y = 0; y < Height; y++)
+                for (int x = 0; x < Width; x++)
+                {
+                    double v = 0;
+                    for (int k = -radius; k <= radius; k++) v += kernel[k + radius] * channel[y * Width + Math.Max(0, Math.Min(Width - 1, x + k))];
+                    temp[y * Width + x] = v;
+                }
+            for (int y = 0; y < Height; y++)
+                for (int x = 0; x < Width; x++)
+                {
+                    double v = 0;
+                    for (int k = -radius; k <= radius; k++) v += kernel[k + radius] * temp[Math.Max(0, Math.Min(Height - 1, y + k)) * Width + x];
+                    channel[y * Width + x] = v;
+                }
+        }
+        if (!IsColor) { Array.Copy(_r, _g, _r.Length); Array.Copy(_r, _b, _r.Length); }
+        return this;
+    }
+
+    /// <summary>某像素的灰度（彩色取红通道）。</summary>
+    public double Gray(int x, int y) => _r[y * Width + x];
+
+    /// <summary>复制一份。</summary>
+    public VisionCaseCanvas Copy() => Crop(0, 0, Width, Height);
+
+    /// <summary>保存：.bmp 存 24 位 BMP，其他存 PGM（灰度）或 PPM（彩色）。</summary>
     public string Save(string path)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        if (path.EndsWith(".bmp", StringComparison.OrdinalIgnoreCase)) return SaveBitmap(path);
         using var stream = File.Create(path);
         var header = Encoding.ASCII.GetBytes($"{(IsColor ? "P6" : "P5")}\n{Width} {Height}\n255\n");
         stream.Write(header, 0, header.Length);
@@ -138,6 +187,23 @@ public sealed class VisionCaseCanvas
             else data[i] = Clamp(_r[i]);
         }
         stream.Write(data, 0, data.Length);
+        return path;
+    }
+
+    private string SaveBitmap(string path)
+    {
+        int stride = (Width * 3 + 3) & ~3;
+        var data = new byte[54 + stride * Height];
+        void Int(int offset, int value) { data[offset] = (byte)value; data[offset + 1] = (byte)(value >> 8); data[offset + 2] = (byte)(value >> 16); data[offset + 3] = (byte)(value >> 24); }
+        data[0] = (byte)'B'; data[1] = (byte)'M'; Int(2, data.Length); Int(10, 54); Int(14, 40); Int(18, Width); Int(22, Height);
+        data[26] = 1; data[28] = 24; Int(34, stride * Height);
+        for (int y = 0; y < Height; y++)
+            for (int x = 0; x < Width; x++)
+            {
+                int i = y * Width + x, o = 54 + (Height - 1 - y) * stride + x * 3;
+                data[o] = Clamp(_b[i]); data[o + 1] = Clamp(_g[i]); data[o + 2] = Clamp(_r[i]);
+            }
+        File.WriteAllBytes(path, data);
         return path;
     }
 

@@ -121,7 +121,7 @@ public sealed class GradeVisionBarcodeNodeHandler : WorkflowSideEffectFreeNodeHa
         var frame = context.ResolveInput(node.Frame) ?? throw new InvalidOperationException("输入帧为空。");
         var range = node.ResolveRange(frame, context, cancellationToken);
         var grade = range.Region?.AreaPixels == 0 ? new LinearBarcodeGradeResult("not_decoded")
-            : WorkflowVisionAlgorithmInvocation.Invoke(context, node.Algorithm, "opencv.barcode-grade",
+            : WorkflowVisionAlgorithmInvocation.Invoke(context, "grader", node.Algorithm, "opencv.barcode-grade",
                 (ILinearBarcodeGrader grader) => grader.Grade(frame.Image, range.Bounds, range.Region, cancellationToken), cancellationToken)
               ?? throw new InvalidOperationException("一维码等级返回空结果。");
         var fact = new WorkflowVisionBarcodeGradeFact(frame.FrameId, grade, node.MinimumGrade, node.ExpectedText);

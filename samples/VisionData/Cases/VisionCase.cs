@@ -2,6 +2,7 @@ using System.Collections;
 using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
+using DP.Vision;
 using DP.Vision.Algorithms;
 using DP.WorkFlow.UI;
 
@@ -15,10 +16,11 @@ public sealed class VisionCase
 {
     /// <summary>创建案例。</summary>
     public VisionCase(string id, string group, string title, string summary, string analysis, Action<VisionCaseBuilder> populate,
-        IReadOnlyList<VisionCaseCheck> checks, int runs = 1, Func<VisionCaseEnvironment, string?>? unavailable = null)
+        IReadOnlyList<VisionCaseCheck> checks, int runs = 1, Func<VisionCaseEnvironment, string?>? unavailable = null,
+        Func<VisionCaseEnvironment, CancellationToken, Task>? prepare = null)
     {
         Id = id; Group = group; Title = title; Summary = summary; Analysis = analysis; Populate = populate; Checks = checks;
-        Runs = Math.Max(1, runs); Unavailable = unavailable;
+        Runs = Math.Max(1, runs); Unavailable = unavailable; Prepare = prepare;
     }
 
     /// <summary>稳定编号，例如 2D-03。</summary>
@@ -39,6 +41,8 @@ public sealed class VisionCase
     public int Runs { get; }
     /// <summary>当前环境不能运行时给出原因（例如缺模型），能运行返回空。</summary>
     public Func<VisionCaseEnvironment, string?>? Unavailable { get; }
+    /// <summary>放置节点前的准备（例如用算法制作模板），可空；打开案例和批量验证前都要先执行。</summary>
+    public Func<VisionCaseEnvironment, CancellationToken, Task>? Prepare { get; }
     /// <summary>流程名。</summary>
     public string FlowName => Id + " " + Title;
 }
@@ -51,10 +55,13 @@ public sealed class VisionCaseEnvironment
     /// <param name="algorithms">算法目录。</param><param name="createServices">每次批量验证新建一套运行服务（帧仓、算法绑定等），返回服务和释放器。</param>
     /// <param name="dataRoot">案例数据目录。</param>
     public VisionCaseEnvironment(WorkflowNodeCatalog nodes, WorkflowNodeHandlerCatalog handlers, VisionAlgorithmCatalog algorithms,
-        Func<(IServiceProvider Services, IDisposable Lifetime)> createServices, string dataRoot)
+        VisionAlgorithmRuntime runtime, Func<(IServiceProvider Services, IDisposable Lifetime)> createServices, string dataRoot)
     {
-        Nodes = nodes; Handlers = handlers; Algorithms = algorithms; CreateServices = createServices; DataRoot = dataRoot;
+        Nodes = nodes; Handlers = handlers; Algorithms = algorithms; Runtime = runtime; CreateServices = createServices; DataRoot = dataRoot;
     }
+
+    /// <summary>算法运行时（准备步骤制作模板等用）。</summary>
+    public VisionAlgorithmRuntime Runtime { get; }
 
     /// <summary>节点目录。</summary>
     public WorkflowNodeCatalog Nodes { get; }
@@ -69,6 +76,9 @@ public sealed class VisionCaseEnvironment
 
     /// <summary>算法目录里是否有某个契约的实现。</summary>
     public bool Has<T>() => Algorithms.Implementations.Any(i => i.ContractType == typeof(T));
+
+    /// <summary>算法目录里是否有某个实现。</summary>
+    public bool Has(string implementationId) => Algorithms.Implementations.Any(i => i.ImplementationId == implementationId);
 }
 
 /// <summary>在新流程里放置案例节点：默认从左到右排开并依次连线。</summary>
@@ -76,6 +86,7 @@ public sealed class VisionCaseBuilder
 {
     private readonly Dictionary<string, string> _keys = new(StringComparer.Ordinal);
     private string _previous = "Start";
+    private string _previousPort = WorkflowPorts.Success;
     private int _column;
     private int _row;
 
@@ -104,17 +115,54 @@ public sealed class VisionCaseBuilder
     {
         var node = Session.AddNode(type, 280 + 210 * _column++, 80 + 150 * _row).Node;
         if (title is not null) node.Title = title;
-        Session.Connect(_previous, WorkflowPorts.Success, node.Id);
-        _previous = node.Id;
+        Session.Connect(_previous, _previousPort, node.Id);
+        _previous = node.Id; _previousPort = WorkflowPorts.Success;
         _keys[key] = node.Id;
         return node;
     }
+
+    /// <summary>下一个节点从指定节点的指定出口接出（默认接在上一个节点的成功口后）。</summary>
+    public void After(string key, string port) { _previous = Id(key); _previousPort = port; }
+
+    /// <summary>额外连线。</summary>
+    public void Connect(string fromKey, string port, string toKey) => Session.Connect(Id(fromKey), port, Id(toKey));
+
+    /// <summary>读一张图（文件模式）。</summary>
+    public AcquireVisionImageNodeModel Image(string key, string path, string? title = null)
+    {
+        var node = Add<AcquireVisionImageNodeModel>("Vision.AcquireFrame", key, title ?? "读图");
+        node.SourceMode = EWorkflowVisionImageSource.File; node.FilePath = path;
+        return node;
+    }
+
+    /// <summary>按文件夹逐张读图（每运行一次取下一张，模拟相机连续拍照）。</summary>
+    public AcquireVisionImageNodeModel Folder(string key, string folder, string? title = null)
+    {
+        var node = Add<AcquireVisionImageNodeModel>("Vision.AcquireFrame", key, title ?? "逐张读图");
+        node.SourceMode = EWorkflowVisionImageSource.Folder; node.FolderPath = folder; node.Loop = true;
+        return node;
+    }
+
+    /// <summary>放一个图像分析节点，输入图像绑定到 <paramref name="frame"/> 节点的输出。</summary>
+    public T Analyze<T>(string type, string key, string title, string frame) where T : AnalyzeVisionFrameNodeModel
+    {
+        var node = Add<T>(type, key, title);
+        node.Frame = From<ImageFrame>(frame);
+        return node;
+    }
+
+    /// <summary>放一个插件图像分析节点（只知道基类）。</summary>
+    public AnalyzeVisionFrameNodeModel Analyze(string type, string key, string title, string frame) => Analyze<AnalyzeVisionFrameNodeModel>(type, key, title, frame);
 
     /// <summary>节点标识。</summary>
     public string Id(string key) => _keys.TryGetValue(key, out var id) ? id : throw new KeyNotFoundException("案例里没有节点 " + key);
 
     /// <summary>绑定到某节点的输出（或其成员）。</summary>
     public WorkflowInput<T> From<T>(string key, string member = "$") => WorkflowInput<T>.FromBinding(new WorkflowBindingKey(Id(key), member));
+
+    /// <summary>ROI 随动：节点的 ROI 以 <paramref name="coordinateKey"/> 节点输出的本帧坐标系表示。</summary>
+    public void Follow(AnalyzeVisionFrameNodeModel node, string coordinateKey) =>
+        node.Coordinates = new WorkflowVisionCoordinateBinding { System = WorkflowInput<VisionCoordinateSystem>.FromBinding(new WorkflowBindingKey(Id(coordinateKey), "CoordinateSystem")) };
 
     /// <summary>按名称设置属性（插件节点用）。</summary>
     public static void Set(IWorkflowNodeModel node, string name, object? value)
@@ -134,9 +182,16 @@ public sealed class VisionCaseBuilder
         property.SetValue(node, method.Invoke(null, new object[] { new WorkflowBindingKey(Id(key), member) }));
     }
 
-    /// <summary>矩形 ROI（中心、宽高、角度）。</summary>
-    public static WorkflowVisionRoi Rect(string id, double cx, double cy, double width, double height, double angle = 0) =>
-        new() { Id = id, Shape = EWorkflowVisionRoiShape.Rectangle, CenterX = cx, CenterY = cy, Width = width, Height = height, Angle = angle };
+    /// <summary>矩形 ROI（中心、宽高、角度°）。</summary>
+    public static WorkflowVisionRoi Rect(string id, double cx, double cy, double width, double height, double angleDegrees = 0) =>
+        new() { Id = id, Shape = EWorkflowVisionRoiShape.Rectangle, CenterX = cx, CenterY = cy, Width = width, Height = height, Angle = angleDegrees * Math.PI / 180 };
+
+    /// <summary>椭圆/圆 ROI。</summary>
+    public static WorkflowVisionRoi Ellipse(string id, double cx, double cy, double width, double height) =>
+        new() { Id = id, Shape = EWorkflowVisionRoiShape.Ellipse, CenterX = cx, CenterY = cy, Width = width, Height = height };
+
+    /// <summary>字面量输入。</summary>
+    public static WorkflowInput<T> Value<T>(T value) => WorkflowInput<T>.FromLiteral(value);
 }
 
 /// <summary>一次运行的输出读取。</summary>
@@ -145,11 +200,17 @@ public sealed class VisionCaseRun
     private readonly IReadOnlyDictionary<string, string> _keys;
     private readonly IReadOnlyList<WorkflowNodeOutput> _outputs;
 
-    internal VisionCaseRun(int index, IReadOnlyDictionary<string, string> keys, IReadOnlyList<WorkflowNodeOutput> outputs)
-    { Index = index; _keys = keys; _outputs = outputs; }
+    internal VisionCaseRun(int index, IReadOnlyDictionary<string, string> keys, IReadOnlyList<WorkflowNodeOutput> outputs, string dataRoot)
+    { Index = index; _keys = keys; _outputs = outputs; DataRoot = dataRoot; }
+
+    /// <summary>案例数据目录。</summary>
+    public string DataRoot { get; }
 
     /// <summary>第几次运行（从 0 数）。</summary>
     public int Index { get; }
+
+    /// <summary>案例节点逻辑名。</summary>
+    public IEnumerable<string> Keys => _keys.Keys;
 
     /// <summary>节点输出；节点没有执行时为空。</summary>
     public object? Output(string key) =>
@@ -194,6 +255,20 @@ public sealed record VisionCaseCheck(string Description, Func<VisionCaseRun, Vis
     public static VisionCaseCheck Range(string key, string path, double low, double high, string? label = null, int? run = null) =>
         new($"{label ?? key + "." + path} 在 {F(low)} ~ {F(high)}", r => { double v = r.Number(key, path); return new(v >= low && v <= high, F(v)); }, run);
 
+    /// <summary>两点连线的方向角（°，折算到 −90..90）在期望值附近。</summary>
+    public static VisionCaseCheck LineAngle(string key, string a, string b, double expected, double tolerance, string label, int? run = null) =>
+        new($"{label} 在 {F(expected - tolerance)} ~ {F(expected + tolerance)}", r =>
+        {
+            double angle = Math.Atan2(r.Number(key, b + ".Y") - r.Number(key, a + ".Y"), r.Number(key, b + ".X") - r.Number(key, a + ".X")) * 180 / Math.PI;
+            while (angle > 90) angle -= 180;
+            while (angle <= -90) angle += 180;
+            return new(Math.Abs(angle - expected) <= tolerance, F(angle));
+        }, run);
+
+    /// <summary>两个数值成员（可来自不同节点）之差在范围内。</summary>
+    public static VisionCaseCheck Near(string label, Func<VisionCaseRun, double> actual, double expected, double tolerance, int? run = null) =>
+        new($"{label} ≈ {F(expected)}（±{F(tolerance)}）", r => { double v = actual(r); return new(Math.Abs(v - expected) <= tolerance, F(v)); }, run);
+
     /// <summary>成员等于期望值（按文本比较）。</summary>
     public static VisionCaseCheck Equal(string key, string path, object expected, string? label = null, int? run = null) =>
         new($"{label ?? key + "." + path} = {expected}", r =>
@@ -230,7 +305,11 @@ public sealed record VisionCaseCheck(string Description, Func<VisionCaseRun, Vis
 public sealed record VisionCaseCheckOutcome(string Description, bool Passed, string Actual, int Run);
 
 /// <summary>案例验证结果。</summary>
-public sealed record VisionCaseResult(VisionCase Case, EVisionCaseVerdict Verdict, IReadOnlyList<VisionCaseCheckOutcome> Checks, TimeSpan Elapsed, string Message);
+public sealed record VisionCaseResult(VisionCase Case, EVisionCaseVerdict Verdict, IReadOnlyList<VisionCaseCheckOutcome> Checks, TimeSpan Elapsed, string Message)
+{
+    /// <summary>最后一次运行的输出（运行出错或跳过时为空）。</summary>
+    public VisionCaseRun? LastRun { get; init; }
+}
 
 /// <summary>验证结论。</summary>
 public enum EVisionCaseVerdict
@@ -265,8 +344,10 @@ public static class VisionCaseRunner
         if (item.Unavailable?.Invoke(environment) is { } reason)
             return new(item, EVisionCaseVerdict.Skipped, Array.Empty<VisionCaseCheckOutcome>(), TimeSpan.Zero, reason);
         var outcomes = new List<VisionCaseCheckOutcome>();
+        VisionCaseRun? last = null;
         try
         {
+            if (item.Prepare is { } prepare) await prepare(environment, token).ConfigureAwait(false);
             var (document, keys) = Build(item, environment.Nodes, environment.DataRoot);
             var (services, lifetime) = environment.CreateServices();
             using (lifetime)
@@ -278,8 +359,8 @@ public static class VisionCaseRunner
                     token.ThrowIfCancellationRequested();
                     var result = await host.RunAsync(token).ConfigureAwait(false);
                     if (!result.Success)
-                        return new(item, EVisionCaseVerdict.Error, outcomes, watch.Elapsed, $"第 {run + 1} 次运行失败：{result.Message}");
-                    var view = new VisionCaseRun(run, keys, host.Engine!.RunState.NodeOutputs.ToArray());
+                        return new(item, EVisionCaseVerdict.Error, outcomes, watch.Elapsed, $"第 {run + 1} 次运行失败：{result.Message}") { LastRun = last };
+                    var view = last = new VisionCaseRun(run, keys, host.Engine!.RunState.NodeOutputs.ToArray(), environment.DataRoot);
                     foreach (var check in item.Checks.Where(c => c.Run is null || c.Run == run))
                     {
                         VisionCaseCheckResult evaluated;
@@ -293,10 +374,10 @@ public static class VisionCaseRunner
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
-            return new(item, EVisionCaseVerdict.Error, outcomes, watch.Elapsed, ex.GetType().Name + "：" + ex.Message);
+            return new(item, EVisionCaseVerdict.Error, outcomes, watch.Elapsed, ex.GetType().Name + "：" + ex.Message) { LastRun = last };
         }
         bool passed = outcomes.All(o => o.Passed);
         return new(item, passed ? EVisionCaseVerdict.Passed : EVisionCaseVerdict.Failed, outcomes, watch.Elapsed,
-            passed ? $"{outcomes.Count} 项检查全部通过" : $"{outcomes.Count(o => !o.Passed)} / {outcomes.Count} 项检查未通过");
+            passed ? $"{outcomes.Count} 项检查全部通过" : $"{outcomes.Count(o => !o.Passed)} / {outcomes.Count} 项检查未通过") { LastRun = last };
     }
 }
