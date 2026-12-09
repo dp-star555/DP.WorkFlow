@@ -190,7 +190,10 @@ public sealed class CalibrateVisionHandEyeNodeHandler : WorkflowSideEffectFreeNo
             saved = Path.GetFullPath(node.OutputPath.Trim());
             var directory = Path.GetDirectoryName(saved);
             if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
-            File.WriteAllText(saved, HandEyeCalibrationText.Format(calibrated.Setup, calibrated.CameraPose) + Environment.NewLine, new UTF8Encoding(false));
+            // 先写临时文件再替换：写到一半掉电或被取消时，其他流程（位姿转换节点）读到的仍是上一份完整的标定。
+            var temp = saved + ".tmp";
+            File.WriteAllText(temp, HandEyeCalibrationText.Format(calibrated.Setup, calibrated.CameraPose) + Environment.NewLine, new UTF8Encoding(false));
+            Polyfill.MoveFile(temp, saved, overwrite: true);
         }
         var result = new WorkflowHandEyeCalibration(calibrated, saved, reasons);
         return Polyfill.FromResult(NodeExecutionResult.Continue(output: result));

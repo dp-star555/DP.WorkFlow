@@ -620,8 +620,11 @@ public sealed class MatchVisionSurfaceNodeModel : WorkflowNodeModel, IWorkflowNo
 /// <summary>执行三维表面匹配。</summary>
 public sealed class MatchVisionSurfaceNodeHandler : WorkflowSideEffectFreeNodeHandler<MatchVisionSurfaceNodeModel>
 {
-    // 模型按（完整路径、修改时间、长度、采样比例、实现）缓存；最多留 8 个，超出时清空重建。
-    private static readonly ConcurrentDictionary<string, (VisionPointCloud Cloud, SurfaceModel Model)> Models = new(StringComparer.OrdinalIgnoreCase);
+    // 模型按（完整路径、修改时间、长度、采样比例、实现）缓存，只留抽稀后的模型（原始点云读完即放）。
+    // 点对表随模型常驻，约 8 字节 × 点数²（4000 点约 128 MB）：按点数² 合计封顶，超出时清空重建，多配方切换不会无限占内存。
+    private const long MaxCachedPairs = 40_000_000;
+    private static readonly ConcurrentDictionary<string, SurfaceModel> Models = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly object CacheGate = new();
 
     /// <inheritdoc />
     protected override IEnumerable<WorkflowRuntimeCapabilityRequirement> GetRequiredCapabilities(MatchVisionSurfaceNodeModel node) =>
@@ -638,14 +641,18 @@ public sealed class MatchVisionSurfaceNodeHandler : WorkflowSideEffectFreeNodeHa
             node.SamplingRatio.ToString("R", CultureInfo.InvariantCulture), node.Algorithm.ImplementationId);
         var found = WorkflowVisionAlgorithmInvocation.Invoke(context, node.Algorithm, "managed.3d-surface-match", (ISurfaceMatcher algorithm) =>
         {
-            if (!Models.TryGetValue(key, out var entry))
+            if (!Models.TryGetValue(key, out var model))
             {
-                var cloud = PointCloudFile.Read(path, EPointCloudFileFormat.Auto, scene.Unit);
-                entry = (cloud, algorithm.CreateModel(cloud, new SurfaceModelOptions { SamplingRatio = node.SamplingRatio }, cancellationToken));
-                if (Models.Count >= 8) Models.Clear();
-                Models[key] = entry;
+                model = algorithm.CreateModel(PointCloudFile.Read(path, EPointCloudFileFormat.Auto, scene.Unit), new SurfaceModelOptions { SamplingRatio = node.SamplingRatio }, cancellationToken);
+                lock (CacheGate)
+                {
+                    long pairs = (long)model.Sampled.Count * model.Sampled.Count;
+                    foreach (var cached in Models.Values) pairs += (long)cached.Sampled.Count * cached.Sampled.Count;
+                    if (pairs > MaxCachedPairs || Models.Count >= 8) Models.Clear();
+                    Models[key] = model;
+                }
             }
-            return (entry.Model, Result: algorithm.Find(entry.Model, scene.Cloud, node.Options(), cancellationToken));
+            return (Model: model, Result: algorithm.Find(model, scene.Cloud, node.Options(), cancellationToken));
         }, cancellationToken);
         var reasons = new List<string>();
         if (node.MinCount > 0 && found.Result.Matches.Count < node.MinCount)

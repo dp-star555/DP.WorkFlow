@@ -240,6 +240,10 @@ public sealed class Vision3DLocateNodeTests : IDisposable
         Assert.True(cal.CameraPose.DistanceTo(x).Translation < 1e-3, cal.Summary);
         Assert.True(File.Exists(output));
         Assert.Equal(Path.GetFullPath(output), cal.SavedPath);
+        // 再标一次覆盖旧文件（先写临时文件再替换），不留临时文件。
+        await Run<WorkflowHandEyeCalibration>(calibrate, new CalibrateVisionHandEyeNodeHandler());
+        Assert.False(File.Exists(output + ".tmp"));
+        Assert.Single(Directory.GetFiles(Path.GetDirectoryName(output)!));
 
         // 相机看到的标定物 → 基座：应回到 Z；再乘抓取偏移。
         var toRobot = new VisionPoseToRobotNodeModel { Id = "r", Pose = Bound<Pose3D>("sm", "Pose"), CalibrationPath = output, RobotPose = WorkflowInput<string>.FromLiteral(WorkflowRobotPoseText.Format(robots[3], EEulerOrder.FixedXYZ, 9)), GraspOffset = "0 0 10 0 0 0" };
