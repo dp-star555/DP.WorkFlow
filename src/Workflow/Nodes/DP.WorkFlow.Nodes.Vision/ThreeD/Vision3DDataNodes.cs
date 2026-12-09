@@ -69,16 +69,41 @@ public abstract class WorkflowHeightMapProducerNodeHandler<TNode> : WorkflowSide
 /// </summary>
 [WorkflowNode("Vision3D.ReadHeightMap", DisplayName = "读取高度图", Category = WorkflowVision3DCategories.Data, OutputType = typeof(WorkflowHeightMap))]
 [WorkflowOutputPorts(WorkflowPorts.Success, FailurePort = true)]
-public sealed class ReadVisionHeightMapNodeModel : WorkflowHeightMapProducerNodeModel
+public sealed class ReadVisionHeightMapNodeModel : WorkflowHeightMapProducerNodeModel, IWorkflowFileSequenceNode
 {
     /// <inheritdoc/>
     public override string NodeType => "Vision3D.ReadHeightMap";
+    /// <summary>来源。</summary>
+    [WorkflowProperty("来源", "单个文件，或按文件名顺序逐个读取文件夹（离线回放、没有相机时模拟 3D 相机逐帧出图）。", Category = "输入")]
+    public EWorkflow3DFileSource SourceMode { get; set; }
+    /// <summary>文件夹。</summary>
+    [WorkflowProperty("文件夹", "按文件名排序，每执行一次节点读取下一个高度图；清单变化时从头读取。", Category = "输入")]
+    [WorkflowPropertyVisibleWhen(nameof(SourceMode), nameof(EWorkflow3DFileSource.Folder))]
+    [WorkflowPropertyEditor(WorkflowPropertyEditorKeys.FolderPath)]
+    public string FolderPath { get; set; } = string.Empty;
+    /// <summary>文件类型。</summary>
+    [WorkflowProperty("文件类型", "用分号分隔扩展名。", Category = "输入", Advanced = true)]
+    [WorkflowPropertyVisibleWhen(nameof(SourceMode), nameof(EWorkflow3DFileSource.Folder))]
+    public string Extensions { get; set; } = ".tif;.tiff";
+    /// <summary>循环读取。</summary>
+    [WorkflowProperty("循环读取", "开启后末尾回到第一个；关闭时末尾报错。", Category = "输入")]
+    [WorkflowPropertyVisibleWhen(nameof(SourceMode), nameof(EWorkflow3DFileSource.Folder))]
+    public bool Loop { get; set; }
+    /// <summary>每次运行从头读取。</summary>
+    [WorkflowProperty("每次运行从头读取", "关闭时同一宿主的多次运行继续读下一个；开启时每次运行从第一个开始。", Category = "输入")]
+    [WorkflowPropertyVisibleWhen(nameof(SourceMode), nameof(EWorkflow3DFileSource.Folder))]
+    public bool RestartEachRun { get; set; }
+    /// <inheritdoc/>
+    [Browsable(false), System.Text.Json.Serialization.JsonIgnore]
+    public WorkflowFileSequenceSpec? FileSequence => SourceMode == EWorkflow3DFileSource.Folder ? new(FolderPath, Extensions, Loop, RestartEachRun) : null;
     /// <summary>文件路径。</summary>
     [WorkflowProperty("文件路径", "深度图 TIFF（.tif/.tiff）的完整路径。", Category = "输入")]
+    [WorkflowPropertyVisibleWhen(nameof(SourceMode), nameof(EWorkflow3DFileSource.File))]
     [WorkflowPropertyEditor(WorkflowPropertyEditorKeys.FilePath)]
     public string FilePath { get; set; } = string.Empty;
     /// <summary>路径绑定。</summary>
-    [WorkflowProperty("路径绑定", "可选：绑定上游输出的路径（例如遍历文件夹），非空时代替文件路径。", Category = "输入")]
+    [WorkflowProperty("路径绑定", "可选：绑定上游输出的路径，非空时代替文件路径。", Category = "输入")]
+    [WorkflowPropertyVisibleWhen(nameof(SourceMode), nameof(EWorkflow3DFileSource.File))]
     public WorkflowInput<string> PathInput { get; set; } = WorkflowInput<string>.FromLiteral(null);
     /// <summary>Z 比例。</summary>
     [WorkflowProperty("Z比例", "每个原始值单位对应的高度；浮点文件通常为 1，16 位文件按相机手册填写（例如 0.001）。", Category = "换算")]
@@ -114,9 +139,7 @@ public sealed class ReadVisionHeightMapNodeModel : WorkflowHeightMapProducerNode
     public override IReadOnlyList<string> ValidateConfiguration()
     {
         var errors = base.ValidateConfiguration().ToList();
-        bool bound = PathInput is { Source: WorkflowValueSource.Binding, Binding: not null };
-        if (!bound && string.IsNullOrWhiteSpace(FilePath)) errors.Add("必须填写文件路径或绑定路径。");
-        if (PathInput is null || PathInput.Source == WorkflowValueSource.Binding && PathInput.Binding is null) errors.Add("路径绑定无效。");
+        Vision3DFileSources.Validate(errors, SourceMode, FilePath, PathInput, FolderPath, Extensions);
         if (!Polyfill.IsFinite(ZScale) || ZScale == 0 || !Polyfill.IsFinite(ZOffset)) errors.Add("Z比例必须为非零有限数，Z偏移必须为有限数。");
         if (HasInvalidValue && !Polyfill.IsFinite(InvalidValue)) errors.Add("无效值必须为有限数。");
         if (!(ScaleX > 0) || !(ScaleY > 0) || !Polyfill.IsFinite(ScaleX) || !Polyfill.IsFinite(ScaleY)) errors.Add("列间距和行间距必须为正。");
@@ -135,11 +158,16 @@ public sealed class ReadVisionHeightMapNodeModel : WorkflowHeightMapProducerNode
 /// <summary>执行读取高度图。</summary>
 public sealed class ReadVisionHeightMapNodeHandler : WorkflowHeightMapProducerNodeHandler<ReadVisionHeightMapNodeModel>
 {
+    /// <inheritdoc />
+    protected override IEnumerable<WorkflowRuntimeCapabilityRequirement> GetRequiredCapabilities(ReadVisionHeightMapNodeModel node) =>
+        Vision3DFileSources.Requirements(node.SourceMode, base.GetRequiredCapabilities(node));
+
     /// <inheritdoc/>
-    protected override ValueTask<NodeExecutionResult> ExecuteAsync(ReadVisionHeightMapNodeModel node, IWorkflowNodeExecutionContext context, CancellationToken cancellationToken)
+    protected override async ValueTask<NodeExecutionResult> ExecuteAsync(ReadVisionHeightMapNodeModel node, IWorkflowNodeExecutionContext context, CancellationToken cancellationToken)
     {
-        var map = HeightMapFile.Read(node.ResolvePath(context), node.Options());
-        return Polyfill.FromResult(node.Publish(context, map, string.Empty, cancellationToken));
+        var options = node.Options();
+        var map = await Vision3DFileSources.ReadAsync(context, node.Id, node.SourceMode, () => node.ResolvePath(context), path => HeightMapFile.Read(path, options), cancellationToken).ConfigureAwait(false);
+        return node.Publish(context, map, string.Empty, cancellationToken);
     }
 }
 
@@ -252,16 +280,41 @@ public sealed class VisionPointCloudToHeightMapNodeHandler : WorkflowHeightMapPr
 /// </summary>
 [WorkflowNode("Vision3D.ReadPointCloud", DisplayName = "读取点云", Category = WorkflowVision3DCategories.Data, OutputType = typeof(WorkflowPointCloud))]
 [WorkflowOutputPorts(WorkflowPorts.Success, FailurePort = true)]
-public sealed class ReadVisionPointCloudNodeModel : WorkflowNodeModel, IWorkflowNodeConfigurationValidator, IWorkflowPointCloudProducerNode
+public sealed class ReadVisionPointCloudNodeModel : WorkflowNodeModel, IWorkflowNodeConfigurationValidator, IWorkflowPointCloudProducerNode, IWorkflowFileSequenceNode
 {
     /// <inheritdoc/>
     public override string NodeType => "Vision3D.ReadPointCloud";
+    /// <summary>来源。</summary>
+    [WorkflowProperty("来源", "单个文件，或按文件名顺序逐个读取文件夹（离线回放、没有相机时模拟 3D 相机逐帧出图）。", Category = "输入")]
+    public EWorkflow3DFileSource SourceMode { get; set; }
+    /// <summary>文件夹。</summary>
+    [WorkflowProperty("文件夹", "按文件名排序，每执行一次节点读取下一个点云；清单变化时从头读取。", Category = "输入")]
+    [WorkflowPropertyVisibleWhen(nameof(SourceMode), nameof(EWorkflow3DFileSource.Folder))]
+    [WorkflowPropertyEditor(WorkflowPropertyEditorKeys.FolderPath)]
+    public string FolderPath { get; set; } = string.Empty;
+    /// <summary>文件类型。</summary>
+    [WorkflowProperty("文件类型", "用分号分隔扩展名。", Category = "输入", Advanced = true)]
+    [WorkflowPropertyVisibleWhen(nameof(SourceMode), nameof(EWorkflow3DFileSource.Folder))]
+    public string Extensions { get; set; } = ".ply;.pcd;.xyz;.txt;.csv;.asc;.pts";
+    /// <summary>循环读取。</summary>
+    [WorkflowProperty("循环读取", "开启后末尾回到第一个；关闭时末尾报错。", Category = "输入")]
+    [WorkflowPropertyVisibleWhen(nameof(SourceMode), nameof(EWorkflow3DFileSource.Folder))]
+    public bool Loop { get; set; }
+    /// <summary>每次运行从头读取。</summary>
+    [WorkflowProperty("每次运行从头读取", "关闭时同一宿主的多次运行继续读下一个；开启时每次运行从第一个开始。", Category = "输入")]
+    [WorkflowPropertyVisibleWhen(nameof(SourceMode), nameof(EWorkflow3DFileSource.Folder))]
+    public bool RestartEachRun { get; set; }
+    /// <inheritdoc/>
+    [Browsable(false), System.Text.Json.Serialization.JsonIgnore]
+    public WorkflowFileSequenceSpec? FileSequence => SourceMode == EWorkflow3DFileSource.Folder ? new(FolderPath, Extensions, Loop, RestartEachRun) : null;
     /// <summary>文件路径。</summary>
     [WorkflowProperty("文件路径", "点云文件完整路径（.ply/.pcd/.xyz/.txt/.csv/.asc/.pts）。", Category = "输入")]
+    [WorkflowPropertyVisibleWhen(nameof(SourceMode), nameof(EWorkflow3DFileSource.File))]
     [WorkflowPropertyEditor(WorkflowPropertyEditorKeys.FilePath)]
     public string FilePath { get; set; } = string.Empty;
     /// <summary>路径绑定。</summary>
     [WorkflowProperty("路径绑定", "可选：绑定上游输出的路径，非空时代替文件路径。", Category = "输入")]
+    [WorkflowPropertyVisibleWhen(nameof(SourceMode), nameof(EWorkflow3DFileSource.File))]
     public WorkflowInput<string> PathInput { get; set; } = WorkflowInput<string>.FromLiteral(null);
     /// <summary>格式。</summary>
     [WorkflowProperty("文件格式", "Auto 按扩展名判断。", Category = "输入", Advanced = true)]
@@ -274,9 +327,7 @@ public sealed class ReadVisionPointCloudNodeModel : WorkflowNodeModel, IWorkflow
     public IReadOnlyList<string> ValidateConfiguration()
     {
         var errors = new List<string>();
-        bool bound = PathInput is { Source: WorkflowValueSource.Binding, Binding: not null };
-        if (!bound && string.IsNullOrWhiteSpace(FilePath)) errors.Add("必须填写文件路径或绑定路径。");
-        if (PathInput is null || PathInput.Source == WorkflowValueSource.Binding && PathInput.Binding is null) errors.Add("路径绑定无效。");
+        Vision3DFileSources.Validate(errors, SourceMode, FilePath, PathInput, FolderPath, Extensions);
         if (!Polyfill.IsDefined(Format)) errors.Add("文件格式无效。");
         return errors;
     }
@@ -294,11 +345,55 @@ public sealed class ReadVisionPointCloudNodeModel : WorkflowNodeModel, IWorkflow
 public sealed class ReadVisionPointCloudNodeHandler : WorkflowSideEffectFreeNodeHandler<ReadVisionPointCloudNodeModel>
 {
     /// <inheritdoc/>
-    protected override ValueTask<NodeExecutionResult> ExecuteAsync(ReadVisionPointCloudNodeModel node, IWorkflowNodeExecutionContext context, CancellationToken cancellationToken)
+    protected override IEnumerable<WorkflowRuntimeCapabilityRequirement> GetRequiredCapabilities(ReadVisionPointCloudNodeModel node) =>
+        Vision3DFileSources.Requirements(node.SourceMode, base.GetRequiredCapabilities(node));
+
+    /// <inheritdoc/>
+    protected override async ValueTask<NodeExecutionResult> ExecuteAsync(ReadVisionPointCloudNodeModel node, IWorkflowNodeExecutionContext context, CancellationToken cancellationToken)
     {
-        var cloud = PointCloudFile.Read(node.ResolvePath(context), node.Format, string.IsNullOrWhiteSpace(node.Unit) ? "mm" : node.Unit.Trim());
+        string unit = string.IsNullOrWhiteSpace(node.Unit) ? "mm" : node.Unit.Trim();
+        var cloud = await Vision3DFileSources.ReadAsync(context, node.Id, node.SourceMode, () => node.ResolvePath(context), path => PointCloudFile.Read(path, node.Format, unit), cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         var result = new WorkflowPointCloud(Guid.NewGuid().ToString("N"), string.Empty, cloud, string.Empty);
-        return Polyfill.FromResult(NodeExecutionResult.Continue(output: result, projection: WorkflowVisionFrameScope.StagePointCloud(context, result)));
+        return NodeExecutionResult.Continue(output: result, projection: WorkflowVisionFrameScope.StagePointCloud(context, result));
+    }
+}
+
+/// <summary>三维文件节点的来源。</summary>
+public enum EWorkflow3DFileSource
+{
+    /// <summary>单个文件（或绑定的路径）。</summary>
+    [Description("文件")] File = 0,
+    /// <summary>按文件名顺序逐个读取文件夹。</summary>
+    [Description("文件夹")] Folder = 1
+}
+
+/// <summary>三维文件节点共用的来源校验与读取。</summary>
+internal static class Vision3DFileSources
+{
+    public static void Validate(List<string> errors, EWorkflow3DFileSource mode, string filePath, WorkflowInput<string>? pathInput, string folderPath, string extensions)
+    {
+        if (!Polyfill.IsDefined(mode)) { errors.Add("来源无效。"); return; }
+        if (pathInput is null || pathInput.Source == WorkflowValueSource.Binding && pathInput.Binding is null) errors.Add("路径绑定无效。");
+        if (mode == EWorkflow3DFileSource.Folder)
+        {
+            if (string.IsNullOrWhiteSpace(folderPath)) errors.Add("必须填写文件夹。");
+            if (string.IsNullOrWhiteSpace(extensions) || Polyfill.SplitTrimmed(extensions, ';').Length == 0) errors.Add("文件类型不能为空。");
+            return;
+        }
+        bool bound = pathInput is { Source: WorkflowValueSource.Binding, Binding: not null };
+        if (!bound && string.IsNullOrWhiteSpace(filePath)) errors.Add("必须填写文件路径或绑定路径。");
+    }
+
+    public static IEnumerable<WorkflowRuntimeCapabilityRequirement> Requirements(EWorkflow3DFileSource mode, IEnumerable<WorkflowRuntimeCapabilityRequirement> others) =>
+        mode == EWorkflow3DFileSource.Folder ? others.Append(WorkflowRuntimeCapabilityRequirement.Require<IWorkflowVisionFolderSource>()) : others;
+
+    /// <summary>文件模式直接读；文件夹模式经运行级冻结清单取下一个文件，读成功才推进。</summary>
+    public static async ValueTask<T> ReadAsync<T>(IWorkflowNodeExecutionContext context, string nodeId, EWorkflow3DFileSource mode, Func<string> path, Func<string, T> read, CancellationToken token)
+    {
+        if (mode != EWorkflow3DFileSource.Folder) return read(path());
+        var source = context.GetRequiredCapability<IWorkflowVisionFolderSource>() as IWorkflowFileSequenceSource
+            ?? throw new InvalidOperationException("文件夹来源不支持非图像文件，请使用 WorkflowVisionAcquisitionSession。");
+        return await source.NextFileAsync(nodeId, (file, cancellation) => { cancellation.ThrowIfCancellationRequested(); return Task.FromResult(read(file)); }, token).ConfigureAwait(false);
     }
 }

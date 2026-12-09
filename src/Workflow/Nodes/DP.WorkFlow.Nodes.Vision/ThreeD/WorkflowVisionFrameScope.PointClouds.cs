@@ -33,13 +33,16 @@ public sealed class WorkflowPointCloudScene
 
     /// <summary>直接给出点云。</summary>
     /// <param name="cloud">点云。</param><param name="focus">关注区域。</param><param name="overlays">叠加线框。</param><param name="caption">说明。</param>
-    public WorkflowPointCloudScene(WorkflowPointCloud cloud, RegionGeometry? focus = null, IEnumerable<PointCloudOverlay>? overlays = null, string? caption = null)
-        : this(Constant(cloud), focus, overlays, caption) => _ = _cloud.Value;
+    /// <param name="coloring">建议的着色方式（例如聚类结果按 RGB），为空时沿用界面当前选择。</param>
+    public WorkflowPointCloudScene(WorkflowPointCloud cloud, RegionGeometry? focus = null, IEnumerable<PointCloudOverlay>? overlays = null, string? caption = null, EPointCloudColoring? coloring = null)
+        : this(Constant(cloud), focus, overlays, caption, coloring) => _ = _cloud.Value;
 
     /// <summary>延迟生成点云。</summary>
     /// <param name="cloud">点云工厂，只调用一次。</param><param name="focus">关注区域。</param><param name="overlays">叠加线框。</param><param name="caption">说明。</param>
-    public WorkflowPointCloudScene(Func<WorkflowPointCloud> cloud, RegionGeometry? focus = null, IEnumerable<PointCloudOverlay>? overlays = null, string? caption = null)
+    /// <param name="coloring">建议的着色方式，为空时沿用界面当前选择。</param>
+    public WorkflowPointCloudScene(Func<WorkflowPointCloud> cloud, RegionGeometry? focus = null, IEnumerable<PointCloudOverlay>? overlays = null, string? caption = null, EPointCloudColoring? coloring = null)
     {
+        Coloring = coloring;
         Guard.NotNull(cloud);
         _cloud = new Lazy<WorkflowPointCloud>(cloud, LazyThreadSafetyMode.ExecutionAndPublication);
         Focus = focus;
@@ -61,6 +64,8 @@ public sealed class WorkflowPointCloudScene
     public RegionGeometry? Focus { get; }
     /// <summary>叠加线框。</summary>
     public IReadOnlyList<PointCloudOverlay> Overlays { get; }
+    /// <summary>建议的着色方式；为空时沿用界面当前选择。</summary>
+    public EPointCloudColoring? Coloring { get; }
     /// <summary>场景说明（例如“高亮：ROI”）。</summary>
     public string Caption { get; }
 }

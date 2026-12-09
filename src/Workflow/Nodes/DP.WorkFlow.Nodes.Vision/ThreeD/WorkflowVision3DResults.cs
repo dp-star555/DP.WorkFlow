@@ -5,7 +5,7 @@ using DP.Vision.Algorithms;
 
 namespace DP.WorkFlow;
 
-/// <summary>三维节点在工具箱中的分类：数据（读取、换算）→ 处理（滤波、去倾斜）→ 测量。</summary>
+/// <summary>三维节点在工具箱中的分类：数据（读取、换算）→ 处理（滤波、去倾斜）→ 测量 → 定位 → 手眼。</summary>
 public static class WorkflowVision3DCategories
 {
     /// <summary>读取与换算。</summary>
@@ -14,6 +14,10 @@ public static class WorkflowVision3DCategories
     public const string Processing = "6.Vision3D/2.处理";
     /// <summary>基准面、高度、段差。</summary>
     public const string Measurement = "6.Vision3D/3.测量";
+    /// <summary>聚类、形状拟合、配准、表面匹配。</summary>
+    public const string Location = "6.Vision3D/4.定位";
+    /// <summary>手眼标定、机器人坐标。</summary>
+    public const string Robot = "6.Vision3D/5.手眼";
 }
 
 /// <summary>
