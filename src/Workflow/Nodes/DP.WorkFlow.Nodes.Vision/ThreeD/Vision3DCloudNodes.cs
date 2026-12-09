@@ -578,7 +578,7 @@ public sealed class MatchVisionSurfaceNodeModel : WorkflowNodeModel, IWorkflowNo
     public override string NodeType => "Vision3D.SurfaceMatch";
     /// <summary>模型文件。</summary>
     [WorkflowProperty("模型文件", "模型点云（.ply/.pcd/.xyz…），与场景同单位；带朝外法向最好，没有时自动估计。", Category = "模型")]
-    [WorkflowPropertyEditor(WorkflowPropertyEditorKeys.FilePath)]
+    [WorkflowPropertyEditor(WorkflowPropertyEditorKeys.FilePath, Filter = "点云文件|*.ply;*.pcd;*.xyz;*.txt;*.csv;*.asc;*.pts|所有文件|*.*", DialogTitle = "选择模型点云", CheckExists = true)]
     public string ModelPath { get; set; } = string.Empty;
     /// <summary>采样比例。</summary>
     [WorkflowProperty("采样比例", "模型采样距离 = 直径 × 比例，0.005..0.2；越小越准越慢。", Category = "模型", Advanced = true)]

@@ -228,9 +228,30 @@ public sealed class MeasureVisionCoplanarityNodeHandler : WorkflowSideEffectFree
 }
 
 /// <summary>间隙面差结果。</summary>
-public sealed class WorkflowGapFlush : IWorkflowVisionFrameFact, IVisionDisplayFact
+public sealed class WorkflowGapFlush : IWorkflowVisionFrameFact, IVisionDisplayFact, IWorkflowHeightProfileFact
 {
+    private IReadOnlyList<WorkflowProfilePoint>? _points;
+
     internal WorkflowGapFlush(string frameId, GapFlushResult result, HeightProfile profile, IReadOnlyList<string> reasons) { FrameId = frameId; Result = result; Profile = profile; Reasons = reasons; }
+
+    // 截面只给“截面曲线”页用，不进输出端口/结果表格（结果表格会挑最大的列表）。
+    IReadOnlyList<WorkflowProfilePoint> IWorkflowHeightProfileFact.Points => _points ??= Profile.Samples.Select(s => new WorkflowProfilePoint(s)).ToArray();
+    IReadOnlyList<WorkflowProfileGuide> IWorkflowHeightProfileFact.Guides
+    {
+        get
+        {
+            var samples = Profile.Samples;
+            if (samples.Count == 0) return Array.Empty<WorkflowProfileGuide>();
+            double start = samples[0].Distance, end = samples[samples.Count - 1].Distance, middle = (Result.LeftEdge + Result.RightEdge) / 2;
+            WorkflowProfileGuide Line(ProfileLine line, double from, double to, string label) => new(from, line.At(from), to, line.At(to), label);
+            // 两条表面直线都延伸到缝隙中点：面差就是中点处两线的高度差。
+            return new[] { Line(Result.Left, start, middle, "左表面"), Line(Result.Right, middle, end, "右表面") };
+        }
+    }
+    IReadOnlyList<WorkflowProfileMarker> IWorkflowHeightProfileFact.Markers => new[]
+    {
+        new WorkflowProfileMarker(Result.LeftEdge, "左边缘"), new WorkflowProfileMarker(Result.RightEdge, "右边缘")
+    };
 
     /// <summary>引擎结果。</summary>
     [Browsable(false)] internal GapFlushResult Result { get; }
@@ -275,7 +296,7 @@ public sealed class WorkflowGapFlush : IWorkflowVisionFrameFact, IVisionDisplayF
 /// </summary>
 [WorkflowNode("Vision3D.GapFlush", DisplayName = "间隙面差", Category = WorkflowVision3DCategories.Measurement, OutputType = typeof(WorkflowGapFlush))]
 [WorkflowOutputPorts(WorkflowPorts.Success, FailurePort = true)]
-public sealed class MeasureVisionGapFlushNodeModel : AnalyzeVisionHeightMapNodeModel, IWorkflowVisionAlgorithmNode
+public sealed class MeasureVisionGapFlushNodeModel : AnalyzeVisionHeightMapNodeModel, IWorkflowVisionAlgorithmNode, IWorkflowHeightProfileNode
 {
     /// <summary>截面实现。</summary>
     [Browsable(false)]

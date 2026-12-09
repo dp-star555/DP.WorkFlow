@@ -118,8 +118,34 @@ public sealed class WorkflowProfilePoint
     [DisplayName("位置")] public PointD Position { get; }
 }
 
+/// <summary>截面曲线上的一条辅助线段（如拟合的表面直线），按“距离—高度”坐标。</summary>
+/// <param name="FromDistance">起点距离。</param><param name="FromHeight">起点高度。</param><param name="ToDistance">终点距离。</param><param name="ToHeight">终点高度。</param><param name="Label">说明。</param>
+public sealed record WorkflowProfileGuide(double FromDistance, double FromHeight, double ToDistance, double ToHeight, string Label);
+
+/// <summary>截面曲线上的一条竖直标记（如找到的边缘）。</summary>
+/// <param name="Distance">沿截面距离。</param><param name="Label">标签。</param>
+public sealed record WorkflowProfileMarker(double Distance, string Label);
+
+/// <summary>节点输出带截面曲线：编辑器为它显示“截面曲线”分页。</summary>
+public interface IWorkflowHeightProfileNode { }
+
+/// <summary>可在“截面曲线”分页显示的结果。</summary>
+public interface IWorkflowHeightProfileFact
+{
+    /// <summary>截面采样（按距离递增）。</summary>
+    IReadOnlyList<WorkflowProfilePoint> Points { get; }
+    /// <summary>高度单位。</summary>
+    string Unit { get; }
+    /// <summary>摘要。</summary>
+    string Summary { get; }
+    /// <summary>辅助线段。</summary>
+    IReadOnlyList<WorkflowProfileGuide> Guides { get; }
+    /// <summary>竖直标记。</summary>
+    IReadOnlyList<WorkflowProfileMarker> Markers { get; }
+}
+
 /// <summary>截面轮廓结果。</summary>
-public sealed class WorkflowHeightProfile : IWorkflowVisionFrameFact, IVisionDisplayFact
+public sealed class WorkflowHeightProfile : IWorkflowVisionFrameFact, IVisionDisplayFact, IWorkflowHeightProfileFact
 {
     internal WorkflowHeightProfile(string frameId, HeightProfile profile, EProfileStatistic statistic, IReadOnlyList<string> reasons)
     {
@@ -157,6 +183,8 @@ public sealed class WorkflowHeightProfile : IWorkflowVisionFrameFact, IVisionDis
     [DisplayName("单位")] public string Unit => Profile.Unit;
     /// <summary>采样点。</summary>
     [DisplayName("采样点")] public IReadOnlyList<WorkflowProfilePoint> Points { get; }
+    IReadOnlyList<WorkflowProfileGuide> IWorkflowHeightProfileFact.Guides => Array.Empty<WorkflowProfileGuide>();
+    IReadOnlyList<WorkflowProfileMarker> IWorkflowHeightProfileFact.Markers => Array.Empty<WorkflowProfileMarker>();
     /// <inheritdoc/>
     [DisplayName("显示图形")] public IReadOnlyList<VisionDisplayItem> DisplayItems
     {
@@ -181,7 +209,7 @@ public sealed class WorkflowHeightProfile : IWorkflowVisionFrameFact, IVisionDis
 /// </summary>
 [WorkflowNode("Vision3D.MeasureProfile", DisplayName = "截面轮廓", Category = WorkflowVision3DCategories.Measurement, OutputType = typeof(WorkflowHeightProfile))]
 [WorkflowOutputPorts(WorkflowPorts.Success, FailurePort = true)]
-public sealed class MeasureVisionProfileNodeModel : AnalyzeVisionHeightMapNodeModel, IWorkflowVisionAlgorithmNode
+public sealed class MeasureVisionProfileNodeModel : AnalyzeVisionHeightMapNodeModel, IWorkflowVisionAlgorithmNode, IWorkflowHeightProfileNode
 {
     /// <summary>实现选择。</summary>
     [Browsable(false)]

@@ -72,6 +72,9 @@ public sealed class WorkflowHandEyeCalibration
     [DisplayName("转角不一致(°)")] public double AxisMismatchDegrees => Result.AxisMismatchDegrees;
     /// <summary>每组闭环误差（结果表格一行一组）。</summary>
     [DisplayName("各组误差")] public IReadOnlyList<HandEyeResidual> Samples { get; }
+    /// <summary>平移误差最大的几组（序号从 1 数，对应数据文件里的第几组数据），便于剔除录错的组。</summary>
+    [DisplayName("误差最大的组")] public string WorstSamples => string.Join("；", Samples.OrderByDescending(r => r.TranslationError).Take(5)
+        .Select(r => string.Format(CultureInfo.InvariantCulture, "第 {0} 组 平移 {1:G4} 旋转 {2:G3}°", r.Index + 1, r.TranslationError, r.RotationErrorDegrees)));
     /// <summary>保存到的文件；未保存为空。</summary>
     [DisplayName("保存文件")] public string SavedPath { get; }
     /// <summary>标定文本（与保存文件内容相同）。</summary>
@@ -87,7 +90,7 @@ public sealed class WorkflowHandEyeCalibration
 /// </summary>
 [WorkflowNode("Vision3D.HandEyeCalibrate", DisplayName = "手眼标定", Category = WorkflowVision3DCategories.Robot, OutputType = typeof(WorkflowHandEyeCalibration))]
 [WorkflowOutputPorts(WorkflowPorts.Success, FailurePort = true)]
-public sealed class CalibrateVisionHandEyeNodeModel : WorkflowNodeModel, IWorkflowNodeConfigurationValidator, IWorkflowVisionAlgorithmNode
+public sealed class CalibrateVisionHandEyeNodeModel : WorkflowNodeModel, IWorkflowNodeConfigurationValidator, IWorkflowVisionAlgorithmNode, IWorkflowPointCloudProducerNode
 {
     /// <summary>实现选择。</summary>
     [Browsable(false)]
@@ -98,7 +101,7 @@ public sealed class CalibrateVisionHandEyeNodeModel : WorkflowNodeModel, IWorkfl
     public override string NodeType => "Vision3D.HandEyeCalibrate";
     /// <summary>数据文件。</summary>
     [WorkflowProperty("数据文件", "每行 12 个数（空格或逗号分隔）：机器人 x y z a b c，标定物在相机中 x y z a b c；# 开头的行忽略。", Category = "数据")]
-    [WorkflowPropertyEditor(WorkflowPropertyEditorKeys.FilePath)]
+    [WorkflowPropertyEditor(WorkflowPropertyEditorKeys.FilePath, Filter = "标定数据|*.txt;*.csv|所有文件|*.*", DialogTitle = "选择手眼标定数据", CheckExists = true)]
     public string SamplesPath { get; set; } = string.Empty;
     /// <summary>安装方式。</summary>
     [WorkflowProperty("安装方式", "眼在手上：相机装在机器人末端；眼在手外：相机固定，标定物装在末端。", Category = "数据")]
@@ -114,7 +117,7 @@ public sealed class CalibrateVisionHandEyeNodeModel : WorkflowNodeModel, IWorkfl
     public double ObjectSize { get; set; }
     /// <summary>保存文件。</summary>
     [WorkflowProperty("保存到", "可选：标定成功且判定 OK 时把结果写到这个文件（覆盖）。", Category = "输出")]
-    [WorkflowPropertyEditor(WorkflowPropertyEditorKeys.FilePath)]
+    [WorkflowPropertyEditor(WorkflowPropertyEditorKeys.FilePath, Filter = "手眼标定|*.txt|所有文件|*.*", DialogTitle = "手眼标定保存到")]
     public string OutputPath { get; set; } = string.Empty;
     /// <summary>平移误差上限。</summary>
     [WorkflowProperty("平移RMS上限", "超过它判 NG（不保存）；0 表示不判。", Category = "判定")]
@@ -196,7 +199,8 @@ public sealed class CalibrateVisionHandEyeNodeHandler : WorkflowSideEffectFreeNo
             Polyfill.MoveFile(temp, saved, overwrite: true);
         }
         var result = new WorkflowHandEyeCalibration(calibrated, saved, reasons);
-        return Polyfill.FromResult(NodeExecutionResult.Continue(output: result));
+        var scene = HandEyeScene.Build(samples, calibrated, node.MaxTranslationRms);
+        return Polyfill.FromResult(NodeExecutionResult.Continue(output: result, projection: WorkflowVisionFrameScope.StagePointCloudScene(context, scene)));
     }
 }
 
@@ -246,7 +250,7 @@ public sealed class VisionPoseToRobotNodeModel : WorkflowNodeModel, IWorkflowNod
     public WorkflowInput<Pose3D> Pose { get; set; } = WorkflowInput<Pose3D>.FromLiteral(null);
     /// <summary>标定文件。</summary>
     [WorkflowProperty("标定文件", "手眼标定保存的文件。", Category = "标定")]
-    [WorkflowPropertyEditor(WorkflowPropertyEditorKeys.FilePath)]
+    [WorkflowPropertyEditor(WorkflowPropertyEditorKeys.FilePath, Filter = "手眼标定|*.txt|所有文件|*.*", DialogTitle = "选择手眼标定文件", CheckExists = true)]
     public string CalibrationPath { get; set; } = string.Empty;
     /// <summary>拍照时机器人位姿。</summary>
     [WorkflowProperty("拍照位姿", "眼在手上时必填：拍照时机器人的 x y z a b c（文本）；可绑定通讯或变量。眼在手外不用。", Category = "输入")]
@@ -296,4 +300,70 @@ public sealed class VisionPoseToRobotNodeHandler : WorkflowSideEffectFreeNodeHan
         context.Trace("Vision3D.PoseToRobot", result.Summary);
         return Polyfill.FromResult(NodeExecutionResult.Continue(output: result));
     }
+}
+
+/// <summary>
+/// 手眼标定的点云页场景（机器人基座坐标系）：灰点为各组拍照时的工具位置，彩点为各组经标定换算出的标定物位置
+/// （绿：正常；红：平移误差明显大于其余组），连线为工具→相机→标定物（眼在手外为相机→标定物→工具）；坐标轴为基座、相机与标定物。
+/// 各组彩点应聚在一处（眼在手上）或随工具移动（眼在手外）；离群的红点多半是那组数据录错了。
+/// </summary>
+internal static class HandEyeScene
+{
+    private const int MaxDrawnSamples = 64;
+    private const int ToolColor = 0x9A9A9A, RayColor = 0x5A6B80;
+
+    public static WorkflowPointCloudScene Build(IReadOnlyList<HandEyeSample> samples, HandEyeResult result, double maxTranslationRms)
+    {
+        int n = samples.Count;
+        var tools = new Point3D[n]; var cameras = new Pose3D[n]; var objects = new Point3D[n]; var expected = new Pose3D[n];
+        for (int i = 0; i < n; i++)
+        {
+            var robot = samples[i].RobotPose;
+            tools[i] = robot.Translation;
+            cameras[i] = result.Setup == EHandEyeSetup.EyeInHand ? robot * result.CameraPose : result.CameraPose;
+            objects[i] = result.ToBase(samples[i].ObjectInCamera, robot).Translation;
+            expected[i] = result.Setup == EHandEyeSetup.EyeInHand ? result.ObjectPose : robot * result.ObjectPose;
+        }
+        // 离群阈值：判定上限与 2 倍 RMS 取大；全部数据一样好时不会误标红。
+        double limit = Math.Max(2 * result.TranslationRms, maxTranslationRms > 0 ? maxTranslationRms : 0);
+        bool Outlier(int i) => i < result.Residuals.Count && result.Residuals[i].TranslationError > limit && result.Residuals[i].TranslationError > 1e-9;
+
+        var xyz = new float[n * 2 * 3]; var rgb = new byte[n * 2 * 3];
+        void Put(int at, Point3D p, int color)
+        {
+            xyz[at * 3] = (float)p.X; xyz[at * 3 + 1] = (float)p.Y; xyz[at * 3 + 2] = (float)p.Z;
+            rgb[at * 3] = (byte)(color >> 16); rgb[at * 3 + 1] = (byte)(color >> 8); rgb[at * 3 + 2] = (byte)color;
+        }
+        for (int i = 0; i < n; i++)
+        {
+            Put(i, tools[i], ToolColor);
+            Put(n + i, objects[i], Outlier(i) ? Vision3DClouds.NgColor : Vision3DClouds.OkColor);
+        }
+        var cloud = VisionPointCloud.Adopt(xyz, colors: rgb);
+        var bounds = cloud.GetBounds();
+        double diagonal = bounds is Box3D b ? Math.Sqrt(Sq(b.Max.X - b.Min.X) + Sq(b.Max.Y - b.Min.Y) + Sq(b.Max.Z - b.Min.Z)) : 0;
+        double axis = diagonal > 0 && Polyfill.IsFinite(diagonal) ? diagonal / 10 : 1;
+
+        var overlays = new List<PointCloudOverlay>();
+        overlays.AddRange(PointCloudOverlay.PoseAxes(Pose3D.Identity, axis, "基座"));
+        // 组数很多时只画间隔抽取的几十组，避免线框把点盖住；离群组总是画出来。
+        int stride = Math.Max(1, (n + MaxDrawnSamples - 1) / MaxDrawnSamples);
+        for (int i = 0; i < n; i++)
+        {
+            bool outlier = Outlier(i);
+            if (i % stride != 0 && !outlier) continue;
+            var camera = cameras[i].Translation;
+            var chain = result.Setup == EHandEyeSetup.EyeInHand ? new[] { tools[i], camera, objects[i] } : new[] { camera, objects[i], tools[i] };
+            overlays.Add(PointCloudOverlay.Polyline(chain, outlier ? Vision3DClouds.NgColor : RayColor, $"第 {i + 1} 组"));
+            if (outlier) overlays.Add(PointCloudOverlay.Polyline(new[] { expected[i].Translation, objects[i] }, Vision3DClouds.NgColor, $"第 {i + 1} 组误差"));
+            if (result.Setup == EHandEyeSetup.EyeInHand) overlays.AddRange(PointCloudOverlay.PoseAxes(cameras[i], axis / 2, $"第 {i + 1} 组相机"));
+        }
+        if (result.Setup == EHandEyeSetup.EyeToHand) overlays.AddRange(PointCloudOverlay.PoseAxes(result.CameraPose, axis, "相机"));
+        overlays.AddRange(PointCloudOverlay.PoseAxes(expected[0], axis / 2, "标定物"));
+        int outliers = Enumerable.Range(0, n).Count(Outlier);
+        string caption = $"基座坐标系；灰：工具位置，绿/红：各组算出的标定物位置（红 {outliers} 组偏差大），线：" + (result.Setup == EHandEyeSetup.EyeInHand ? "工具→相机→标定物" : "相机→标定物→工具");
+        return new WorkflowPointCloudScene(new WorkflowPointCloud(Guid.NewGuid().ToString("N"), string.Empty, cloud, "手眼标定"), overlays: overlays, caption: caption, coloring: EPointCloudColoring.Rgb);
+    }
+
+    private static double Sq(double v) => v * v;
 }

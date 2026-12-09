@@ -8,7 +8,8 @@ using DP.Vision;
 namespace DP.WorkFlow.Vision.UI.Wpf;
 
 /// <summary>
-/// 截面轮廓节点的左侧“截面曲线”页：距离—高度曲线，标出最高/最低点；鼠标在曲线上移动时显示该采样，并在图上用青色十字标出位置。
+/// 截面轮廓、间隙面差节点的左侧“截面曲线”页：距离—高度曲线，标出最高/最低点、拟合表面（绿色虚线）和边缘（橙色竖线）；
+/// 鼠标在曲线上移动时显示该采样，并在图上用青色十字标出位置。
 /// </summary>
 internal sealed class VisionProfileChartControl : DockPanel
 {
@@ -30,7 +31,7 @@ internal sealed class VisionProfileChartControl : DockPanel
         Reload();
     }
 
-    internal WorkflowHeightProfile? Profile { get; private set; }
+    internal IWorkflowHeightProfileFact? Profile { get; private set; }
     internal VisionProfileExtension Extension => _extension;
     internal void ShowHover(string text) => _hover.Text = text;
 
@@ -53,6 +54,9 @@ internal sealed class VisionProfileChartControl : DockPanel
         private static readonly Pen CursorPen = Frozen(new Pen(Frozen(new SolidColorBrush(Color.FromRgb(0x22, 0xD3, 0xEE))), 1) { DashStyle = DashStyles.Dash });
         private static readonly Brush High = Frozen(new SolidColorBrush(Color.FromRgb(0xEF, 0x44, 0x44)));
         private static readonly Brush Low = Frozen(new SolidColorBrush(Color.FromRgb(0x3B, 0x82, 0xF6)));
+        private static readonly Pen GuidePen = Frozen(new Pen(Frozen(new SolidColorBrush(Color.FromRgb(0x22, 0xC5, 0x5E))), 1.2) { DashStyle = DashStyles.Dash });
+        private static readonly Brush MarkerBrush = Frozen(new SolidColorBrush(Color.FromRgb(0xF5, 0x9E, 0x0B)));
+        private static readonly Pen MarkerPen = Frozen(new Pen(MarkerBrush, 1.2));
         private VisionProfileChart? _layout;
         private int? _hover;
 
@@ -97,6 +101,23 @@ internal sealed class VisionProfileChartControl : DockPanel
             geometry.Freeze();
             dc.PushClip(new System.Windows.Media.RectangleGeometry(new Rect(left, top, width, height)));
             dc.DrawGeometry(null, Curve, geometry);
+            if (owner.Profile is { } profile)
+            {
+                foreach (var guide in profile.Guides)
+                {
+                    var a = layout.Map(guide.FromDistance, guide.FromHeight);
+                    var b = layout.Map(guide.ToDistance, guide.ToHeight);
+                    dc.DrawLine(GuidePen, new Point(a.X, a.Y), new Point(b.X, b.Y));
+                }
+                foreach (var marker in profile.Markers)
+                {
+                    double x = layout.Map(marker.Distance, 0).X;
+                    if (double.IsNaN(x) || x < left || x > left + width) continue;
+                    dc.DrawLine(MarkerPen, new Point(x, top), new Point(x, top + height));
+                    var label = Text(marker.Label, dip, MarkerBrush);
+                    dc.DrawText(label, new Point(Math.Min(x + 3, left + width - label.Width), top + height - label.Height - 2));
+                }
+            }
             if (layout.Locate(layout.Highest) is PointD hi) dc.DrawEllipse(High, null, new Point(hi.X, hi.Y), 4, 4);
             if (layout.Locate(layout.Lowest) is PointD lo) dc.DrawEllipse(Low, null, new Point(lo.X, lo.Y), 4, 4);
             if (_hover is int index && layout.Locate(index) is PointD p)
@@ -125,8 +146,8 @@ internal sealed class VisionProfileChartControl : DockPanel
             _hover = null; owner.ShowHover(""); owner.Extension.SetHover(null); InvalidateVisual();
         }
 
-        private static FormattedText Text(string text, double dip) =>
-            new(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, new Typeface("Microsoft YaHei UI"), 11, Brushes.Gray, dip);
+        private static FormattedText Text(string text, double dip, Brush? brush = null) =>
+            new(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, new Typeface("Microsoft YaHei UI"), 11, brush ?? Brushes.Gray, dip);
 
         private static T Frozen<T>(T freezable) where T : Freezable { freezable.Freeze(); return freezable; }
     }
