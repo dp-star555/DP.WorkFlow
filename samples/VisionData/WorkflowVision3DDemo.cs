@@ -2,12 +2,11 @@ using System.Globalization;
 using System.IO;
 using DP.Vision;
 using DP.Vision.Algorithms;
-using DP.WorkFlow.UI;
 
 namespace DP.WorkFlow.Samples;
 
 /// <summary>
-/// 三维示例数据（全部由代码生成，不依赖相机或外部文件）与预置三维流程。示例宿主和测试共用。
+/// 三维示例数据（全部由代码生成，不依赖相机或外部文件）。预置流程和检查在 Cases/VisionCases3D.cs。
 /// 单位 mm；高度图像素间距 0.05 mm。
 /// </summary>
 public static class WorkflowVision3DDemo
@@ -155,110 +154,4 @@ public static class WorkflowVision3DDemo
 
     private static double Sq(double v) => v * v;
     private static double Gaussian(Random random) => Math.Sqrt(-2 * Math.Log(1 - random.NextDouble())) * Math.Cos(2 * Math.PI * random.NextDouble());
-
-    // ---- 预置流程 ----
-
-    /// <summary>高度测量、段差、高度阈值与共面度（零件高度图）。</summary>
-    public static void PopulateHeight(WorkflowDesignerSession session, string root)
-    {
-        var read = Add<ReadVisionHeightMapNodeModel>(session, "Vision3D.ReadHeightMap", 0);
-        read.FilePath = PartHeightMap(root); read.HasInvalidValue = false;
-        var filter = Add<FilterVisionHeightMapNodeModel>(session, "Vision3D.FilterHeightMap", 1);
-        filter.HeightMap = Input<WorkflowHeightMap>(read.Id);
-        var map = Input<WorkflowHeightMap>(filter.Id);
-        var plane = Map(Add<FitVisionPlaneNodeModel>(session, "Vision3D.FitPlane", 2), map, Rect("底面", 110, 80, 160, 100));
-        plane.DistanceThreshold = .02;
-        var reference = Map(Add<MeasureVisionHeightNodeModel>(session, "Vision3D.MeasureHeight", 3), map, Rect("参考区", 200, 80, 30, 60));
-        reference.ReferencePlane = Input<WorkflowPlaneFit>(plane.Id); reference.Statistic = EHeightStatistic.Median;
-        var step = Map(Add<MeasureVisionHeightNodeModel>(session, "Vision3D.MeasureHeight", 4), map, Rect("凸台", 280, 80, 80, 60));
-        step.ReferencePlane = Input<WorkflowPlaneFit>(plane.Id); step.ReferenceMeasurement = Input<WorkflowHeightMeasurement>(reference.Id);
-        step.Statistic = EHeightStatistic.Median; step.JudgeLimits = true; step.Lower = .45; step.Upper = .55;
-        var threshold = Map(Add<VisionHeightThresholdNodeModel>(session, "Vision3D.HeightThreshold", 5), map);
-        threshold.ReferencePlane = Input<WorkflowPlaneFit>(plane.Id); threshold.Lower = .1;
-        var pads = Map(Add<MeasureVisionCoplanarityNodeModel>(session, "Vision3D.Coplanarity", 6), map,
-            Rect("焊盘1", 60, 200, 16, 16), Rect("焊盘2", 140, 200, 16, 16), Rect("焊盘3", 60, 260, 16, 16), Rect("焊盘4", 140, 260, 16, 16));
-        pads.MaxCoplanarity = .05;
-        Chain(session, read, filter, plane, reference, step, threshold, pads);
-    }
-
-    /// <summary>截面轮廓与间隙面差。</summary>
-    public static void PopulateGapFlush(WorkflowDesignerSession session, string root)
-    {
-        var read = Add<ReadVisionHeightMapNodeModel>(session, "Vision3D.ReadHeightMap", 0);
-        read.FilePath = GapHeightMap(root); read.HasInvalidValue = false;
-        var map = Input<WorkflowHeightMap>(read.Id);
-        var profile = Map(Add<MeasureVisionProfileNodeModel>(session, "Vision3D.MeasureProfile", 1), map, Rect("profile", 150, 60, 280, 6));
-        profile.Step = 1; profile.JudgeLimits = true; profile.Lower = .5; profile.Upper = 1.2;
-        var gap = Map(Add<MeasureVisionGapFlushNodeModel>(session, "Vision3D.GapFlush", 2), map, Rect("截面", 150, 60, 280, 6));
-        gap.JudgeGap = true; gap.GapLower = .9; gap.GapUpper = 1.1; gap.JudgeFlush = true; gap.FlushLower = .15; gap.FlushUpper = .25;
-        Chain(session, read, profile, gap);
-    }
-
-    /// <summary>文件夹模式模拟三维相机连续采集：每运行一次读下一帧，第 4 帧凸台超差判 NG。</summary>
-    public static void PopulateFolder(WorkflowDesignerSession session, string root)
-    {
-        var read = Add<ReadVisionHeightMapNodeModel>(session, "Vision3D.ReadHeightMap", 0);
-        read.SourceMode = EWorkflow3DFileSource.Folder; read.FolderPath = HeightMapFolder(root); read.Loop = true; read.HasInvalidValue = false;
-        var map = Input<WorkflowHeightMap>(read.Id);
-        var plane = Map(Add<FitVisionPlaneNodeModel>(session, "Vision3D.FitPlane", 1), map, Rect("底面", 110, 80, 160, 100));
-        plane.DistanceThreshold = .02;
-        var step = Map(Add<MeasureVisionHeightNodeModel>(session, "Vision3D.MeasureHeight", 2), map, Rect("凸台", 280, 80, 80, 60));
-        step.ReferencePlane = Input<WorkflowPlaneFit>(plane.Id); step.Statistic = EHeightStatistic.Median;
-        step.JudgeLimits = true; step.Lower = .45; step.Upper = .55;
-        Chain(session, read, plane, step);
-    }
-
-    /// <summary>点云：滤波 → 表面匹配定位工件 → 转机器人坐标；聚类 → 拟合球。</summary>
-    public static void PopulatePointCloud(WorkflowDesignerSession session, string root)
-    {
-        var read = Add<ReadVisionPointCloudNodeModel>(session, "Vision3D.ReadPointCloud", 0);
-        read.FilePath = ScenePointCloud(root);
-        var filter = Add<FilterVisionPointCloudNodeModel>(session, "Vision3D.FilterPointCloud", 1);
-        filter.Cloud = Input<WorkflowPointCloud>(read.Id);
-        // 去掉桌面（z ≤ 0.5）和稀疏离群点。
-        filter.Crop = true; filter.MinX = -100; filter.MaxX = 100; filter.MinY = -100; filter.MaxY = 100; filter.MinZ = .5; filter.MaxZ = 100;
-        filter.OutlierNeighbors = 8; filter.OutlierStdRatio = 2;
-        var match = Add<MatchVisionSurfaceNodeModel>(session, "Vision3D.SurfaceMatch", 2);
-        match.ModelPath = ModelPointCloud(root); match.Scene = Input<WorkflowPointCloud>(filter.Id); match.MinScore = .3;
-        var robot = Add<VisionPoseToRobotNodeModel>(session, "Vision3D.PoseToRobot", 3);
-        robot.Pose = Input<Pose3D>(match.Id, "Pose"); robot.CalibrationPath = HandEyeCalibration(root);
-        var cluster = Add<ClusterVisionPointCloudNodeModel>(session, "Vision3D.ClusterPointCloud", 4);
-        cluster.Cloud = Input<WorkflowPointCloud>(filter.Id); cluster.Tolerance = 2; cluster.MinPoints = 500;
-        cluster.SelectedIndex = 1; cluster.JudgeCount = true; cluster.MinCount = 3; cluster.MaxCount = 3;
-        var sphere = Add<FitVisionPrimitiveNodeModel>(session, "Vision3D.FitPrimitive", 5);
-        sphere.Cloud = Input<WorkflowPointCloud>(cluster.Id, "Selected"); sphere.Kind = EPrimitiveKind.Sphere; sphere.DistanceThreshold = .1;
-        sphere.JudgeRadius = true; sphere.RadiusLower = 4.9; sphere.RadiusUpper = 5.1;
-        Chain(session, read, filter, match, robot, cluster, sphere);
-    }
-
-    /// <summary>手眼标定（眼在手外）：结果写到标定文件，点云页看各组误差（第 7 组故意录错）。</summary>
-    public static void PopulateHandEye(WorkflowDesignerSession session, string root)
-    {
-        var calibrate = Add<CalibrateVisionHandEyeNodeModel>(session, "Vision3D.HandEyeCalibrate", 0);
-        calibrate.SamplesPath = HandEyeSamples(root); calibrate.Setup = EHandEyeSetup.EyeToHand; calibrate.OutputPath = HandEyeCalibration(root);
-        Chain(session, calibrate);
-    }
-
-    private static T Add<T>(WorkflowDesignerSession session, string type, int column) where T : class, IWorkflowNodeModel =>
-        session.AddNode(type, 280 + 200 * column, 80).Node as T ?? throw new InvalidOperationException($"节点 {type} 不是 {typeof(T).Name}。");
-
-    private static T Map<T>(T node, WorkflowInput<WorkflowHeightMap> map, params WorkflowVisionRoi[] regions) where T : AnalyzeVisionHeightMapNodeModel
-    {
-        node.HeightMap = map;
-        node.Regions.Clear();
-        node.Regions.AddRange(regions);
-        return node;
-    }
-
-    private static WorkflowVisionRoi Rect(string id, double cx, double cy, double width, double height) =>
-        new() { Id = id, Shape = EWorkflowVisionRoiShape.Rectangle, CenterX = cx, CenterY = cy, Width = width, Height = height };
-
-    private static WorkflowInput<T> Input<T>(string nodeId, string member = "$") =>
-        WorkflowInput<T>.FromBinding(new WorkflowBindingKey(nodeId, member));
-
-    private static void Chain(WorkflowDesignerSession session, params IWorkflowNodeModel[] nodes)
-    {
-        string previous = "Start";
-        foreach (var node in nodes) { session.Connect(previous, WorkflowPorts.Success, node.Id); previous = node.Id; }
-    }
 }
