@@ -6,5 +6,5 @@ public static partial class VisionCaseLibrary
     /// <summary>全部案例。</summary>
     public static IReadOnlyList<VisionCase> All { get; } = Create();
 
-    private static IReadOnlyList<VisionCase> Create() => ImageCases().Concat(RegionCases()).Concat(MeasureCases()).Concat(GeometryCases()).Concat(CalibrationCases()).Concat(InspectCases()).ToList();
+    private static IReadOnlyList<VisionCase> Create() => ImageCases().Concat(RegionCases()).Concat(MeasureCases()).Concat(GeometryCases()).Concat(CalibrationCases()).Concat(InspectCases()).Concat(ThreeDCases()).ToList();
 }
