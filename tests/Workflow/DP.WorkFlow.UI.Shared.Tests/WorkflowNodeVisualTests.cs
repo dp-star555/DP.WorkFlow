@@ -12,20 +12,20 @@ public sealed class WorkflowNodeVisualTests
         var failed = new WorkflowPortDescriptor(WorkflowPorts.Failed, WorkflowPortDirection.Output);
 
         // 上进下出、单出口：没有正文，节点只有 48 高的标题行。
-        var plain = WorkflowDesignerGeometry.GetNodeRows(new[] { (input, WorkflowPortSide.Top), (success, WorkflowPortSide.Bottom) }, 0);
+        var plain = WorkflowDesignerGeometry.GetNodeRows(new[] { (input, WorkflowPortSide.Top), (success, WorkflowPortSide.Bottom) });
         Assert.Equal(0, plain.Count);
         Assert.Equal(WorkflowDesignerGeometry.HeaderHeight, plain.NodeHeight);
 
-        // 下边两个出口要显示名称：一行名称行；两个外置数据成员各一行。
+        // 下边两个出口要显示名称：一行名称行。
         var rows = WorkflowDesignerGeometry.GetNodeRows(
-            new[] { (input, WorkflowPortSide.Top), (success, WorkflowPortSide.Bottom), (failed, WorkflowPortSide.Bottom) }, 2);
-        Assert.Equal(new WorkflowNodeRows(0, 0, 2, 1), rows);
-        Assert.Equal(48 + 3 * 24, rows.NodeHeight);
+            new[] { (input, WorkflowPortSide.Top), (success, WorkflowPortSide.Bottom), (failed, WorkflowPortSide.Bottom) });
+        Assert.Equal(new WorkflowNodeRows(0, 0, 1), rows);
+        Assert.Equal(48 + 24, rows.NodeHeight);
 
         // 侧边端口逐行排列，行数取两边的较大者。
         var side = WorkflowDesignerGeometry.GetNodeRows(
-            new[] { (input, WorkflowPortSide.Left), (success, WorkflowPortSide.Right), (failed, WorkflowPortSide.Right) }, 0);
-        Assert.Equal(new WorkflowNodeRows(0, 2, 0, 0), side);
+            new[] { (input, WorkflowPortSide.Left), (success, WorkflowPortSide.Right), (failed, WorkflowPortSide.Right) });
+        Assert.Equal(new WorkflowNodeRows(0, 2, 0), side);
     }
 
     [Fact]
@@ -127,7 +127,9 @@ public sealed class WorkflowNodeVisualTests
         Assert.Equal("camera", WorkflowNodeIcons.Resolve("Vision.Unknown", "5.Vision/1.取图/相机").Key);
         Assert.Equal(WorkflowNodeIcons.DefaultKey, WorkflowNodeIcons.Resolve("Unknown", "Unknown").Key);
         Assert.Equal("clock", WorkflowNodeIcons.Resolve("Unknown", null, "clock").Key);
-        Assert.NotEqual(WorkflowNodeIcons.DefaultKey, WorkflowNodeIcons.Resolve("Delay", null).Key);
+        // 节点图标写在节点特性上（R7-a），界面不再按节点类型映射。
+        var delay = new WorkflowNodeCatalog().RegisterStandardNodes().GetOrThrow("Delay");
+        Assert.Equal("clock", WorkflowNodeIcons.Resolve(delay.NodeType, delay.Category, delay.Icon).Key);
 
         // 节点定义可以直接声明路径数据；无法解析的声明被忽略，按类型和分类继续查找。
         var custom = WorkflowNodeIcons.Resolve("Unknown", null, "M4 4L20 20");
@@ -158,12 +160,29 @@ public sealed class WorkflowNodeVisualTests
         public override string NodeType => Key;
     }
 
-    private static WorkflowRuntimeSnapshot Snapshot(E_WorkflowExecutionState state, string nodeId, E_NodeState nodeState) => new(
+    [Fact]
+    public void NodeCard_ShowsVerdictBeforeDuration()
+    {
+        var session = new WorkflowDesignerSession(new WorkflowDocument { Name = "Verdict" }, new WorkflowNodeCatalog().RegisterStandardNodes());
+        var node = session.AddNode("Delay", 0, 0);
+        Assert.Null(WorkflowDesignerInteraction.GetRuntimeVerdictText(session, node));
+        session.SetRuntimeSnapshot(Snapshot(E_WorkflowExecutionState.Completed, node.Node.Id, E_NodeState.Completed));
+        Assert.Null(WorkflowDesignerInteraction.GetRuntimeVerdictText(session, node)); // 输出没有判定
+        Assert.Equal("5.0ms", WorkflowDesignerInteraction.GetRuntimeDetailText(session, node));
+        session.SetRuntimeSnapshot(Snapshot(E_WorkflowExecutionState.Completed, node.Node.Id, E_NodeState.Completed, passed: false));
+        Assert.Equal("NG", WorkflowDesignerInteraction.GetRuntimeVerdictText(session, node));
+        Assert.Equal("NG  5.0ms", WorkflowDesignerInteraction.GetRuntimeDetailText(session, node));
+        Assert.Equal(WorkflowDesignerPalette.VerdictNg, WorkflowDesignerInteraction.VerdictColor("NG"));
+        session.SetRuntimeSnapshot(Snapshot(E_WorkflowExecutionState.Running, node.Node.Id, E_NodeState.Running, passed: true));
+        Assert.Null(WorkflowDesignerInteraction.GetRuntimeVerdictText(session, node)); // 运行中不显示上一次的判定
+    }
+
+    private static WorkflowRuntimeSnapshot Snapshot(E_WorkflowExecutionState state, string nodeId, E_NodeState nodeState, bool? passed = null) => new(
         Guid.NewGuid(), 1, DateTimeOffset.UtcNow, "Visual", state, nodeId,
         Array.Empty<string>(), new Dictionary<long, WorkflowActiveTokenInfo>(), TimeSpan.Zero,
         new Dictionary<string, WorkflowNodeRuntimeInfo>
         {
-            [nodeId] = new(nodeId, nodeState, 1, 1, DateTimeOffset.UtcNow, null, TimeSpan.FromMilliseconds(5))
+            [nodeId] = new(nodeId, nodeState, 1, 1, DateTimeOffset.UtcNow, null, TimeSpan.FromMilliseconds(5), Passed: passed)
         },
         new Dictionary<long, WorkflowParallelScopeInfo>(),
         new Dictionary<string, WorkflowChildRuntimeInfo>(),

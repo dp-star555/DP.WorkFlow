@@ -36,7 +36,8 @@ public enum EWorkflowVisionPixelFormat
 
 /// <summary>统一文件、目录及相机取图入口，输出具有独立租约和帧身份的 ImageFrame。</summary>
 [WorkflowNode("Vision.AcquireFrame", DisplayName = "图像获取", Category = WorkflowVisionCategories.Acquisition,
-    Description = "选择文件、文件夹或相机来源，输出统一图像帧。")]
+    Description = "选择文件、文件夹或相机来源，输出统一图像帧。", OutputType = typeof(DP.Vision.ImageFrame))]
+[WorkflowOutputPorts(WorkflowPorts.Success, FailurePort = true)]
 public sealed class AcquireVisionImageNodeModel : WorkflowNodeModel, IWorkflowNodeConfigurationValidator, IWorkflowVisionAlgorithmNode
 {
     /// <inheritdoc/>
@@ -67,7 +68,7 @@ public sealed class AcquireVisionImageNodeModel : WorkflowNodeModel, IWorkflowNo
     public string FolderPath { get; set; } = string.Empty;
 
     /// <summary>目录筛选的扩展名。</summary>
-    [WorkflowProperty("文件类型", "用分号分隔图像扩展名，例如 .png;.bmp;.jpg。", Category = "文件夹参数")]
+    [WorkflowProperty("文件类型", "用分号分隔图像扩展名，例如 .png;.bmp;.jpg。", Category = "文件夹参数", Advanced = true)]
     [WorkflowPropertyVisibleWhen(nameof(SourceMode), nameof(EWorkflowVisionImageSource.Folder))]
     public string Extensions { get; set; } = ".png;.bmp;.jpg;.jpeg;.tif;.tiff;.pgm;.ppm";
 
@@ -80,6 +81,11 @@ public sealed class AcquireVisionImageNodeModel : WorkflowNodeModel, IWorkflowNo
     [WorkflowProperty("每次运行从头读取", "关闭时，同一宿主的多次运行继续读取下一张；开启时每次根运行从第一张开始。目录、筛选、循环选项或文件清单变化也会重置。", Category = "文件夹参数")]
     [WorkflowPropertyVisibleWhen(nameof(SourceMode), nameof(EWorkflowVisionImageSource.Folder))]
     public bool RestartFolderEachRun { get; set; }
+
+    /// <summary>离线图像的拍摄相机身份。</summary>
+    [WorkflowProperty("相机标识", "这些离线图像是哪台相机拍的（填该相机的逻辑源名）。标定会据此确认图像来自标定过的相机；留空表示未知，不做相机检查。", Category = "图像来源")]
+    [WorkflowPropertyVisibleWhen(nameof(SourceMode), nameof(EWorkflowVisionImageSource.File), nameof(EWorkflowVisionImageSource.Folder))]
+    public string CameraId { get; set; } = string.Empty;
 
     /// <summary>持久化一次的相机逻辑源；编辑代理按当前相机形态筛选候选。</summary>
     [Browsable(false)]
@@ -168,14 +174,27 @@ public sealed class AcquireVisionImageNodeModel : WorkflowNodeModel, IWorkflowNo
 }
 
 /// <summary>统一调度离线读图与中立采集主干，不在相机回调中直接执行节点。</summary>
-public sealed class AcquireVisionImageNodeHandler : WorkflowNodeHandler<AcquireVisionImageNodeModel>
+public sealed class AcquireVisionImageNodeHandler : WorkflowSideEffectFreeNodeHandler<AcquireVisionImageNodeModel>
 {
+    /// <inheritdoc />
+    protected override IEnumerable<WorkflowRuntimeCapabilityRequirement> GetRequiredCapabilities(AcquireVisionImageNodeModel node)
+    {
+        var source = node.SourceMode switch
+        {
+            EWorkflowVisionImageSource.File => WorkflowRuntimeCapabilityRequirement.Require<IImageFileReader>(),
+            EWorkflowVisionImageSource.Folder => WorkflowRuntimeCapabilityRequirement.Require<IWorkflowVisionFolderSource>(),
+            EWorkflowVisionImageSource.AreaCamera or EWorkflowVisionImageSource.LineCamera => WorkflowRuntimeCapabilityRequirement.Require<IVisionAcquisition>(),
+            _ => throw new InvalidOperationException("图像来源类型未定义。")
+        };
+        return new[] { source, WorkflowRuntimeCapabilityRequirement.Require<IWorkflowVisionFrameScope>() };
+    }
+
     /// <inheritdoc/>
     protected override ValueTask<NodeExecutionResult> ExecuteAsync(AcquireVisionImageNodeModel node,
         IWorkflowNodeExecutionContext context, CancellationToken cancellationToken) => node.SourceMode switch
     {
-        EWorkflowVisionImageSource.File => VisionFrameAcquisition.ReadFileAsync(node.FilePath, node.Algorithm, context, node.PixelFormat, cancellationToken),
-        EWorkflowVisionImageSource.Folder => VisionFrameAcquisition.ReadFolderAsync(node.Id, node.Algorithm, context, node.PixelFormat, cancellationToken),
+        EWorkflowVisionImageSource.File => VisionFrameAcquisition.ReadFileAsync(node.FilePath, node.Algorithm, context, node.PixelFormat, cancellationToken, node.CameraId),
+        EWorkflowVisionImageSource.Folder => VisionFrameAcquisition.ReadFolderAsync(node.Id, node.Algorithm, context, node.PixelFormat, cancellationToken, node.CameraId),
         EWorkflowVisionImageSource.AreaCamera or EWorkflowVisionImageSource.LineCamera =>
             VisionCaptureNodeExecution.ExecuteAsync(context, node.Id, node.Source, node.CreateRequest(), node.PixelFormat, cancellationToken),
         _ => throw new InvalidOperationException("图像来源类型未定义。")

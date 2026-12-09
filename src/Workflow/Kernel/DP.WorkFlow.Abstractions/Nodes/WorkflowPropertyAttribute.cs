@@ -29,4 +29,10 @@ public sealed class WorkflowPropertyAttribute : Attribute
 
     /// <summary>属性存储为弧度，面板以度编辑；支持double、double集合及WorkflowInput&lt;double&gt;固定值，绑定保持原单位。</summary>
     public bool DisplayRadiansAsDegrees { get; set; }
+
+    /// <summary>
+    /// 高级参数：一般不用改的调优项（采样步长、预算、队列、模型预处理……）。参数页默认只显示常用参数，
+    /// 勾选“显示高级参数”或搜索时才出现，避免复杂节点一打开就是一长串。
+    /// </summary>
+    public bool Advanced { get; set; }
 }

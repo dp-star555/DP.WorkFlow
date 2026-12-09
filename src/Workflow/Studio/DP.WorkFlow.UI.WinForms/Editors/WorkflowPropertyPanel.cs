@@ -14,6 +14,7 @@ public sealed partial class WorkflowPropertyPanel : UserControl
 {
     private WorkflowDesignerSession? _session;
     private WorkflowPropertyChoiceProvider? _choiceProvider;
+    private IServiceProvider? _services;
     private Func<IWorkflowNodeModel, IReadOnlyList<WorkflowPropertyEntry>>? _additionalProperties;
 
     /// <summary>领域描述生成的附加属性；与普通属性共用提交及撤销。</summary>
@@ -29,8 +30,6 @@ public sealed partial class WorkflowPropertyPanel : UserControl
     private int _inputEditorGeneration;
     private bool _hideScriptProperty;
     private readonly ModernPropertyGrid.WinForms.ModernPropertyGrid _modernGrid;
-    private readonly FlowLayoutPanel _modernActions;
-    private readonly TableLayoutPanel _modernHost;
     private WorkflowPropertyObjectAdapter? _modernAdapter;
     private string? _modernSchemaKey;
     // 各输入属性当前的来源/绑定形态；只有它变化时只重建该行编辑器，不重建整张表格。
@@ -49,25 +48,15 @@ public sealed partial class WorkflowPropertyPanel : UserControl
         _modernGrid = new ModernPropertyGrid.WinForms.ModernPropertyGrid
         {
             Dock = DockStyle.Fill,
-            Theme = ModernTheme.Dark
+            Theme = WorkflowWinFormsTheme.Modern
         };
-        _modernActions = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            AutoSize = true,
-            FlowDirection = FlowDirection.LeftToRight,
-            WrapContents = true,
-            Padding = new Padding(8, 5, 8, 3),
-            Visible = false
-        };
-        _modernHost = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
-        _modernHost.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        _modernHost.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        _modernHost.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        _modernHost.Controls.Add(_modernActions, 0, 0);
-        _modernHost.Controls.Add(_modernGrid, 0, 1);
-        Controls.Add(_modernHost);
-        _modernHost.BringToFront();
+        Controls.Add(_modernGrid);
+        Controls.Add(_advanced);
+        Controls.Add(_modifiedOnly);
+        _modernGrid.BringToFront();
+        _modifiedOnly.CheckedChanged += (_, _) => Rebuild();
+        _advanced.Checked = s_showAdvanced;
+        _advanced.CheckedChanged += (_, _) => { if (s_showAdvanced == _advanced.Checked) return; s_showAdvanced = _advanced.Checked; Rebuild(); };
         _modernGrid.ValidationFailed += (_, eventArgs) => EditError?.Invoke(this, eventArgs.Exception.Message);
         _modernGrid.RegisterEditor(new WorkflowEditorProvider(
             entry => entry.EditorKind == WorkflowPropertyEditorKind.WorkflowInput,
@@ -151,6 +140,18 @@ public sealed partial class WorkflowPropertyPanel : UserControl
         }
     }
 
+    /// <summary>宿主交给流程的服务表；节点通过 <see cref="IWorkflowPropertyChoices"/> 用它提供下拉候选。</summary>
+    public IServiceProvider? Services
+    {
+        get => _services;
+        set
+        {
+            if (ReferenceEquals(_services, value)) return;
+            _services = value;
+            if (_model is not null) _model.Services = value;
+        }
+    }
+
     /// <summary>在专用脚本页面存在时隐藏参数表中的脚本正文。</summary>
     public bool HideScriptProperty
     {
@@ -174,7 +175,7 @@ public sealed partial class WorkflowPropertyPanel : UserControl
         _modernSchemaKey = null;
         if (_session is not null && !string.IsNullOrWhiteSpace(_startNodeId))
         {
-            _model = new WorkflowPropertyInspectorModel(_session, _startNodeId, _choiceProvider, _additionalProperties);
+            _model = new WorkflowPropertyInspectorModel(_session, _startNodeId, _choiceProvider, _additionalProperties) { Services = _services };
             _model.Changed += OnModelChanged;
         }
         Rebuild();
@@ -207,20 +208,22 @@ public sealed partial class WorkflowPropertyPanel : UserControl
         _building = true;
         try
         {
-            _modernActions.SuspendLayout();
-            _modernActions.Controls.Clear();
             if (_model?.SelectedNode is null)
             {
                 _modernAdapter = null;
                 _modernSchemaKey = null;
                 _inputEditorGeneration++;
                 _modernGrid.SelectedObject = null;
-                _modernActions.Visible = false;
                 return;
             }
 
-            AddModernOutputPortEditors();
-            _modernActions.Visible = _modernActions.Controls.Count > 0;
+            int advanced = _model.Entries.Count(entry => entry.IsAdvanced);
+            _advanced.Visible = advanced > 0;
+            _advanced.Text = $"显示高级参数（{advanced}）";
+            if (_advanced.Checked != s_showAdvanced) _advanced.Checked = s_showAdvanced;
+            int modified = _model.Entries.Count(entry => entry.IsModified);
+            _modifiedOnly.Visible = modified > 0 || _modifiedOnly.Checked;
+            _modifiedOnly.Text = $"只看已修改（{modified}）";
             var schemaKey = CreateModernSchemaKey();
             if (_modernAdapter is null)
             {
@@ -263,14 +266,21 @@ public sealed partial class WorkflowPropertyPanel : UserControl
         }
         finally
         {
-            _modernActions.ResumeLayout();
-            ApplyFixedStyle(_modernActions);
             _building = false;
         }
     }
 
+    // 高级参数默认隐藏；勾选“显示高级参数”后出现。勾选状态在本次程序运行内对所有参数面板保持。
+    private static bool s_showAdvanced;
+    private readonly ModernUI.WinForms.ModernCheckbox _advanced = new() { Text = "显示高级参数", Dock = DockStyle.Top, Height = 30, Visible = false, Theme = WorkflowWinFormsTheme.Modern };
+
+    // “只看已修改”：只列出与新建节点取值不同的参数，便于对照调过哪些参数。
+    private readonly ModernUI.WinForms.ModernCheckbox _modifiedOnly = new() { Text = "只看已修改", Dock = DockStyle.Top, Height = 30, Visible = false, Theme = WorkflowWinFormsTheme.Modern };
+
     private bool IsModernPropertyVisible(WorkflowPropertyEntry entry) =>
-        !HideScriptProperty || entry.Name != nameof(IWorkflowScriptNode.Script);
+        (!HideScriptProperty || entry.Name != nameof(IWorkflowScriptNode.Script))
+        && (!entry.IsAdvanced || s_showAdvanced || _modifiedOnly.Checked && entry.IsModified)
+        && (!_modifiedOnly.Checked || entry.IsModified);
 
     private string CreateModernSchemaKey() => (_model!.SelectedNode?.Id ?? string.Empty) + "\u001d" + string.Join("\u001f", _model.Entries
         .Where(IsModernPropertyVisible)
@@ -326,31 +336,6 @@ public sealed partial class WorkflowPropertyPanel : UserControl
             BeginInvoke(Rebuild);
         else
             Rebuild();
-    }
-
-    private void AddModernOutputPortEditors()
-    {
-        if (_session is null || _model?.SelectedNode is null) return;
-        var outputs = _session.GetDeclaredPorts(_model.SelectedNode.Id, WorkflowPortDirection.Output);
-        if (outputs.Count <= 1) return;
-        var canvasNode = _session.Canvas.Nodes.First(item => item.Node.Id == _model.SelectedNode.Id);
-        foreach (var port in outputs)
-        {
-            var text = $"启用输出 {WorkflowPorts.GetDisplayName(port.Key)}";
-            var check = new ModernCheckbox
-            {
-                Text = text,
-                Checked = !canvasNode.IsOutputPortHidden(port),
-                Theme = _modernGrid.Theme,
-                Size = new Size(TextRenderer.MeasureText(text, Font).Width + 32, 28),
-                Margin = new Padding(8, 2, 4, 2)
-            };
-            check.CheckedChanged += (_, _) =>
-            {
-                if (!_building) _session.SetOutputPortVisible(canvasNode.Node.Id, port.Key, check.Checked);
-            };
-            _modernActions.Controls.Add(check);
-        }
     }
 
     private Control CreateScriptLauncher(WorkflowPropertyEntry entry)
@@ -455,7 +440,7 @@ public sealed partial class WorkflowPropertyPanel : UserControl
             shown = text.Text;
             TryEdit(() => _model!.SetValue(entry, text.Text));
         };
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
+        var layout = new EditorLayout { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 36));
@@ -544,7 +529,7 @@ public sealed partial class WorkflowPropertyPanel : UserControl
             ScrollBars = ScrollBars.Both,
             WordWrap = false,
             Dock = DockStyle.Fill,
-            Font = new Font(FontFamily.GenericMonospace, 9),
+            Font = new Font(FontFamily.GenericMonospace, Font.Size),
             Text = entry.GetStructuredJson()
         };
         using var dialog = new Form
@@ -574,8 +559,8 @@ public sealed partial class WorkflowPropertyPanel : UserControl
             AllowUserToAddRows = true,
             AllowUserToDeleteRows = true,
             RowHeadersVisible = true,
-            BackgroundColor = Color.FromArgb(15, 23, 42),
-            ForeColor = Color.FromArgb(226, 232, 240)
+            BackgroundColor = WorkflowWinFormsTheme.Modern.Container,
+            ForeColor = WorkflowWinFormsTheme.Modern.Text
         };
         foreach (var column in table.Columns)
             grid.Columns.Add(column, column);
@@ -612,7 +597,7 @@ public sealed partial class WorkflowPropertyPanel : UserControl
         var generation = _inputEditorGeneration;
         var model = _model!;
         var node = model.SelectedNode;
-        var panel = new TableLayoutPanel
+        var panel = new EditorLayout
         {
             Dock = DockStyle.Fill,
             RowCount = 1,
@@ -633,7 +618,7 @@ public sealed partial class WorkflowPropertyPanel : UserControl
             ButtonType = bound ? ModernButtonType.Primary : ModernButtonType.Default,
             Dock = DockStyle.Fill,
             MinimumSize = new Size(0, 24),
-            Theme = ModernTheme.Dark,
+            Theme = WorkflowWinFormsTheme.Modern,
             Margin = new Padding(0, 0, 3, 0),
             AccessibleName = bound ? "来源：绑定" : "来源：固定值"
         };
@@ -736,7 +721,7 @@ public sealed partial class WorkflowPropertyPanel : UserControl
         Text = text,
         Dock = DockStyle.Fill,
         MinimumSize = new Size(0, 24),
-        Theme = ModernTheme.Dark,
+        Theme = WorkflowWinFormsTheme.Modern,
         LocalizationContext = LocalizationContext,
         Margin = Padding.Empty
     };
@@ -747,7 +732,7 @@ public sealed partial class WorkflowPropertyPanel : UserControl
         Dock = DockStyle.Fill,
         // ModernSelect 默认最小宽 120：单元格更窄时会伸进相邻单元格并盖住右侧控件；宽度交给所在单元格决定。
         MinimumSize = new Size(0, 24),
-        Theme = ModernTheme.Dark,
+        Theme = WorkflowWinFormsTheme.Modern,
         DropDownAnimationDuration = 0
     };
 
@@ -756,7 +741,7 @@ public sealed partial class WorkflowPropertyPanel : UserControl
     {
         Text = text,
         Dock = DockStyle.Fill,
-        Theme = ModernTheme.Dark,
+        Theme = WorkflowWinFormsTheme.Modern,
         Margin = Padding.Empty
     };
 
@@ -862,7 +847,7 @@ public sealed partial class WorkflowPropertyPanel : UserControl
             {
                 new DisplayNameAttribute(entry.DisplayName),
                 new CategoryAttribute(entry.Category),
-                new DescriptionAttribute(entry.Description)
+                new DescriptionAttribute(entry.HasDefault ? entry.Description + $" 默认值：{entry.DefaultText}。" : entry.Description)
             };
             if (entry.IsReadOnly) attributes.Add(ReadOnlyAttribute.Yes);
             if (entry.NumberMinimum.HasValue || entry.NumberMaximum.HasValue)
@@ -870,6 +855,8 @@ public sealed partial class WorkflowPropertyPanel : UserControl
                     entry.ValueType == typeof(int) || entry.ValueType == typeof(long) ? 1 : 0.1,
                     entry.ValueType == typeof(int) || entry.ValueType == typeof(long) ? 0 : 3));
             if (entry.GroupPath.Count != 0) attributes.Add(new PropertyGroupAttribute(entry.GroupPath.ToArray()));
+            // 组内顺序沿用共享模型（声明顺序）；分组顺序由 ModernPropertyGrid 按分组名排列。
+            attributes.Add(new PropertyOrderAttribute(entry.Order));
             if (!string.IsNullOrWhiteSpace(entry.EditorKey))
                 attributes.Add(new PropertyEditorKeyAttribute(entry.EditorKey));
             return attributes.ToArray();
@@ -877,4 +864,25 @@ public sealed partial class WorkflowPropertyPanel : UserControl
     }
 
     private static void ApplyFixedStyle(Control root) => WorkflowWinFormsStyle.Apply(root);
+
+    /// <summary>
+    /// 组合编辑器（来源按钮 + 值、路径 + 浏览）的外层：属性行的单元格按子控件的首选高度定高，
+    /// 普通 TableLayoutPanel 会报出默认尺寸（约 100 像素）把那一行撑高、名称和编辑器被裁掉。这里只报一行控件的高度。
+    /// </summary>
+    private sealed class EditorLayout : TableLayoutPanel
+    {
+        public override Size GetPreferredSize(Size proposedSize) =>
+            new(Math.Max(0, Math.Min(proposedSize.Width, Width)), LogicalToDeviceUnits(24));
+
+        /// <summary>
+        /// 属性行只给编辑器设宽度、高度保留默认的 100 像素（Windows CI 实测：行内区 34 高，编辑器 100 高被裁掉，
+        /// 输入框和按钮的下半截落在行外）。填充单行父表格时，高度不超过父表格内区的底边。
+        /// </summary>
+        protected override void SetBoundsCore(int x, int y, int width, int height, BoundsSpecified specified)
+        {
+            if (Dock == DockStyle.Fill && Parent is TableLayoutPanel { RowCount: 1 } parent)
+                height = Math.Min(height, Math.Max(MinimumSize.Height, parent.DisplayRectangle.Bottom - y - Margin.Bottom));
+            base.SetBoundsCore(x, y, width, height, specified);
+        }
+    }
 }

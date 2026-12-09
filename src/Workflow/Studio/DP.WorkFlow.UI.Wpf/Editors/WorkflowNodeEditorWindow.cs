@@ -1,25 +1,22 @@
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Input;
-using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using System.Windows.Threading;
-using DP.WorkFlow.UI;
+using ModernUI.Wpf;
 
 namespace DP.WorkFlow.UI.Wpf;
 
-/// <summary>WPF 节点工作台自定义页面渲染器。</summary>
+/// <summary>WPF 节点窗口的自定义页面渲染器。</summary>
 public interface IWorkflowWpfNodeEditorPageRenderer
 {
-    /// <summary>获取与 UI 无关页面描述匹配的稳定渲染器键。</summary>
+    /// <summary>与 UI 无关页面描述匹配的稳定渲染器键。</summary>
     string RendererKey { get; }
 
-    /// <summary>获取 Renderer 接受的强类型页面模型。</summary>
+    /// <summary>渲染器接受的强类型页面模型。</summary>
     Type ModelType { get; }
 
     /// <summary>为页面创建 WPF 元素。</summary>
     /// <param name="page">UI 无关页面描述。</param>
-    /// <returns>平台元素。</returns>
     FrameworkElement CreateElement(WorkflowNodeEditorPageDescriptor page);
 }
 
@@ -29,390 +26,361 @@ public interface IWorkflowWpfNodeEditorPageRenderer
 /// <param name="Content">分页内容。</param>
 public sealed record WorkflowWpfNodeEditorSidePanel(string PanelId, string Title, FrameworkElement Content);
 
-/// <summary>可选接口：渲染器在右侧主体页面之外，向左侧分页追加列表页。</summary>
+/// <summary>可选接口：渲染器在右侧主体之外，向左侧分页追加列表页。</summary>
 public interface IWorkflowWpfNodeEditorSidePanelRenderer
 {
     /// <summary>为页面创建左侧附加分页；没有时返回空序列。</summary>
     /// <param name="page">UI 无关页面描述。</param>
-    /// <returns>附加分页。</returns>
     IEnumerable<WorkflowWpfNodeEditorSidePanel> CreateSidePanels(WorkflowNodeEditorPageDescriptor page);
 }
 
-/// <summary>可自动容纳参数、子流程、脚本、图像和宿主扩展页面的统一 WPF 节点工作台。</summary>
-public sealed class WorkflowNodeEditorWindow : Window
+/// <summary>
+/// 节点窗口：顶部节点标题卡（图标、标题、类型 · 标识、上次运行状态）；左边分页卡（参数、输入输出、运行结果、渲染器贡献的列表页），
+/// 下面是应用 / 确定 / 取消；右边按页面顺序放子画布、脚本、图像等主体卡。没有主体页面时左边一栏占满。
+/// 渲染器（视觉、厂商工具等）优先于内置页面类型，可以替换默认页面而不修改本窗口。
+/// </summary>
+public sealed class WorkflowNodeEditorWindow : ModernWindow
 {
     private readonly WorkflowNodeEditorModel _model;
-    private readonly ContentControl _host;
-    private readonly ListBox _navigation;
     private readonly IReadOnlyDictionary<string, IWorkflowWpfNodeEditorPageRenderer> _renderers;
+    private readonly List<IDisposable> _resources = new();
+    private readonly List<WorkflowCanvasWorkspaceControl> _workspaces = new();
+    private readonly Button _apply;
+    private readonly Button _ok;
+    private DispatcherTimer? _readiness;
+    private bool _releasing;
+    private bool _released;
+    private bool? _closingResult;
 
-    /// <summary>初始化节点综合编辑窗口并创建对应页面。</summary>
-    public WorkflowNodeEditorWindow(
-        WorkflowNodeEditorModel model,
-        IEnumerable<IWorkflowWpfNodeEditorPageRenderer>? renderers = null)
+    /// <summary>用节点编辑模型和平台渲染器创建窗口。</summary>
+    /// <param name="model">节点编辑事务模型。</param>
+    /// <param name="renderers">宿主页面渲染器。</param>
+    /// <param name="owner">所属元素；可为空。</param>
+    public WorkflowNodeEditorWindow(WorkflowNodeEditorModel model, IEnumerable<IWorkflowWpfNodeEditorPageRenderer>? renderers = null, DependencyObject? owner = null)
     {
         _model = model ?? throw new ArgumentNullException(nameof(model));
         _renderers = CreateRendererIndex(renderers);
         ValidatePageRenderers(model.Pages, _renderers);
-        Title = model.PropertyEditorKey == null ? $"节点信息 - {model.Node.Title}"
-            : $"{model.Pages.Single(p => p.PropertyEditorKey == model.PropertyEditorKey).Title} - {model.Node.Title}";
-        var hasSpecialContent = model.Pages.Any(page => !IsSidePage(page));
-        // 脚本窗口要适配常见的 1366×768 工作区，不能默认超出屏幕高度。
-        Width = hasSpecialContent ? 1060 : 740;
-        Height = hasSpecialContent ? 720 : 680;
-        MinWidth = hasSpecialContent ? 760 : 620;
-        MinHeight = 520;
-        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        Title = model.PropertyEditorKey is null
+            ? $"节点信息 - {model.Node.Title}"
+            : $"{model.Pages.Single(page => page.PropertyEditorKey == model.PropertyEditorKey).Title} - {model.Node.Title}";
+        var hasMainContent = model.Pages.Any(page => !IsSidePage(page));
+        // 默认尺寸能完整放入 1366×768 工作区。
+        Width = hasMainContent ? 1280 : 1040;
+        Height = hasMainContent ? 720 : 680;
+        MinWidth = hasMainContent ? 900 : 760;
+        MinHeight = hasMainContent ? 560 : 480;
         ShowInTaskbar = false;
-        WorkflowWpfStyle.Apply(this);
+        Owner = Ui.WindowOf(owner);
+        WindowStartupLocation = Owner is null ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner;
 
-        var root = new Grid();
-        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(48) });
-        if (model.PropertyEditorKey == null)
+        _apply = Ui.Button("应用", "check", () => ApplyChanges());
+        _ok = Ui.Primary("确定", null, () =>
         {
-            // 标题在参数页“基本信息”中编辑；窗口标题跟随编辑副本同步。
+            if (ApplyChanges()) CloseWith(true);
+        });
+        _ok.IsDefault = false;
+        var cancel = Ui.Button("取消", null, () => CloseWith(false));
+        cancel.IsCancel = true;
+
+        if (model.PropertyEditorKey is null)
+        {
+            // 标题在参数页“基本信息”中编辑；窗口标题跟随编辑副本。
             model.EditingSession.Changed += OnEditingSessionChanged;
             Closed += (_, _) => model.EditingSession.Changed -= OnEditingSessionChanged;
         }
-        _navigation = new ListBox { Visibility = Visibility.Collapsed };
-        _host = new ContentControl { Content = CreateWorkspace() };
-        Grid.SetRow(_host, 0);
-        root.Children.Add(_host);
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        var apply = Button("应用");
-        var ok = Button("确定");
-        var cancel = Button("取消");
-        ok.IsDefault = true;
-        cancel.IsCancel = true;
-        apply.Click += (_, _) => ApplyChanges();
-        ok.Click += (_, _) => { if (ApplyChanges()) { DialogResult = true; Close(); } };
-        cancel.Click += (_, _) => { DialogResult = false; Close(); };
-        buttons.Children.Add(apply);
-        buttons.Children.Add(ok);
-        buttons.Children.Add(cancel);
-        if (model.Pages.Any(p => p.Model is IWorkflowNodeEditorCommitReadiness))
+        Content = new Border { Padding = new Thickness(14), Child = CreateWorkspace(Ui.Row(8, _apply, _ok, cancel)) };
+        if (model.Pages.Any(page => page.Model is IWorkflowNodeEditorCommitReadiness))
         {
-            var readiness = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
-            void UpdateReadiness() { apply.IsEnabled = ok.IsEnabled = model.CanApplyChanges; }
-            readiness.Tick += (_, _) => UpdateReadiness(); UpdateReadiness(); readiness.Start(); Closed += (_, _) => readiness.Stop();
+            _readiness = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+            _readiness.Tick += (_, _) => UpdateReadiness();
+            UpdateReadiness();
+            _readiness.Start();
         }
-        Grid.SetRow(buttons, 1);
-        root.Children.Add(buttons);
-        Content = root;
-        Loaded += (_, _) => FitToWorkingArea();
-        Closed += async (_, _) => await _model.DisposeAsync();
+        Loaded += (_, _) =>
+        {
+            FitToWorkingArea();
+            FindScriptEditor(this)?.FocusEditor();
+        };
     }
 
-    /// <summary>按系统工作区限制窗口大小，避免高 DPI 或低分辨率下底部命令被裁剪。</summary>
+    /// <summary>编辑模型。</summary>
+    public WorkflowNodeEditorModel Model => _model;
+
+    /// <inheritdoc />
+    protected override async void OnClosing(CancelEventArgs e)
+    {
+        base.OnClosing(e);
+        if (e.Cancel || _released) return;
+        // 页面（试运行、原生采集等）在 UI 线程仍可用时异步停止，再真正关闭窗口。
+        e.Cancel = true;
+        if (_releasing) return;
+        _releasing = true;
+        var result = _closingResult;
+        IsEnabled = false;
+        _readiness?.Stop();
+        foreach (var workspace in _workspaces) workspace.Release();
+        foreach (var resource in _resources) resource.Dispose();
+        try { await _model.DisposeAsync(); }
+        catch (Exception error) { System.Diagnostics.Trace.TraceError(error.ToString()); }
+        finally
+        {
+            _released = true;
+            await Dispatcher.BeginInvoke(new Action(() =>
+            {
+                try
+                {
+                    if (result is { } dialogResult) DialogResult = dialogResult;
+                    else Close();
+                }
+                catch (InvalidOperationException)
+                {
+                    Close();
+                }
+            }));
+        }
+    }
+
+    private void CloseWith(bool result)
+    {
+        _closingResult = result;
+        try { DialogResult = result; }
+        catch (InvalidOperationException) { Close(); }
+    }
+
+    private void UpdateReadiness() => _apply.IsEnabled = _ok.IsEnabled = _model.CanApplyChanges;
+
     private void FitToWorkingArea()
     {
-        var workingArea = SystemParameters.WorkArea;
-        Width = Math.Min(Width, Math.Max(MinWidth, workingArea.Width - 24));
-        Height = Math.Min(Height, Math.Max(MinHeight, workingArea.Height - 24));
+        var area = SystemParameters.WorkArea;
+        if (Width <= area.Width - 24 && Height <= area.Height - 24) return;
+        Width = Math.Min(Width, Math.Max(MinWidth, area.Width - 24));
+        Height = Math.Min(Height, Math.Max(MinHeight, area.Height - 24));
+        Left = area.Left + Math.Max(0, (area.Width - Width) / 2);
+        Top = area.Top + Math.Max(0, (area.Height - Height) / 2);
     }
 
     private void OnEditingSessionChanged(object? sender, WorkflowDesignerChangedEventArgs e)
     {
-        if (e.Kind != WorkflowDesignerChangeKind.Document) return;
-        if (Dispatcher.CheckAccess()) Title = $"节点信息 - {_model.EditingNode.Title}";
-        else _ = Dispatcher.BeginInvoke(() => Title = $"节点信息 - {_model.EditingNode.Title}");
+        if (e.Kind == WorkflowDesignerChangeKind.Document) Title = $"节点信息 - {_model.EditingNode.Title}";
     }
 
-    /// <summary>
-    /// 构建窗口主体。左侧为分页列表：参数、渲染器贡献的列表页（如视觉 ROI）和运行结果；
-    /// 右侧按页面顺序纵向放置子流程、脚本、图像等主体页面。没有主体页面时左侧分页铺满窗口。
-    /// </summary>
-    private FrameworkElement CreateWorkspace()
+    private FrameworkElement CreateWorkspace(FrameworkElement commands)
     {
+        commands.HorizontalAlignment = HorizontalAlignment.Right;
+        commands.Margin = new Thickness(0, 10, 0, 0);
         if (_model.PropertyEditorKey is { } key)
-            return CreatePageElement(_model.Pages.Single(p => p.PropertyEditorKey == key));
-        var visible = _model.Pages.Where(page => page.PropertyEditorKey == null).ToArray();
-        var specialPages = visible.Where(page => !IsSidePage(page)).ToArray();
-
-        var panels = new List<WorkflowWpfNodeEditorSidePanel>
         {
-            Panel(visible.Single(page => page.Kind == WorkflowNodeEditorPageKind.Properties))
-        };
-        // 复合节点的“输入输出”页紧跟参数页。
-        if (visible.FirstOrDefault(page => page.Kind == WorkflowNodeEditorPageKind.SubflowInterface) is { } subflowInterface)
-            panels.Add(Panel(subflowInterface));
-        var specialHost = new Grid();
-        for (var index = 0; index < specialPages.Length; index++)
-        {
-            var page = specialPages[index];
-            specialHost.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-            var group = new GroupBox { Header = page.Title, Content = CreatePageElement(page), Margin = new Thickness(3) };
-            Grid.SetRow(group, index);
-            specialHost.Children.Add(group);
-            if (ResolveRendererKey(page) is { } rendererKey && _renderers.TryGetValue(rendererKey, out var renderer)
-                && renderer is IWorkflowWpfNodeEditorSidePanelRenderer sides)
-                panels.AddRange(sides.CreateSidePanels(page));
+            var single = new DockPanel();
+            single.Children.Add(commands.Dock(Dock.Bottom));
+            single.Children.Add(CreatePageElement(_model.Pages.Single(page => page.PropertyEditorKey == key)));
+            return single;
         }
-        if (visible.FirstOrDefault(page => page.Kind == WorkflowNodeEditorPageKind.Results) is { } results)
-            panels.Add(Panel(results));
-        var side = CreateSidePanels(panels);
-        if (specialPages.Length == 0) return side;
+        var visible = _model.Pages.Where(page => page.PropertyEditorKey is null).ToArray();
+        var mainPages = visible.Where(page => !IsSidePage(page)).ToArray();
 
-        var layout = new Grid();
-        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(340), MinWidth = 280 });
-        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(5) });
-        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 360 });
-        layout.Children.Add(side);
-        var splitter = new GridSplitter { Width = 5, HorizontalAlignment = HorizontalAlignment.Stretch, Background = new SolidColorBrush(Color.FromRgb(51, 51, 55)) };
-        Grid.SetColumn(splitter, 1);
-        layout.Children.Add(splitter);
-        Grid.SetColumn(specialHost, 2);
-        layout.Children.Add(specialHost);
-        return layout;
+        // 先创建主体页面：页面模型可能在控件连接后才为参数页贡献操作按钮。
+        var sidePanels = new List<WorkflowWpfNodeEditorSidePanel>();
+        var mainElements = mainPages.Select(page =>
+        {
+            var element = CreatePageElement(page);
+            if (ResolveRenderer(page) is IWorkflowWpfNodeEditorSidePanelRenderer sides) sidePanels.AddRange(sides.CreateSidePanels(page));
+            return element;
+        }).ToArray();
+        var panels = new List<WorkflowWpfNodeEditorSidePanel> { Panel(visible.Single(page => page.Kind == WorkflowNodeEditorPageKind.Properties)) };
+        if (visible.FirstOrDefault(page => page.Kind == WorkflowNodeEditorPageKind.SubflowInterface) is { } subflowInterface) panels.Add(Panel(subflowInterface));
+        if (visible.FirstOrDefault(page => page.Kind == WorkflowNodeEditorPageKind.Results) is { } results) panels.Add(Panel(results));
+        if (visible.FirstOrDefault(page => page.Kind == WorkflowNodeEditorPageKind.Diagnostics) is { } diagnostics) panels.Add(Panel(diagnostics));
+        panels.AddRange(sidePanels);
+
+        var tabs = new TabControl { Padding = new Thickness(0, 8, 0, 0) };
+        foreach (var panel in panels) tabs.Items.Add(new TabItem { Header = panel.Title, Name = SafeName(panel.PanelId), Content = panel.Content });
+        tabs.SelectedIndex = 0;
+        var left = new DockPanel();
+        left.Children.Add(commands.Dock(Dock.Bottom));
+        left.Children.Add(new Card { Content = tabs, Padding = new Thickness(10, 8, 10, 10) });
+
+        var header = new Card { Content = CreateHeader(), Padding = new Thickness(14, 10, 14, 10) };
+        var root = Ui.Grid("*", "auto,10,*");
+        root.Children.Add(header.At(0));
+        if (mainPages.Length == 0)
+        {
+            root.Children.Add(left.At(2));
+            return root;
+        }
+        var body = Ui.Grid("380,10,*");
+        body.Children.Add(left.At(0, 0));
+        var mainHost = new Grid();
+        for (var index = 0; index < mainPages.Length; index++)
+        {
+            if (index > 0) mainHost.RowDefinitions.Add(new RowDefinition { Height = new GridLength(10) });
+            mainHost.RowDefinitions.Add(new RowDefinition());
+            var card = Ui.Card(mainPages[index].Title, mainElements[index]);
+            mainHost.Children.Add(card.At(index * 2));
+        }
+        body.Children.Add(mainHost.At(0, 2));
+        root.Children.Add(body.At(2));
+        return root;
 
         WorkflowWpfNodeEditorSidePanel Panel(WorkflowNodeEditorPageDescriptor page) => new(page.PageId, page.Title, CreatePageElement(page));
     }
 
-    /// <summary>只有一页时直接显示内容，多页时使用 TabControl 分页并默认选中参数页。</summary>
-    private static FrameworkElement CreateSidePanels(IReadOnlyList<WorkflowWpfNodeEditorSidePanel> panels)
+    private FrameworkElement CreateHeader()
     {
-        if (panels.Count == 1) return panels[0].Content;
-        var tabs = new TabControl { Margin = new Thickness(6, 6, 0, 0) };
-        foreach (var panel in panels)
-            tabs.Items.Add(new TabItem { Header = panel.Title, Name = panel.PanelId, Content = panel.Content });
-        tabs.SelectedIndex = 0;
-        return tabs;
+        var header = new WorkflowNodeHeader();
+        header.Show(_model.Session, _model.Node.Id);
+        return header;
     }
 
-    /// <summary>应用Changes。</summary>
+    /// <summary>左侧分页里的页面；其余（子画布、脚本、图像等）放右侧主体区。</summary>
+    private static bool IsSidePage(WorkflowNodeEditorPageDescriptor page) => page.Kind is WorkflowNodeEditorPageKind.Properties
+        or WorkflowNodeEditorPageKind.Diagnostics or WorkflowNodeEditorPageKind.Results or WorkflowNodeEditorPageKind.SubflowInterface;
+
+    private IWorkflowWpfNodeEditorPageRenderer? ResolveRenderer(WorkflowNodeEditorPageDescriptor page) =>
+        ResolveRendererKey(page) is { } key && _renderers.TryGetValue(key, out var renderer) ? renderer : null;
+
+    /// <summary>提交编辑副本（一次可撤销操作）；校验失败时提示并返回 false。</summary>
     private bool ApplyChanges()
     {
         try
         {
+            // 让正在编辑的文本框先提交。
+            if (System.Windows.Input.Keyboard.FocusedElement is TextBox focused)
+                focused.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
+            _apply.Focus();
             _model.ApplyChanges();
             return true;
         }
         catch (Exception exception) when (exception is InvalidOperationException or ArgumentException or FormatException or OverflowException)
         {
-            MessageBox.Show(this, exception.Message, "参数校验失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+            WorkflowMessage.Info(this, exception.Message, "参数校验失败");
             return false;
         }
     }
 
-    /// <summary>显示在左侧分页中的页面；其余页面（子画布、脚本、图像等）放在右侧主体区。</summary>
-    private static bool IsSidePage(WorkflowNodeEditorPageDescriptor page) => page.Kind is WorkflowNodeEditorPageKind.Properties
-        or WorkflowNodeEditorPageKind.Diagnostics or WorkflowNodeEditorPageKind.Results or WorkflowNodeEditorPageKind.SubflowInterface;
-
-    /// <summary>创建Page Element。</summary>
     private FrameworkElement CreatePageElement(WorkflowNodeEditorPageDescriptor page)
     {
-        var rendererKey = ResolveRendererKey(page);
-        if (rendererKey is not null && _renderers.TryGetValue(rendererKey, out var renderer))
+        if (ResolveRenderer(page) is { } renderer)
         {
             if (!renderer.ModelType.IsInstanceOfType(page.Model))
-                throw new InvalidOperationException(
-                    $"WPF Renderer“{rendererKey}”要求 {renderer.ModelType.FullName}，页面“{page.PageId}”提供了 {page.Model.GetType().FullName}。");
+                throw new InvalidOperationException($"WPF Renderer “{renderer.RendererKey}” requires {renderer.ModelType.FullName}; page “{page.PageId}” provides {page.Model.GetType().FullName}.");
             return renderer.CreateElement(page);
         }
         return page.Kind switch
         {
             WorkflowNodeEditorPageKind.Properties => CreateProperties((WorkflowPropertyEditorPageModel)page.Model),
             WorkflowNodeEditorPageKind.SubWorkflow => CreateSubWorkflow((WorkflowSubWorkflowEditorPageModel)page.Model),
-            WorkflowNodeEditorPageKind.Script => CreateScript((WorkflowScriptEditorPageModel)page.Model),
+            WorkflowNodeEditorPageKind.Script => new WorkflowCSharpScriptEditorControl { Page = (WorkflowScriptEditorPageModel)page.Model },
             WorkflowNodeEditorPageKind.Diagnostics => CreateDiagnostics((WorkflowScriptEditorPageModel)page.Model),
-            WorkflowNodeEditorPageKind.Results => CreateResults((WorkflowNodeResultPageModel)page.Model),
+            WorkflowNodeEditorPageKind.Results => new WorkflowNodeResultsControl((WorkflowNodeResultPageModel)page.Model),
             WorkflowNodeEditorPageKind.SubflowInterface => new WorkflowSubflowInterfaceControl((WorkflowSubflowInterfacePageModel)page.Model),
-            _ => throw new InvalidOperationException($"WPF 不支持节点详情页类型 {page.Kind}：{page.PageId}。")
+            _ => throw new InvalidOperationException($"WPF does not support node editor page kind {page.Kind}: {page.PageId}.")
         };
     }
 
-    /// <summary>
-    /// 创建运行结果页：顶部一行运行状态，下方表格列出标准输出全部成员（未运行时也列出），
-    /// 勾选“数据端口”后该成员显示在节点上，可直接拖线绑定到下游参数。运行快照变化时在 UI 线程刷新。
-    /// </summary>
-    private static FrameworkElement CreateResults(WorkflowNodeResultPageModel model)
-    {
-        var state = new TextBlock { Margin = new Thickness(8, 6, 8, 6), TextTrimming = TextTrimming.CharacterEllipsis };
-        var grid = new DataGrid
-        {
-            AutoGenerateColumns = false,
-            CanUserAddRows = false,
-            CanUserDeleteRows = false,
-            CanUserSortColumns = false,
-            HeadersVisibility = DataGridHeadersVisibility.Column,
-            SelectionMode = DataGridSelectionMode.Single,
-            Margin = new Thickness(4)
-        };
-        grid.Columns.Add(new DataGridCheckBoxColumn
-        {
-            Header = "数据端口",
-            Binding = new System.Windows.Data.Binding(nameof(ResultRow.Exposed)) { UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged },
-            Width = new DataGridLength(80)
-        });
-        grid.Columns.Add(new DataGridTextColumn { Header = "名称", Binding = new System.Windows.Data.Binding(nameof(ResultRow.Name)), IsReadOnly = true, Width = new DataGridLength(180) });
-        grid.Columns.Add(new DataGridTextColumn { Header = "值", Binding = new System.Windows.Data.Binding(nameof(ResultRow.Value)), IsReadOnly = true, Width = new DataGridLength(1, DataGridLengthUnitType.Star) });
-        void Refresh()
-        {
-            var items = model.GetItems();
-            state.Text = string.Join("    ", items.Where(item => item.Category == WorkflowNodeResultPageModel.StateCategory)
-                .Select(item => item.Name == "状态" ? item.Value : $"{item.Name}：{item.Value}"));
-            grid.ItemsSource = model.GetMembers()
-                .Select(member => new ResultRow(model, member.Name, member.DisplayName, member.Value, member.Exposed))
-                .Concat(items.Where(item => item.Category != WorkflowNodeResultPageModel.StateCategory)
-                    .Select(item => new ResultRow(model, null, item.Name, item.Value, false)))
-                .ToArray();
-        }
-        // 勾选提交本身会触发 Changed；推迟到当前编辑事务结束后再替换数据源。
-        void OnChanged(object? sender, EventArgs e) => _ = grid.Dispatcher.BeginInvoke(Refresh);
-        model.Changed += OnChanged;
-        grid.Unloaded += (_, _) => model.Changed -= OnChanged;
-        grid.Loaded += (_, _) => { model.Changed -= OnChanged; model.Changed += OnChanged; Refresh(); };
-        Refresh();
-        var layout = new DockPanel();
-        DockPanel.SetDock(state, Dock.Top);
-        layout.Children.Add(state);
-        layout.Children.Add(grid);
-        return layout;
-    }
-
-    /// <summary>结果表一行；勾选“数据端口”时写回编辑副本。未声明输出类型时展开的实际输出没有成员键，不能勾选。</summary>
-    private sealed class ResultRow(WorkflowNodeResultPageModel model, string? member, string name, string value, bool exposed)
-    {
-        private bool _exposed = exposed;
-        public string Name { get; } = name;
-        public string Value { get; } = value;
-        public bool Exposed
-        {
-            get => _exposed;
-            set
-            {
-                if (member is null || _exposed == value) return;
-                _exposed = value;
-                model.SetMemberExposed(member, value);
-            }
-        }
-    }
-
-    /// <summary>创建Properties。</summary>
     private FrameworkElement CreateProperties(WorkflowPropertyEditorPageModel page)
     {
         var panel = new WorkflowPropertyPanel
         {
             ChoiceProvider = page.ChoiceProvider,
+            Services = page.Services,
             AdditionalProperties = WorkflowNodeEditorPropertyContributors.Compose(page.AdditionalProperties, _model.Pages),
+            HideScriptProperty = _model.EditingNode is IWorkflowScriptNode,
             Session = page.Session,
-            EntryNodeId = page.EntryNodeId,
-            HideScriptProperty = _model.EditingNode is IWorkflowScriptNode
+            EntryNodeId = page.EntryNodeId
         };
-        panel.PropertyActionRequested += async (_, request) =>
-        {
-            WorkflowNodeEditorModel? child = null;
-            try
-            {
-                child = _model.CreatePropertyEditor(request.EditorKey);
-                var dialog = new WorkflowNodeEditorWindow(child, _renderers.Values) { Owner = this };
-                dialog.ShowDialog();
-            }
-            catch (Exception ex) { MessageBox.Show(this, ex.Message, "属性编辑失败", MessageBoxButton.OK, MessageBoxImage.Warning); }
-            finally { if (child != null) await child.DisposeAsync(); }
-        };
-        panel.EditError += (_, message) => MessageBox.Show(this, message, "参数错误", MessageBoxButton.OK, MessageBoxImage.Warning);
+        panel.EditError += (_, message) => WorkflowMessage.Info(this, message, "参数错误");
+        panel.PropertyActionRequested += (_, request) => OpenChild(() => _model.CreatePropertyEditor(request.EditorKey), "属性编辑失败");
         return panel;
     }
 
-    /// <summary>
-    /// 子画布页与工作台主画布共用画布工作区：同一套工具栏、工具箱、诊断和运行监视。
-    /// 监视的是该复合节点的子运行；“运行”在最近一次运行的基础上单独再执行这个节点。
-    /// </summary>
+    /// <summary>子画布页与主工作台共用画布工作区；“运行”在最近一次运行的基础上单独再执行这个节点。</summary>
     private FrameworkElement CreateSubWorkflow(WorkflowSubWorkflowEditorPageModel page)
     {
         var workspace = new WorkflowCanvasWorkspaceControl();
-        // 子画布自己的诊断：检查正在编辑的草稿，可能稍后才放入启动节点。
+        // 子画布自己的诊断：检查正在编辑的草稿，启动节点可能稍后才放入。
         workspace.Diagnostics.FollowsDocumentEntry = true;
         workspace.Session = page.Session;
-        var monitor = new WorkflowSessionRuntimeMonitorSource(page.Session);
         var commands = new WorkflowSubWorkflowRunCommands(page);
-        workspace.RuntimeMonitor.Source = monitor;
         workspace.RunCommands = commands;
-        Closed += (_, _) =>
-        {
-            workspace.RunCommands = null;
-            workspace.RuntimeMonitor.Source = null;
-            commands.Dispose();
-            monitor.Dispose();
-        };
-        // 子画布与主工作台一致：双击节点打开其节点窗口。
-        workspace.Designer.NodeEditRequested += (_, node) => OpenSubWorkflowNode(page, node);
-        workspace.InteractionError += (_, message) =>
-            MessageBox.Show(this, message, "子画布", MessageBoxButton.OK, MessageBoxImage.Warning);
+        _resources.Add(commands);
+        _workspaces.Add(workspace);
+        workspace.Designer.NodeEditRequested += (_, node) => OpenChild(() => _model.CreateSubWorkflowNodeEditor(page, node.Id), "无法打开节点详情");
+        workspace.InteractionError += (_, message) => WorkflowMessage.Info(this, message, "子画布");
         return workspace;
     }
 
-    /// <summary>在本窗口之上打开子画布节点的节点窗口；应用写回子画布草稿，随本窗口确认或取消。</summary>
-    private async void OpenSubWorkflowNode(WorkflowSubWorkflowEditorPageModel page, IWorkflowNodeModel node)
+    /// <summary>在本窗口之上打开子节点窗口；应用写回草稿，随本窗口确认或取消。</summary>
+    private void OpenChild(Func<WorkflowNodeEditorModel> create, string errorTitle)
     {
         WorkflowNodeEditorModel? child = null;
         try
         {
-            child = _model.CreateSubWorkflowNodeEditor(page, node.Id);
-            var dialog = new WorkflowNodeEditorWindow(child, _renderers.Values) { Owner = this };
-            dialog.ShowDialog();
+            child = create();
+            new WorkflowNodeEditorWindow(child, _renderers.Values, this).ShowDialog();
         }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, "无法打开节点详情", MessageBoxButton.OK, MessageBoxImage.Warning); }
-        finally { if (child != null) await child.DisposeAsync(); }
+        catch (Exception exception) when (exception is InvalidOperationException or ArgumentException or NotSupportedException or KeyNotFoundException)
+        {
+            WorkflowMessage.Info(this, exception.Message, errorTitle);
+        }
+        finally
+        {
+            // 子窗口关闭时已释放；创建失败时在这里释放。
+            if (child is not null) _ = child.DisposeAsync();
+        }
     }
 
-    /// <summary>创建Script。</summary>
-    private FrameworkElement CreateScript(WorkflowScriptEditorPageModel page) => new WorkflowCSharpScriptEditorControl
-    {
-        Page = page
-    };
-
-    /// <summary>创建Diagnostics。</summary>
     private static FrameworkElement CreateDiagnostics(WorkflowScriptEditorPageModel page)
     {
-        var list = new ListBox();
         var diagnostics = page.GetDiagnostics();
-        if (diagnostics.Count == 0) list.Items.Add("✓ 未发现脚本诊断。");
-        else foreach (var item in diagnostics) list.Items.Add(item);
+        if (diagnostics.Count == 0) return new EmptyState { Icon = "check", Title = "未发现脚本诊断" };
+        var list = new ListBox { BorderThickness = new Thickness(0) };
+        foreach (var item in diagnostics) list.Items.Add(Ui.Text(item, wrap: true));
         return list;
     }
 
-    private static IReadOnlyDictionary<string, IWorkflowWpfNodeEditorPageRenderer> CreateRendererIndex(
-        IEnumerable<IWorkflowWpfNodeEditorPageRenderer>? renderers)
+    private static WorkflowCSharpScriptEditorControl? FindScriptEditor(DependencyObject root)
+    {
+        foreach (var child in LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>())
+        {
+            if (child is WorkflowCSharpScriptEditorControl editor) return editor;
+            if (FindScriptEditor(child) is { } nested) return nested;
+        }
+        return null;
+    }
+
+    private static string SafeName(string id)
+    {
+        var chars = id.Select(c => char.IsLetterOrDigit(c) || c == '_' ? c : '_').ToArray();
+        var name = new string(chars);
+        return name.Length > 0 && (char.IsLetter(name[0]) || name[0] == '_') ? name : "_" + name;
+    }
+
+    private static IReadOnlyDictionary<string, IWorkflowWpfNodeEditorPageRenderer> CreateRendererIndex(IEnumerable<IWorkflowWpfNodeEditorPageRenderer>? renderers)
     {
         var index = new Dictionary<string, IWorkflowWpfNodeEditorPageRenderer>(StringComparer.Ordinal);
         foreach (var renderer in renderers ?? Array.Empty<IWorkflowWpfNodeEditorPageRenderer>())
         {
-            if (string.IsNullOrWhiteSpace(renderer.RendererKey))
-                throw new InvalidOperationException("WPF 节点详情页 RendererKey 不能为空。");
-            if (!index.TryAdd(renderer.RendererKey.Trim(), renderer))
-                throw new InvalidOperationException($"WPF 节点详情页渲染器“{renderer.RendererKey}”重复注册。");
+            if (string.IsNullOrWhiteSpace(renderer.RendererKey)) throw new InvalidOperationException("WPF node editor RendererKey must not be empty.");
+            var key = renderer.RendererKey.Trim();
+            if (index.ContainsKey(key)) throw new InvalidOperationException($"WPF node editor renderer “{key}” is registered twice.");
+            index.Add(key, renderer);
         }
         return index;
     }
 
     private static string? ResolveRendererKey(WorkflowNodeEditorPageDescriptor page) =>
-        !string.IsNullOrWhiteSpace(page.RendererKey) ? page.RendererKey.Trim() : null;
+        string.IsNullOrWhiteSpace(page.RendererKey) ? null : page.RendererKey!.Trim();
 
-    private static void ValidatePageRenderers(
-        IEnumerable<WorkflowNodeEditorPageDescriptor> pages,
-        IReadOnlyDictionary<string, IWorkflowWpfNodeEditorPageRenderer> renderers)
+    private static void ValidatePageRenderers(IEnumerable<WorkflowNodeEditorPageDescriptor> pages, IReadOnlyDictionary<string, IWorkflowWpfNodeEditorPageRenderer> renderers)
     {
         foreach (var page in pages)
         {
-            var rendererKey = ResolveRendererKey(page);
-            if (rendererKey is null)
-                continue;
-            if (!renderers.TryGetValue(rendererKey, out var renderer))
-                throw new InvalidOperationException(
-                    $"WPF 节点详情页“{page.PageId}”缺少 Renderer“{rendererKey}”。");
+            if (ResolveRendererKey(page) is not { } key) continue;
+            if (!renderers.TryGetValue(key, out var renderer))
+                throw new InvalidOperationException($"WPF node editor page “{page.PageId}” is missing renderer “{key}”.");
             if (!renderer.ModelType.IsInstanceOfType(page.Model))
-            {
-                throw new InvalidOperationException(
-                    $"WPF Renderer“{rendererKey}”要求 {renderer.ModelType.FullName}，页面“{page.PageId}”提供了 {page.Model.GetType().FullName}。");
-            }
+                throw new InvalidOperationException($"WPF Renderer “{key}” requires {renderer.ModelType.FullName}; page “{page.PageId}” provides {page.Model.GetType().FullName}.");
         }
     }
-
-    /// <summary>执行 Thickness 相关处理。</summary>
-    private static Button Button(string text) => new() { Content = text, Margin = new Thickness(5), Padding = new Thickness(9, 4, 9, 4) };
-    /// <summary>定义 EditorPageItem 类型。</summary>
-    private sealed record EditorPageItem(WorkflowNodeEditorPageDescriptor Page) { public string Title => Page.Title; }
 }

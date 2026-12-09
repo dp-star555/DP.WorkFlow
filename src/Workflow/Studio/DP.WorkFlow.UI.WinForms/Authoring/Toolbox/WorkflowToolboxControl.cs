@@ -10,20 +10,40 @@ public sealed partial class WorkflowToolboxControl : UserControl
 {
     private WorkflowDesignerSession? _session;
     private ImageList? _icons;
+    private Font? _categoryFont;
 
     /// <summary>初始化工作流节点工具箱。</summary>
     public WorkflowToolboxControl()
     {
         InitializeComponent();
-        ModernUI.WinForms.ModernUiSettings.ApplyTheme(this, ModernUI.WinForms.ModernTheme.Dark);
+        ModernUI.WinForms.ModernUiSettings.ApplyTheme(this, WorkflowWinFormsTheme.Modern);
         searchInput.TextChanged += (_, _) => RebuildTree();
         toolboxTreeView.NodeMouseDoubleClick += (_, e) => Activate(e.Node);
-        toolboxTreeView.ItemDrag += (_, e) =>
+        // ModernTreeView 自己处理按下（不交给原生树），原生的 ItemDrag 不会触发，所以拖动在这里自己判断：
+        // 按下记住节点和位置，按住移动超过系统拖动阈值就开始拖放。
+        toolboxTreeView.MouseDown += (_, e) =>
         {
-            if (e.Item is TreeNode { Tag: WorkflowToolboxItem item })
-                toolboxTreeView.DoDragDrop(item, DragDropEffects.Copy);
+            _dragItem = e.Button == MouseButtons.Left && toolboxTreeView.SelectedNode?.Tag is WorkflowToolboxItem item ? item : null;
+            _dragStart = e.Location;
         };
+        toolboxTreeView.MouseMove += (_, e) =>
+        {
+            if (_dragItem is not { } item || (MouseButtons & MouseButtons.Left) == 0)
+            {
+                _dragItem = null;
+                return;
+            }
+            var size = SystemInformation.DragSize;
+            if (Math.Abs(e.X - _dragStart.X) < size.Width && Math.Abs(e.Y - _dragStart.Y) < size.Height) return;
+            _dragItem = null;
+            toolboxTreeView.DoDragDrop(item, DragDropEffects.Copy);
+        };
+        toolboxTreeView.MouseUp += (_, _) => _dragItem = null;
+        toolboxTreeView.FontChanged += (_, _) => RebuildTree();
     }
+
+    private WorkflowToolboxItem? _dragItem;
+    private Point _dragStart;
 
     /// <summary>获取或设置设计会话。</summary>
     public WorkflowDesignerSession? Session
@@ -53,6 +73,7 @@ public sealed partial class WorkflowToolboxControl : UserControl
         toolboxTreeView.BeginUpdate();
         toolboxTreeView.Nodes.Clear();
         EnsureIconList();
+        EnsureCategoryFont();
         if (_session is not null)
         {
             var filter = searchInput.Text.Trim();
@@ -83,7 +104,7 @@ public sealed partial class WorkflowToolboxControl : UserControl
                 category = new TreeNode(segment)
                 {
                     ForeColor = toolboxTreeView.Theme.TextSecondary,
-                    NodeFont = new Font(Font, FontStyle.Bold)
+                    NodeFont = _categoryFont
                 };
                 nodes.Add(category);
             }
@@ -99,6 +120,19 @@ public sealed partial class WorkflowToolboxControl : UserControl
         });
     }
 
+    /// <summary>
+    /// 分类行用的粗体：以树自己的字体为准（和节点行同一字号），树的字体变了（换 DPI 时）重建。
+    /// 以前取的是工具箱控件的字体，换 DPI 后和树的缩放对不上，分类标题会变得很大。
+    /// </summary>
+    private void EnsureCategoryFont()
+    {
+        var baseFont = toolboxTreeView.Font;
+        if (_categoryFont is { } font && font.Size == baseFont.Size && font.FontFamily.Equals(baseFont.FontFamily) && font.Unit == baseFont.Unit) return;
+        var previous = _categoryFont;
+        _categoryFont = new Font(baseFont, FontStyle.Bold);
+        previous?.Dispose();
+    }
+
     /// <summary>按当前 DPI 建立图标列表：节点名称左侧显示与画布节点相同的线框图标；DPI 变化时重建。</summary>
     private void EnsureIconList()
     {
@@ -107,6 +141,8 @@ public sealed partial class WorkflowToolboxControl : UserControl
         var previous = _icons;
         _icons = new ImageList { ColorDepth = ColorDepth.Depth32Bit, ImageSize = new Size(size, size) };
         toolboxTreeView.ImageList = _icons;
+        // 分类行没有图标：不留图标位，文字紧跟展开箭头。
+        toolboxTreeView.ReserveEmptyImageSlot = false;
         previous?.Dispose();
     }
 

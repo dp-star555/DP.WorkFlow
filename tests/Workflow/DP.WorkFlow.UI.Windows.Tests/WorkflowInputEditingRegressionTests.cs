@@ -15,7 +15,7 @@ public sealed class WorkflowInputEditingRegressionTests
         {
             var node = new InputNode { Id = "input" };
             var document = new WorkflowDocument { EntryNodeId = node.Id };
-            document.CanvasProjection.Nodes.Add(new() { Node = node });
+            document.Nodes.Add(new() { Node = node });
             var session = new WorkflowDesignerSession(document,
                 new WorkflowNodeCatalog().Register(WorkflowNodeDescriptor.Create<InputNode>())) { SelectedNodeId = node.Id };
             if (wpf)
@@ -23,9 +23,7 @@ public sealed class WorkflowInputEditingRegressionTests
                 var panel = new DP.WorkFlow.UI.Wpf.WorkflowPropertyPanel { Session = session, EntryNodeId = node.Id };
                 try
                 {
-                    var text = WpfDescendants(panel).OfType<System.Windows.Controls.TextBox>()
-                        .Single(control => control.Parent is System.Windows.Controls.Grid grid
-                            && grid.Children.OfType<System.Windows.Controls.ComboBox>().Any());
+                    var text = WpfInputText(panel);
                     text.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.UIElement.LostFocusEvent));
                     Assert.True(text.IsReadOnly);
                 }
@@ -48,6 +46,18 @@ public sealed class WorkflowInputEditingRegressionTests
 
     private static bool IsSourceToggle(ModernUI.WinForms.ModernButton button) => button.AccessibleName is "来源：绑定" or "来源：固定值";
 
+    private static bool IsWpfSourceToggle(System.Windows.Controls.Button button) =>
+        System.Windows.Automation.AutomationProperties.GetName(button) is "来源：绑定" or "来源：固定值";
+
+    /// <summary>工作流输入的值编辑框：与来源图标按钮同处一个网格。</summary>
+    private static System.Windows.Controls.TextBox WpfInputText(System.Windows.DependencyObject panel) =>
+        WpfDescendants(panel).OfType<System.Windows.Controls.TextBox>()
+            .Single(control => control.Parent is System.Windows.Controls.Grid grid
+                && grid.Children.OfType<System.Windows.Controls.Button>().Any(IsWpfSourceToggle));
+
+    private static void PumpWpf() =>
+        System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+
     public sealed class InputNode : WorkflowNodeModel
     {
         public override string NodeType => "Test.InputLiteral";
@@ -63,7 +73,7 @@ public sealed class WorkflowInputEditingRegressionTests
         {
             var node = new ScalarNode { Id = "input" };
             var document = new WorkflowDocument { EntryNodeId = node.Id };
-            document.CanvasProjection.Nodes.Add(new() { Node = node });
+            document.Nodes.Add(new() { Node = node });
             var session = new WorkflowDesignerSession(document,
                 new WorkflowNodeCatalog().Register(WorkflowNodeDescriptor.Create<ScalarNode>())) { SelectedNodeId = node.Id };
             using var inspector = new WorkflowPropertyInspectorModel(session, node.Id);
@@ -110,7 +120,7 @@ public sealed class WorkflowInputEditingRegressionTests
             var binding = WorkflowBindingKey.FromPublicData("Frame");
             var node = new InputNode { Id = "input", Frame = WorkflowInput<ImageFrame>.FromBinding(binding) };
             var document = new WorkflowDocument { EntryNodeId = node.Id };
-            document.CanvasProjection.Nodes.Add(new() { Node = node });
+            document.Nodes.Add(new() { Node = node });
             var session = new WorkflowDesignerSession(document,
                 new WorkflowNodeCatalog().Register(WorkflowNodeDescriptor.Create<InputNode>())) { SelectedNodeId = node.Id };
             using var inspector = new WorkflowPropertyInspectorModel(session, node.Id);
@@ -121,17 +131,17 @@ public sealed class WorkflowInputEditingRegressionTests
                 {
                     for (var index = 0; index < 3; index++)
                     {
-                        var selector = WpfDescendants(panel).OfType<System.Windows.Controls.ComboBox>()
-                            .Single(control => control.Items.Contains(WorkflowValueSource.Binding));
-                        Assert.Equal(WorkflowValueSource.Binding, selector.SelectedItem);
-                        selector.SelectedItem = WorkflowValueSource.Literal;
-                        var text = WpfDescendants(panel).OfType<System.Windows.Controls.TextBox>()
-                            .Single(control => control.Parent is System.Windows.Controls.Grid grid
-                                && grid.Children.OfType<System.Windows.Controls.ComboBox>().Any());
+                        // 来源图标按钮：链环为绑定，点击改为固定值；来源变化后面板在调度器上重建。
+                        var toggle = WpfDescendants(panel).OfType<System.Windows.Controls.Button>().Single(IsWpfSourceToggle);
+                        Assert.Equal("来源：绑定", System.Windows.Automation.AutomationProperties.GetName(toggle));
+                        toggle.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                        PumpWpf();
+                        var text = WpfInputText(panel);
                         Assert.True(text.IsReadOnly);
                         text.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.UIElement.LostFocusEvent));
                         Assert.Equal(WorkflowValueSource.Literal, node.Frame.Source);
                         inspector.SetWorkflowInput(inspector.Entries.Single(entry => entry.Name == nameof(InputNode.Frame)), WorkflowValueSource.Binding, null, binding);
+                        PumpWpf();
                     }
                 }
                 finally { panel.Session = null; }

@@ -89,8 +89,8 @@ public sealed partial class WorkflowNodeEditorDialog : Form
 
         var hasSpecialContent = model.Pages.Any(page => !IsSidePage(page));
         // 默认尺寸应能完整放入常见的 1366×768 工作区，并给宿主任务栏保留空间。
-        ClientSize = hasSpecialContent ? new Size(1040, 680) : new Size(720, 640);
-        MinimumSize = hasSpecialContent ? new Size(760, 520) : new Size(620, 480);
+        ClientSize = hasSpecialContent ? new Size(1280, 720) : new Size(1040, 680);
+        MinimumSize = hasSpecialContent ? new Size(900, 560) : new Size(760, 480);
 
         if (model.PropertyEditorKey == null)
         {
@@ -151,8 +151,10 @@ public sealed partial class WorkflowNodeEditorDialog : Form
     }
 
     /// <summary>
-    /// 构建节点窗口主体。左侧为分页列表：参数、渲染器贡献的列表页（如视觉 ROI）和运行结果；
-    /// 右侧按页面顺序纵向放置子流程、脚本、图像等主体页面。没有主体页面时左侧分页铺满窗口。
+    /// 构建节点窗口主体（按设计稿“节点编辑页”）：顶部节点标题卡（图标、标题、类型 · 标识、上次运行状态）；
+    /// 左边分页卡（参数、输入输出、运行结果、渲染器贡献的列表页如视觉 ROI），下面是应用 / 确定 / 取消；
+    /// 右边按页面顺序放子流程、脚本、图像等主体卡，占满到窗口底部。没有主体页面时左边一栏填满。
+    /// 节点提示在画布节点的角标上看，这里不再重复。
     /// </summary>
     private Control CreateWorkspace()
     {
@@ -178,45 +180,48 @@ public sealed partial class WorkflowNodeEditorDialog : Form
         {
             Panel(visible.Single(page => page.Kind == WorkflowNodeEditorPageKind.Properties))
         };
-        // 复合节点的“输入输出”页紧跟参数页。
+        // 复合节点的“输入输出”页紧跟参数页，然后是运行结果（有运行会话时）。
         if (visible.FirstOrDefault(page => page.Kind == WorkflowNodeEditorPageKind.SubflowInterface) is { } subflowInterface)
             panels.Add(Panel(subflowInterface));
-        panels.AddRange(sidePanels);
         if (visible.FirstOrDefault(page => page.Kind == WorkflowNodeEditorPageKind.Results) is { } results)
             panels.Add(Panel(results));
-        var side = CreateSidePanels(panels);
-        if (specialPages.Length == 0) return side;
+        panels.AddRange(sidePanels);
 
-        var specialHost = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = specialPages.Length };
-        for (var index = 0; index < specialPages.Length; index++)
+        var root = new Panel { Dock = DockStyle.Fill };
+        var middle = new Panel { Dock = DockStyle.Fill };
+        // 左边一栏：分页卡 + 底下的应用 / 确定 / 取消（按钮不再单独占窗口底部一整条，主体卡更高）。
+        var left = new Panel { Dock = specialPages.Length == 0 ? DockStyle.Fill : DockStyle.Left, Width = LogicalToDeviceUnits(380) };
+        var sideCard = new WorkflowCard { Dock = DockStyle.Fill };
+        sideCard.Controls.Add(CreateSidePanels(panels));
+        rootLayout.Controls.Remove(commandPanel);
+        rootLayout.RowStyles[1].Height = 0;
+        commandPanel.Dock = DockStyle.Bottom;
+        commandPanel.AutoSize = true;
+        commandPanel.Padding = new Padding(0, LogicalToDeviceUnits(8), 0, 0);
+        left.Controls.Add(sideCard);
+        left.Controls.Add(commandPanel);
+
+        if (specialPages.Length > 0)
         {
-            specialHost.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / specialPages.Length));
-            specialControls[index].Dock = DockStyle.Fill;
-            var group = new ModernUI.WinForms.ModernGroupBox { Text = specialPages[index].Title, Dock = DockStyle.Fill, Padding = new Padding(6) };
-            group.Controls.Add(specialControls[index]);
-            specialHost.Controls.Add(group, 0, index);
+            var specialHost = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = specialPages.Length };
+            for (var index = 0; index < specialPages.Length; index++)
+            {
+                specialHost.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / specialPages.Length));
+                var card = WorkflowPage.Section(specialPages[index].Title, null, specialControls[index]);
+                card.Margin = new Padding(0, 0, 0, index == specialPages.Length - 1 ? 0 : LogicalToDeviceUnits(10));
+                specialHost.Controls.Add(card, 0, index);
+            }
+            middle.Controls.Add(specialHost);
+            middle.Controls.Add(WorkflowPage.Gap(DockStyle.Left));
         }
-        var split = new SplitContainer
-        {
-            Dock = DockStyle.Fill,
-            Orientation = Orientation.Vertical,
-            FixedPanel = FixedPanel.Panel1
-        };
-        var initialDistanceApplied = false;
-        split.SizeChanged += (_, _) =>
-        {
-            if (initialDistanceApplied || split.ClientSize.Width < 640) return;
-            var maximum = split.ClientSize.Width - split.SplitterWidth - 320;
-            if (maximum < 260) return;
-            var preferred = (int)Math.Round(split.ClientSize.Width * 0.34d);
-            split.SplitterDistance = Polyfill.Clamp(preferred, 300, Math.Min(400, maximum));
-            split.Panel1MinSize = Math.Min(280, split.SplitterDistance);
-            split.Panel2MinSize = Math.Min(320, split.ClientSize.Width - split.SplitterDistance - split.SplitterWidth);
-            initialDistanceApplied = true;
-        };
-        split.Panel1.Controls.Add(side);
-        split.Panel2.Controls.Add(specialHost);
-        return split;
+        middle.Controls.Add(left);
+        root.Controls.Add(middle);
+
+        var header = new WorkflowCard { Dock = DockStyle.Top, LogicalExtent = 64 };
+        header.Controls.Add(new WorkflowNodeHeader { Dock = DockStyle.Fill, Session = Model.Session, NodeId = Model.Node.Id });
+        root.Controls.Add(WorkflowPage.Gap(DockStyle.Top));
+        root.Controls.Add(header);
+        return root;
 
         WorkflowWinFormsNodeEditorSidePanel Panel(WorkflowNodeEditorPageDescriptor page) =>
             new(page.PageId, page.Title, CreatePageControl(page));
@@ -226,15 +231,10 @@ public sealed partial class WorkflowNodeEditorDialog : Form
     private static bool IsSidePage(WorkflowNodeEditorPageDescriptor page) => page.Kind is WorkflowNodeEditorPageKind.Properties
         or WorkflowNodeEditorPageKind.Diagnostics or WorkflowNodeEditorPageKind.Results or WorkflowNodeEditorPageKind.SubflowInterface;
 
-    /// <summary>只有一页时直接显示内容，多页时使用 ModernTabControl 分页。</summary>
+    /// <summary>左边分页卡：参数、输入输出、列表页（只有参数一页时也用页签，和设计稿一致）。</summary>
     private static Control CreateSidePanels(IReadOnlyList<WorkflowWinFormsNodeEditorSidePanel> panels)
     {
-        if (panels.Count == 1)
-        {
-            panels[0].Content.Dock = DockStyle.Fill;
-            return panels[0].Content;
-        }
-        var tabs = new ModernUI.WinForms.ModernTabControl { Dock = DockStyle.Fill, Theme = ModernUI.WinForms.ModernTheme.Dark };
+        var tabs = new ModernUI.WinForms.ModernTabControl { Dock = DockStyle.Fill, Theme = WorkflowWinFormsTheme.Modern };
         foreach (var panel in panels)
         {
             panel.Content.Dock = DockStyle.Fill;
@@ -300,6 +300,7 @@ public sealed partial class WorkflowNodeEditorDialog : Form
         var panel = new WorkflowPropertyPanel
         {
             ChoiceProvider = page.ChoiceProvider,
+            Services = page.Services,
             AdditionalProperties = WorkflowNodeEditorPropertyContributors.Compose(page.AdditionalProperties, Model.Pages),
             Session = page.Session,
             EntryNodeId = page.EntryNodeId,
@@ -323,8 +324,8 @@ public sealed partial class WorkflowNodeEditorDialog : Form
     }
 
     /// <summary>
-    /// 子画布页与工作台主画布共用画布工作区：同一套工具栏、工具箱、诊断和运行监视。
-    /// 监视的是该复合节点的子运行；“运行”在最近一次运行的基础上单独再执行这个节点。
+    /// 子画布页与工作台主画布共用画布工作区：同一套工具栏、工具箱和诊断。
+    /// “运行”在最近一次运行的基础上单独再执行这个节点，过程记在运行日志里。
     /// </summary>
     private Control CreateSubWorkflow(WorkflowSubWorkflowEditorPageModel page)
     {
@@ -332,16 +333,12 @@ public sealed partial class WorkflowNodeEditorDialog : Form
         // 子画布自己的诊断：检查正在编辑的草稿，可能稍后才放入启动节点。
         workspace.Diagnostics.FollowsDocumentEntry = true;
         workspace.Session = page.Session;
-        var monitor = new WorkflowSessionRuntimeMonitorSource(page.Session);
         var commands = new WorkflowSubWorkflowRunCommands(page);
-        workspace.RuntimeMonitor.Source = monitor;
         workspace.RunCommands = commands;
         workspace.Disposed += (_, _) =>
         {
             workspace.RunCommands = null;
-            workspace.RuntimeMonitor.Source = null;
             commands.Dispose();
-            monitor.Dispose();
         };
         // 子画布与主工作台一致：双击节点打开其节点窗口。
         workspace.Designer.NodeEditRequested += (_, node) => OpenSubWorkflowNode(page, node);
@@ -374,7 +371,7 @@ public sealed partial class WorkflowNodeEditorDialog : Form
     /// <summary>创建Diagnostics。</summary>
     private static Control CreateDiagnostics(WorkflowScriptEditorPageModel page)
     {
-        var list = new ListBox { Dock = DockStyle.Fill };
+        var list = new ModernUI.WinForms.ModernListBox { Dock = DockStyle.Fill };
         var diagnostics = page.GetDiagnostics();
         if (diagnostics.Count == 0) list.Items.Add("✓ 未发现脚本诊断。");
         else foreach (var item in diagnostics) list.Items.Add(item);

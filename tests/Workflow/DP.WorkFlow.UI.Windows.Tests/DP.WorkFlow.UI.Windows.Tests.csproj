@@ -23,7 +23,10 @@
     <ProjectReference Include="..\..\..\src\Workflow\Nodes\DP.WorkFlow.Nodes.Standard\DP.WorkFlow.Nodes.Standard.csproj" />
     <ProjectReference Include="..\..\..\src\Workflow\Nodes\DP.WorkFlow.Nodes.Vision\DP.WorkFlow.Nodes.Vision.csproj" />
     <ProjectReference Include="..\..\..\..\DP.Vision\src\DP.Vision.OpenCv\DP.Vision.OpenCv.csproj" />
+    <ProjectReference Include="..\..\..\..\DP.Vision\src\DP.Vision.Algorithms.Managed\DP.Vision.Algorithms.Managed.csproj" />
     <ProjectReference Include="..\..\..\..\DP.Vision\src\DP.Vision.Halcon\DP.Vision.Halcon.csproj" />
+    <!-- HALCON 算子引擎（模板模型工厂、算法模块）在拆分后的独立工程里。 -->
+    <ProjectReference Include="..\..\..\..\DP.Vision\src\DP.Vision.Halcon.Algorithms\DP.Vision.Halcon.Algorithms.csproj" />
     <ProjectReference Include="..\..\..\src\Workflow\Studio\DP.WorkFlow.Vision.UI\DP.WorkFlow.Vision.UI.csproj" />
     <ProjectReference Include="..\..\..\src\Workflow\Studio\DP.WorkFlow.Vision.UI.WinForms\DP.WorkFlow.Vision.UI.WinForms.csproj" />
     <ProjectReference Include="..\..\..\src\Workflow\Studio\DP.WorkFlow.Vision.UI.Wpf\DP.WorkFlow.Vision.UI.Wpf.csproj" />

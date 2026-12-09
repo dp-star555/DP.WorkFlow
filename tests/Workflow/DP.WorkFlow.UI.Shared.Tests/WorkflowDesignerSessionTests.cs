@@ -27,7 +27,7 @@ public sealed class WorkflowDesignerSessionTests
     public void SessionConstruction_FitsNodeSizeButDoesNotNormalizeLayoutUntilExplicitCommand()
     {
         var canvasDocument = new WorkflowDocument();
-        var canvas = canvasDocument.CanvasProjection;
+        var canvas = canvasDocument;
         var node = new DelayNodeModel { Id = "Delay", Title = "等待" };
         // 旧版本保存的尺寸（宽 180、高 140）与当前标题行 + 正文行不一致，位置也不在栅格上。
         canvas.Nodes.Add(new WorkflowCanvasNode { Node = node, X = 10, Y = 10, Width = 180, Height = 140 });
@@ -54,11 +54,41 @@ public sealed class WorkflowDesignerSessionTests
     {
         var canvasDocument = new WorkflowDocument();
         var node = new DelayNodeModel { Id = "Delay", Title = "等待" };
-        canvasDocument.CanvasProjection.Nodes.Add(new WorkflowCanvasNode { Node = node, Width = 180, Height = 140 });
+        canvasDocument.Nodes.Add(new WorkflowCanvasNode { Node = node, Width = 180, Height = 140 });
 
         _ = new WorkflowDesignerSession(canvasDocument, new WorkflowNodeCatalog());
 
-        Assert.Equal(140, canvasDocument.CanvasProjection.Nodes[0].Height);
+        Assert.Equal(140, canvasDocument.Nodes[0].Height);
+    }
+
+    [Fact]
+    public void SessionConstruction_SizesNodesWithoutSavedSizeAndKeepsTopLeft()
+    {
+        // 文档模型不再自带默认尺寸：代码生成的节点尺寸为 0，由设计器打开时按内容决定。
+        var canvasDocument = new WorkflowDocument();
+        var node = new DelayNodeModel { Id = "Delay", Title = "等待" };
+        canvasDocument.Nodes.Add(new WorkflowCanvasNode { Node = node, X = 240, Y = 48 });
+        Assert.Equal(0, canvasDocument.Nodes[0].Width);
+
+        _ = new WorkflowDesignerSession(canvasDocument, new WorkflowNodeCatalog().RegisterStandardNodes());
+
+        var fitted = canvasDocument.Nodes[0];
+        Assert.True(fitted.Width >= WorkflowDesignerGeometry.DefaultNodeWidth);
+        Assert.Equal(WorkflowDesignerGeometry.HeaderHeight, fitted.Height);
+        Assert.Equal(240, fitted.X);
+        Assert.Equal(48, fitted.Y);
+    }
+
+    [Fact]
+    public void SessionConstruction_GivesDefaultSizeToUnknownNodesWithoutSavedSize()
+    {
+        var canvasDocument = new WorkflowDocument();
+        canvasDocument.Nodes.Add(new WorkflowCanvasNode { Node = new DelayNodeModel { Id = "Delay" } });
+
+        _ = new WorkflowDesignerSession(canvasDocument, new WorkflowNodeCatalog());
+
+        Assert.Equal(WorkflowDesignerGeometry.DefaultNodeWidth, canvasDocument.Nodes[0].Width);
+        Assert.Equal(WorkflowDesignerGeometry.DefaultNodeHeight, canvasDocument.Nodes[0].Height);
     }
 
     [Fact]
@@ -66,7 +96,7 @@ public sealed class WorkflowDesignerSessionTests
     {
         var model = new ActionNodeModel { Id = "Action", Title = "这是一个很长很长的节点名称" };
         var canvasDocument = new WorkflowDocument();
-        var canvas = canvasDocument.CanvasProjection;
+        var canvas = canvasDocument;
         canvas.Nodes.Add(new WorkflowCanvasNode { Node = model, Width = 180 });
 
         _ = new WorkflowDesignerSession(canvasDocument, new WorkflowNodeCatalog().RegisterStandardNodes());
@@ -91,7 +121,7 @@ public sealed class WorkflowDesignerSessionTests
         Assert.True(layout.OrderBounds.X + layout.OrderBounds.Width <= layout.DurationBounds.X);
         Assert.Equal(240 + 100 - 10, layout.DurationBounds.X + layout.DurationBounds.Width, 6);
         Assert.Equal(30, layout.OrderBounds.Width);
-        Assert.Equal(40, layout.DurationBounds.Width);
+        Assert.Equal(42, layout.DurationBounds.Width);
         // 全部垂直居中在 48 高的标题行内，与正文无关。
         var headerCenter = 50 + WorkflowDesignerGeometry.HeaderHeight / 2;
         Assert.Equal(headerCenter, layout.IndicatorBounds.Y + layout.IndicatorBounds.Height / 2, 6);
@@ -101,11 +131,26 @@ public sealed class WorkflowDesignerSessionTests
         Assert.Equal(WorkflowDesignerGeometry.TitleFontPixels, layout.TitleFontSize);
         Assert.Equal(WorkflowDesignerGeometry.DetailFontPixels, layout.DetailFontSize);
 
-        // 空间不足时先压缩耗时，序号徽标保持完整（回环时靠序号找最后执行的节点）。
-        var crowded = WorkflowDesignerGeometry.CalculateNodeHeaderLayout(new WorkflowDesignerRect(0, 0, 144, 48), 1, 20, 500);
+        // 并排会挤掉标题时改为两行：标题占上半行全宽，序号和耗时完整显示在下半行。
+        var crowded = WorkflowDesignerGeometry.CalculateNodeHeaderLayout(new WorkflowDesignerRect(0, 0, 144, 48), 1, 20, 40);
         Assert.Equal(30, crowded.OrderBounds.Width);
-        var available = 144 - 10 - crowded.TitleBounds.X;
-        Assert.True(crowded.OrderBounds.Width + crowded.DurationBounds.Width + 6 <= available * 0.5 + 0.01);
+        Assert.Equal(42, crowded.DurationBounds.Width);
+        Assert.Equal(144 - 10, crowded.TitleBounds.X + crowded.TitleBounds.Width, 6);
+        Assert.True(crowded.TitleBounds.Y + crowded.TitleBounds.Height <= crowded.OrderBounds.Y + 1);
+        Assert.True(crowded.TitleBounds.Y + crowded.TitleBounds.Height <= crowded.DurationBounds.Y + 3);
+        // 两行时状态点、图标仍和标题在同一行垂直居中。
+        var titleCenter = crowded.TitleBounds.Y + crowded.TitleBounds.Height / 2;
+        Assert.Equal(titleCenter, crowded.IndicatorBounds.Y + crowded.IndicatorBounds.Height / 2, 6);
+        Assert.Equal(titleCenter, crowded.IconBounds.Y + crowded.IconBounds.Height / 2, 6);
+        Assert.Equal(144 - 10, crowded.DurationBounds.X + crowded.DurationBounds.Width, 6);
+
+        // 显示运行状态时宽节点也是两行，和窄节点、还没执行的节点（下半行空着）标题都在同一高度。
+        var wide = WorkflowDesignerGeometry.CalculateNodeHeaderLayout(new WorkflowDesignerRect(0, 0, 400, 48), 1, 20, 40, runtimeShown: true);
+        var notRun = WorkflowDesignerGeometry.CalculateNodeHeaderLayout(new WorkflowDesignerRect(0, 0, 144, 48), 1, 0, 0, runtimeShown: true);
+        Assert.Equal(crowded.TitleBounds.Y, wide.TitleBounds.Y, 6);
+        Assert.Equal(crowded.TitleBounds.Height, wide.TitleBounds.Height, 6);
+        Assert.Equal(crowded.TitleBounds.Y, notRun.TitleBounds.Y, 6);
+        Assert.Equal(crowded.DurationBounds.Y, wide.DurationBounds.Y, 6);
 
         var idle = WorkflowDesignerGeometry.CalculateNodeHeaderLayout(new WorkflowDesignerRect(0, 0, 144, 48), 1, 0, 0);
         Assert.Equal(0, idle.OrderBounds.Width);
@@ -118,7 +163,7 @@ public sealed class WorkflowDesignerSessionTests
         var model = new ActionNodeModel { Id = "Action", Title = "短名称" };
         var canvasNode = new WorkflowCanvasNode { Node = model, X = 48, Width = 180 };
         var canvasDocument = new WorkflowDocument();
-        var canvas = canvasDocument.CanvasProjection;
+        var canvas = canvasDocument;
         canvas.Nodes.Add(canvasNode);
         var session = new WorkflowDesignerSession(canvasDocument, new WorkflowNodeCatalog().RegisterStandardNodes());
         session.NormalizeLayout();
@@ -169,12 +214,12 @@ public sealed class WorkflowDesignerSessionTests
         var pasted = session.PasteSelection();
 
         Assert.Equal(2, pasted.Count);
-        Assert.Equal(4, session.Canvas.Nodes.Count);
-        Assert.Equal(2, session.Canvas.Connections.Count);
+        Assert.Equal(4, session.Document.Nodes.Count);
+        Assert.Equal(2, session.Document.Connections.Count);
         Assert.DoesNotContain(pasted, item => item.Node.Id is "Start1" or "End1");
         Assert.True(session.Undo());
-        Assert.Equal(2, session.Canvas.Nodes.Count);
-        Assert.Single(session.Canvas.Connections);
+        Assert.Equal(2, session.Document.Nodes.Count);
+        Assert.Single(session.Document.Connections);
     }
 
     [Fact]
@@ -203,12 +248,12 @@ public sealed class WorkflowDesignerSessionTests
 
         Assert.True(session.SetOutputPortVisible(decision.Node.Id, "False", false));
         Assert.DoesNotContain(session.GetPorts(decision.Node.Id, WorkflowPortDirection.Output), port => port.Key == "False");
-        Assert.Single(session.Canvas.Connections);
-        Assert.Equal(WorkflowConnectionState.Active, session.Canvas.Connections[0].State);
+        Assert.Single(session.Document.Connections);
+        Assert.Equal(WorkflowConnectionState.Active, session.Document.Connections[0].State);
 
         Assert.True(session.Undo());
         Assert.Contains(session.GetPorts(decision.Node.Id, WorkflowPortDirection.Output), port => port.Key == "False");
-        Assert.Single(session.Canvas.Connections);
+        Assert.Single(session.Document.Connections);
     }
 
     [Fact]
@@ -301,7 +346,7 @@ public sealed class WorkflowDesignerSessionTests
 
         Assert.Equal(WorkflowPortSide.Top, top.ToSide);
         Assert.Equal(WorkflowPortSide.Left, left.ToSide);
-        Assert.Equal(2, session.Canvas.Connections.Count);
+        Assert.Equal(2, session.Document.Connections.Count);
     }
 
     [Fact]
@@ -309,7 +354,7 @@ public sealed class WorkflowDesignerSessionTests
     {
         var catalog = new WorkflowNodeCatalog().RegisterStandardNodes();
         var canvasDocument = new WorkflowDocument();
-        var canvas = canvasDocument.CanvasProjection;
+        var canvas = canvasDocument;
         canvas.Nodes.Add(new WorkflowCanvasNode { Node = new StartNodeModel { Id = "Start", Title = "开始" } });
         canvas.Nodes.Add(new WorkflowCanvasNode { Node = new EndNodeModel { Id = "End", Title = "结束" }, X = 300 });
         var connection = new WorkflowConnectionModel
@@ -339,7 +384,7 @@ public sealed class WorkflowDesignerSessionTests
     {
         var catalog = new WorkflowNodeCatalog().RegisterStandardNodes();
         var canvasDocument = new WorkflowDocument();
-        var canvas = canvasDocument.CanvasProjection;
+        var canvas = canvasDocument;
         canvas.Nodes.Add(new WorkflowCanvasNode { Node = new StartNodeModel { Id = "Start", Title = "开始" } });
         canvas.Nodes.Add(new WorkflowCanvasNode { Node = new EndNodeModel { Id = "End", Title = "结束" }, X = 200 });
         var connection = new WorkflowConnectionModel { FromNodeId = "Start", ToNodeId = "End" };
@@ -359,7 +404,7 @@ public sealed class WorkflowDesignerSessionTests
     {
         var catalog = new WorkflowNodeCatalog().RegisterStandardNodes();
         var canvasDocument = new WorkflowDocument();
-        var canvas = canvasDocument.CanvasProjection;
+        var canvas = canvasDocument;
         canvas.Nodes.Add(new WorkflowCanvasNode { Node = new StartNodeModel { Id = "Start", Title = "开始" } });
         canvas.Nodes.Add(new WorkflowCanvasNode { Node = new EndNodeModel { Id = "End", Title = "结束" }, X = 200 });
         var connection = new WorkflowConnectionModel { FromNodeId = "Start", ToNodeId = "End" };
@@ -385,7 +430,7 @@ public sealed class WorkflowDesignerSessionTests
     {
         var catalog = new WorkflowNodeCatalog().RegisterStandardNodes();
         var canvasDocument = new WorkflowDocument();
-        var canvas = canvasDocument.CanvasProjection;
+        var canvas = canvasDocument;
         canvas.Nodes.Add(new WorkflowCanvasNode { Node = new StartNodeModel { Id = "Start", Title = "开始" } });
         canvas.Nodes.Add(new WorkflowCanvasNode { Node = new EndNodeModel { Id = "End", Title = "结束" } });
         var connection = new WorkflowConnectionModel { FromNodeId = "Start", ToNodeId = "End" };
@@ -408,7 +453,7 @@ public sealed class WorkflowDesignerSessionTests
     {
         var catalog = new WorkflowNodeCatalog().RegisterStandardNodes();
         var canvasDocument = new WorkflowDocument();
-        var canvas = canvasDocument.CanvasProjection;
+        var canvas = canvasDocument;
         var start = new WorkflowCanvasNode { Node = new StartNodeModel { Id = "Start", Title = "开始" } };
         var end = new WorkflowCanvasNode { Node = new EndNodeModel { Id = "End", Title = "结束" } };
         canvas.Nodes.Add(start);
@@ -433,7 +478,7 @@ public sealed class WorkflowDesignerSessionTests
     {
         var catalog = new WorkflowNodeCatalog().RegisterStandardNodes();
         var canvasDocument = new WorkflowDocument();
-        var canvas = canvasDocument.CanvasProjection;
+        var canvas = canvasDocument;
         var item = new WorkflowCanvasNode { Node = new StartNodeModel { Id = "Start", Title = "开始" } };
         canvas.Nodes.Add(item);
         var session = new WorkflowDesignerSession(canvasDocument, catalog);
@@ -454,17 +499,17 @@ public sealed class WorkflowDesignerSessionTests
         var connection = session.Connect(start.Node.Id, WorkflowPorts.Success, end.Node.Id);
         var initialEndX = end.X;
 
-        Assert.Equal(2, session.Canvas.Nodes.Count);
-        Assert.Single(session.Canvas.Connections);
+        Assert.Equal(2, session.Document.Nodes.Count);
+        Assert.Single(session.Document.Connections);
         Assert.True(session.MoveNode(end.Node.Id, 350, 80));
         Assert.Equal(0, (end.X + end.Width / 2) % 24, 6);
 
         Assert.True(session.Undo());
         Assert.Equal(initialEndX, end.X);
         Assert.True(session.Undo());
-        Assert.Empty(session.Canvas.Connections);
+        Assert.Empty(session.Document.Connections);
         Assert.True(session.Redo());
-        Assert.Same(connection, Assert.Single(session.Canvas.Connections));
+        Assert.Same(connection, Assert.Single(session.Document.Connections));
     }
 
     [Fact]
@@ -478,11 +523,11 @@ public sealed class WorkflowDesignerSessionTests
         session.Connect(action.Node.Id, WorkflowPorts.Success, end.Node.Id);
 
         Assert.True(session.RemoveNode(action.Node.Id));
-        Assert.Equal(2, session.Canvas.Nodes.Count);
-        Assert.Empty(session.Canvas.Connections);
+        Assert.Equal(2, session.Document.Nodes.Count);
+        Assert.Empty(session.Document.Connections);
         Assert.True(session.Undo());
-        Assert.Equal(3, session.Canvas.Nodes.Count);
-        Assert.Equal(2, session.Canvas.Connections.Count);
+        Assert.Equal(3, session.Document.Nodes.Count);
+        Assert.Equal(2, session.Document.Connections.Count);
     }
 
     [Fact]
@@ -498,9 +543,9 @@ public sealed class WorkflowDesignerSessionTests
         Assert.Null(session.SelectedNodeId);
         Assert.True(session.RemoveConnection(connection));
         Assert.Null(session.SelectedConnection);
-        Assert.Empty(session.Canvas.Connections);
+        Assert.Empty(session.Document.Connections);
         Assert.True(session.Undo());
-        Assert.Same(connection, Assert.Single(session.Canvas.Connections));
+        Assert.Same(connection, Assert.Single(session.Document.Connections));
     }
 
     [Fact]
@@ -548,7 +593,7 @@ public sealed class WorkflowDesignerSessionTests
         session.FitToView(1000, 600);
 
         Assert.True(session.Zoom <= WorkflowDesignerSession.MaximumFitZoom);
-        foreach (var node in session.Canvas.Nodes)
+        foreach (var node in session.Document.Nodes)
         {
             var rect = WorkflowDesignerGeometry.GetNodeScreenRect(session, node);
             Assert.InRange(rect.X, 0, 1000);
@@ -584,7 +629,7 @@ public sealed class WorkflowDesignerSessionTests
         var source = new DynamicPortNode { Id = "Dynamic", Title = "动态", HasAlternate = true };
         var end = new EndNodeModel { Id = "End", Title = "结束" };
         var canvasDocument = new WorkflowDocument();
-        var canvas = canvasDocument.CanvasProjection;
+        var canvas = canvasDocument;
         canvas.Nodes.Add(new WorkflowCanvasNode { Node = source });
         canvas.Nodes.Add(new WorkflowCanvasNode { Node = end });
         var connection = new WorkflowConnectionModel

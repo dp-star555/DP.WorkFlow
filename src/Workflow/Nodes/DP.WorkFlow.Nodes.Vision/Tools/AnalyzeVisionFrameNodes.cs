@@ -4,7 +4,7 @@ using DP.Vision.Algorithms;
 namespace DP.WorkFlow;
 
 /// <summary>新版分析节点的强类型帧输入与显式矩形范围配置；不持有活动ROI编辑器。</summary>
-public abstract class AnalyzeVisionFrameNodeModel : WorkflowNodeModel, IWorkflowNodeConfigurationValidator, IWorkflowNodeDocumentConfigurationValidator
+public abstract partial class AnalyzeVisionFrameNodeModel : WorkflowNodeModel, IWorkflowNodeConfigurationValidator, IWorkflowNodeDocumentConfigurationValidator
 {
     /// <summary>上游帧绑定；禁止把运行图像作为Literal序列化到配置。</summary>
     [WorkflowProperty("输入图像", "绑定新版文件读取节点的ImageFrame标准输出。", Category = "输入")]
@@ -152,7 +152,8 @@ public abstract class AnalyzeVisionFrameNodeModel : WorkflowNodeModel, IWorkflow
 }
 
 /// <summary>新版Blob节点，输出中立BlobAnalysisResult。</summary>
-[WorkflowNode("Vision.AnalyzeBlobs", DisplayName = "分析连通域", Category = WorkflowVisionCategories.Inspection)]
+[WorkflowNode("Vision.AnalyzeBlobs", DisplayName = "分析连通域", Category = WorkflowVisionCategories.Inspection, OutputType = typeof(DP.Vision.Algorithms.BlobAnalysisResult), Icon = "blobs")]
+[WorkflowOutputPorts(WorkflowPorts.Success, FailurePort = true)]
 public sealed class AnalyzeVisionBlobsNodeModel : AnalyzeVisionFrameNodeModel, IWorkflowVisionAlgorithmNode
 {
     /// <summary>节点专属实现选择；旧配方缺字段时保持原实现。</summary>
@@ -189,8 +190,12 @@ public sealed class AnalyzeVisionBlobsNodeModel : AnalyzeVisionFrameNodeModel, I
 }
 
 /// <summary>通过声明的Blob能力产生标准输出。</summary>
-public sealed class AnalyzeVisionBlobsNodeHandler : WorkflowNodeHandler<AnalyzeVisionBlobsNodeModel>
+public sealed class AnalyzeVisionBlobsNodeHandler : WorkflowSideEffectFreeNodeHandler<AnalyzeVisionBlobsNodeModel>
 {
+    /// <inheritdoc />
+    protected override IEnumerable<WorkflowRuntimeCapabilityRequirement> GetRequiredCapabilities(AnalyzeVisionBlobsNodeModel node) =>
+        new[] { WorkflowRuntimeCapabilityRequirement.Require<IBlobAnalyzer>() };
+
     /// <inheritdoc/>
     protected override ValueTask<NodeExecutionResult> ExecuteAsync(AnalyzeVisionBlobsNodeModel node,
         IWorkflowNodeExecutionContext context, CancellationToken cancellationToken)
@@ -207,7 +212,8 @@ public sealed class AnalyzeVisionBlobsNodeHandler : WorkflowNodeHandler<AnalyzeV
 }
 
 /// <summary>新版颜色统计节点，输出中立ColorAnalysisResult，不输出产品OK/NG。</summary>
-[WorkflowNode("Vision.AnalyzeColor", DisplayName = "统计RGB颜色", Category = WorkflowVisionCategories.Inspection)]
+[WorkflowNode("Vision.AnalyzeColor", DisplayName = "统计RGB颜色", Category = WorkflowVisionCategories.Inspection, OutputType = typeof(DP.Vision.Algorithms.ColorAnalysisResult), Icon = "color")]
+[WorkflowOutputPorts(WorkflowPorts.Success, FailurePort = true)]
 public sealed class AnalyzeVisionColorNodeModel : AnalyzeVisionFrameNodeModel, IWorkflowVisionAlgorithmNode
 {
     /// <summary>节点专属实现选择；旧配方缺字段时保持原实现。</summary>
@@ -224,8 +230,12 @@ public sealed class AnalyzeVisionColorNodeModel : AnalyzeVisionFrameNodeModel, I
 }
 
 /// <summary>通过声明的颜色能力产生标准输出。</summary>
-public sealed class AnalyzeVisionColorNodeHandler : WorkflowNodeHandler<AnalyzeVisionColorNodeModel>
+public sealed class AnalyzeVisionColorNodeHandler : WorkflowSideEffectFreeNodeHandler<AnalyzeVisionColorNodeModel>
 {
+    /// <inheritdoc />
+    protected override IEnumerable<WorkflowRuntimeCapabilityRequirement> GetRequiredCapabilities(AnalyzeVisionColorNodeModel node) =>
+        new[] { WorkflowRuntimeCapabilityRequirement.Require<IColorAnalyzer>() };
+
     /// <inheritdoc/>
     protected override ValueTask<NodeExecutionResult> ExecuteAsync(AnalyzeVisionColorNodeModel node,
         IWorkflowNodeExecutionContext context, CancellationToken cancellationToken)

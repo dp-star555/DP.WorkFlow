@@ -23,7 +23,8 @@ public sealed class VisionMeasureGroupEditingTests
     {
         var group = Group();
         using var page = new VisionFrameEditorPageModel(group, enableTemplateEditing: false);
-        Assert.Equal(group.Items[0].Id, page.SelectedMeasureItemId);
+        var items = page.Extension<VisionMeasureGroupExtension>()!;
+        Assert.Equal(group.Items[0].Id, items.SelectedMeasureItemId);
         Assert.IsType<VisionFindShapeGizmo>(page.Caliper);
         Assert.Equal(VisionCaliperLayoutChoice.All, page.CaliperLayouts);
         Assert.Equal(EVisionCaliperLayout.Line, page.CaliperLayout!.Layout);
@@ -32,24 +33,24 @@ public sealed class VisionMeasureGroupEditingTests
         Assert.False(new VisionRoiListModel(page).IsAvailable);
 
         int changes = 0;
-        page.MeasureItemsChanged += (_, _) => changes++;
-        var circle = page.AddMeasureItem(EVisionMeasureKind.Circle);
+        items.MeasureItemsChanged += (_, _) => changes++;
+        var circle = items.AddMeasureItem(EVisionMeasureKind.Circle);
         Assert.Equal("找圆1", circle.Name);
-        Assert.Equal(circle.Id, page.SelectedMeasureItemId);
+        Assert.Equal(circle.Id, items.SelectedMeasureItemId);
         Assert.Equal(EVisionCaliperLayout.Annulus, page.CaliperLayout!.Layout);
         Assert.True(changes > 0);
-        Assert.Equal(new[] { "左边", "外框", "找圆1" }, page.MeasureItems.Select(r => r.Name));
-        Assert.Equal("找圆", page.MeasureItems[2].Kind);
+        Assert.Equal(new[] { "左边", "外框", "找圆1" }, items.MeasureItems.Select(r => r.Name));
+        Assert.Equal("找圆", items.MeasureItems[2].Kind);
 
-        Assert.Throws<ArgumentException>(() => page.RenameMeasureItem(circle.Id, "左边"));
-        page.RenameMeasureItem(circle.Id, "孔");
+        Assert.Throws<ArgumentException>(() => items.RenameMeasureItem(circle.Id, "左边"));
+        items.RenameMeasureItem(circle.Id, "孔");
         Assert.Equal("孔", circle.Name);
-        page.SetMeasureItemEnabled(group.Items[1].Id, false);
-        Assert.False(page.MeasureItems[1].Enabled);
+        items.SetMeasureItemEnabled(group.Items[1].Id, false);
+        Assert.False(items.MeasureItems[1].Enabled);
 
-        page.RemoveSelectedMeasureItem();
+        items.RemoveSelectedMeasureItem();
         Assert.Equal(2, group.Items.Count);
-        Assert.Equal(group.Items[1].Id, page.SelectedMeasureItemId); // 删除后选中相邻项。
+        Assert.Equal(group.Items[1].Id, items.SelectedMeasureItemId); // 删除后选中相邻项。
         Assert.Empty(group.ValidateConfiguration());
     }
 
@@ -58,7 +59,8 @@ public sealed class VisionMeasureGroupEditingTests
     {
         var group = Group();
         using var page = new VisionFrameEditorPageModel(group, enableTemplateEditing: false);
-        page.SelectMeasureItem(group.Items[1].Id);
+        var items = page.Extension<VisionMeasureGroupExtension>()!;
+        items.SelectMeasureItem(group.Items[1].Id);
         var entries = page.CreateProperties(group).ToArray();
         Assert.All(entries, e => Assert.Equal("测量项：外框", e.Category));
         var names = entries.Select(e => e.Name).ToArray();
@@ -91,12 +93,13 @@ public sealed class VisionMeasureGroupEditingTests
             var services = new WorkflowServiceProvider().Add<ICaliperMeasurer>(new CaliperMeasurer()).Add<IRobustLineFitter>(new RobustLineFitter());
             var runner = new WorkflowNodeTrialRunner(new WorkflowNodeHandlerCatalog().Register(new MeasureVisionGroupNodeHandler()), new WorkflowContext(services));
             using var page = new VisionFrameEditorPageModel(group, reader: new HalfReader(), enableTemplateEditing: false, runner: runner);
+            var items = page.Extension<VisionMeasureGroupExtension>()!;
             await page.LoadImageFileAsync(Path.Combine(directory.FullName, "a.png"));
             await page.RunOnceAsync();
             using (var result = page.Capture(1)) Assert.NotNull(result);
             // 上暗下亮的图：找线（横向边）找到；均匀区域里的矩形找不到边。
-            Assert.Equal("已找到", page.MeasureItems[0].Status);
-            Assert.StartsWith("未找到：找矩形失败", page.MeasureItems[1].Status);
+            Assert.Equal("已找到", items.MeasureItems[0].Status);
+            Assert.StartsWith("未找到：找矩形失败", items.MeasureItems[1].Status);
         }
         finally { directory.Delete(true); }
     }

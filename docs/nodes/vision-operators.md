@@ -13,22 +13,51 @@
 
 2026-10-02独立几何及坐标包提供9节点：本帧坐标构建（自带坐标系定义）、点生成/选择、点和直线转换、生成直线、点点/点线/线线距离。模板仅是坐标来源之一，卡尺/Blob/拟合可接入同一几何链路。图像获取已融合为AcquireFrame：内置20＋独立12，共32种注册类型，工具箱隐藏四种兼容取图类型后展示28种；见[取图说明](new-vision-file-pipeline.md#acquisition-入口与图像来源)、[几何测量](vision-geometry-measurement.md)和[业务坐标](vision-coordinate-systems.md)。下文早期数量和验证数字保留为历史记录。
 
-算子扩展时增加了8个节点，`WorkflowImageRuntimePluginModule` 目前共注册19个节点。算法属于独立DP.Vision；其中13个算法节点已按节点配置选择引擎，运行前统一准备。两个示例从插件包发现实现，编译期不引用具体引擎。相机现场工作按用户安排延期，不阻塞这些算子。默认选择、配置归属及部署方式见[算法插件文档](../../../DP.Vision/ALGORITHM_PLUGINS.md)。
+算子扩展时增加了8个节点，`WorkflowImageRuntimePluginModule` 目前共注册37个节点。算法属于独立DP.Vision；其中31个算法节点已按节点配置选择引擎，运行前统一准备。两个示例从插件包发现实现，编译期不引用具体引擎。相机现场工作按用户安排延期，不阻塞这些算子。默认选择、配置归属及部署方式见[算法插件文档](../../../DP.Vision/ALGORITHM_PLUGINS.md)。
 
 | NodeType | 标准输出 | 已实现语义 |
 |---|---|---|
 | Vision.CreateRegion | RegionAnalysisResult | 由包含／排除ROI、矩形及上游掩膜创建精确同帧区域，无需厂商引擎，可供多个下游复用 |
 | Vision.PreprocessImage | ImageFrame | 灰度、反相、Gaussian、中值、固定增益/偏置、显式Gray16→Gray8 |
-| Vision.ThresholdRegion | RegionAnalysisResult | 0..255灰度闭区间分割，原图矩形及精确ROI/绑定掩码交集 |
+| Vision.TransformImage | ImageFrame | “图像几何变换”：摆正/裁剪（中心、方向可绑定模板定位结果，按放大倍数截取固定尺寸并转正）、整图旋转、整图缩放、极坐标展开（圆心/半径可绑定找圆，列为角度、行为半径，顺时针为正）；双线性/最近邻插值，图外填充灰度；输出新帧 |
+| Vision.CombineImages | ImageFrame | “图像运算”：两幅同尺寸灰度图相加、相减、差的绝对值、相乘、取小、取大，结果 = 运算值×比例+偏置后饱和到0..255；图像B必须绑定；输出新帧 |
+| Vision.ThresholdRegion | RegionAnalysisResult | 分割方式三选一：固定区间（0..255灰度闭区间）；自动阈值（范围∩掩码内的直方图用最大类间方差或三角法求阈值 t，取暗类 ≤ t 或亮类 > t，阈值规则与引擎无关）；动态阈值（与 (2r+1)² 窗口平均灰度比较，亮于/暗于/偏离背景至少“偏差”，光照不均也能找点状缺陷）。原图矩形及精确ROI/绑定掩码交集；旧配方默认固定区间 |
+| Vision.ExtractColor | RegionAnalysisResult | “颜色提取”：范围∩掩码内 HSV 落在给定范围的像素组成精确区域。色相用度（红0、绿120、蓝240），最小大于最大表示跨过 0°（红 340..20）；饱和度、明度 0..255。默认 `opencv.color-extract`，可选 `halcon.color-extract`（两者在阈值边界半级以内可能差 1 级） |
+| Vision.FilterImage | ImageFrame | “频带滤波”：(低通σ平滑 − 高通σ平滑)×增益+偏置。只设低通σ为平滑；只设高通σ（偏置128）为去背景/去光照不均；两者都设为带通。大σ由引擎近似（误差≤2灰度级），16MP σ=50 约 40 ms；输出新帧 |
+| Vision.ColorChannel | ImageFrame | “颜色通道”：把彩色图的红/绿/蓝/色相/饱和度/明度取成灰度新帧，让阈值、测量、匹配在对比度最好的通道上工作（色相 0..255 对应 0..360°）；整图，输出新帧 |
+| Vision.AverageImages | ImageFrame | “多帧平均”：同一静止画面的 2..8 帧（同尺寸 Gray8，输入图像与图像2必须绑定，图像3..8可选）逐像素平均，结果四舍五入（.5 向上），噪声约降为 1/√N；输出新帧。默认 `opencv.average`，可选 `halcon.average` |
+| Vision.FlatFieldCorrect | ImageFrame | “平场校正”：白参考图（均匀空场）＋可选暗参考图，按 (g−暗)×min(增益上限, 目标/(白−暗)) 消除暗角和照明不均；参考图首次执行时读取制作模型，文件不变时复用（按路径、修改时间缓存）；输出新帧 |
+| Vision.UndistortImage | ImageFrame | “图像去畸变”：相机参数（11个数：宽 高 fx fy cx cy k1 k2 p1 p2 k3）直接填写，或给标定板图像文件夹（棋盘格/圆点阵，≥3张找得到板的图）由节点标定，误差超过上限报错；标定结果按文件清单缓存；焦距缩放、插值、边界灰度可选；输出新帧，之后再接N点标定做像素→毫米 |
+| Vision.ComputeAlignment | VisionAlignmentResult | “对位计算”：绑定“标定（像素→世界）”或“求解仿射标定”结果（需含旋转中心），当前与目标特征（单点+角度，或两点）都按图像坐标输入并经标定映射到机械坐标，输出XYθ补偿（先绕旋转中心转再平移）、两点距离差（可设上限）以及可选的UVW/XXY各轴位移；θ轴反向可选 |
+| Vision.Calibrate | VisionCalibration | “标定（像素→世界）”：一台相机的原图像素标到一个世界/机械坐标（名称、单位、相机标识、适用图像尺寸都随结果走）。模型相似（≥2点，允许镜像）/仿射（≥3）/透视（≥4），由 opencv/halcon/托管 IPointCalibrator 求解；点来自表格、“标定点采集”写的点文件（文件变了自动重标）或输入图像中的标定板（板面毫米坐标，相机与尺寸取自图像）；可填镜头参数在点上去畸变（不重采样整图）；旋转轨迹点（≥3）求旋转中心供对位；可设 RMS 上限 |
+| Vision.CollectCalibrationPoint | WorkflowCalibrationCollectResult | “标定点采集”：每执行一次往点文件追加“P,图像X,图像Y,世界X,世界Y”或旋转轨迹点“R,图像X,图像Y”，配合循环/运动/定位做九点标定；“清空后写入”为真时开始新一轮；相对路径按程序目录 |
+| Vision.MapToWorld | VisionWorldMapResult | “映射到世界坐标”：用标定把数值（X、Y、角度）、点、直线（两端点、长度、方向）或本帧坐标系（原点和 +X 方向）换成世界坐标；角度从图像顺时针换成世界“+X 转向 +Y”；绑定输入图像时检查尺寸、相机身份和几何是否来自这张图 |
+| Vision.ExtractContours | ContourExtractionResult | “亚像素轮廓”：范围（矩形∩区域）内按边缘强度（3×3 Sobel |Gx|+|Gy|）滞后阈值提取边缘，连成有序亚像素轮廓（原图坐标，闭合标记），短轮廓按最少点数丢弃；输出轮廓列表、数量、总长度 |
+| Vision.GradeBarcode | WorkflowVisionBarcodeGradeFact | 一维码等级（ISO/IEC 15416 相对等级）：框选一个码，输出总等级、各参数和“合格”（不低于最低等级且内容符合期望）；读不到或多码不合格。默认 `opencv.barcode-grade`，可选 `halcon.barcode-grade`。读一维码内容用“读取条码”选 `opencv.barcode` |
+| Vision.JudgeColor | ColorJudgeResult | “颜色判定”：范围内 RGB 均值换算 Lab，与“参考颜色”（名称=R,G,B;…，从同一相机同一光源的良品取样）比色差（ΔE2000 或 ΔE76），最近且不超过最大色差者为结果颜色（OK），否则 no_match（NG）；输出颜色、色差、Lab、HSV 和各参考色差。默认 `opencv.color`，可选 `halcon.color`、`managed.color` |
+| Vision.CheckImageQuality | ImageQualityResult | “成像质量”：范围内平均灰度、标准差、过曝/欠曝比例（直方图），可选清晰度（拉普拉斯方差、Tenengrad，Gray8）；限值取平凡值（0、255、100%）表示不判，超限 NG 并列出原因。清晰度只在同一场景下可比，先在清晰样图上读数再设下限。默认 `opencv.histogram` + `opencv.sharpness` |
+| Vision.GrayStatistics | WorkflowVisionGrayStatistics | “灰度统计”：范围（矩形/ROI/上游掩膜）内平均灰度、标准差、最小/最大/中位灰度、灰度范围和 256 级直方图；彩色按亮度转灰，16 位不支持。用于有无判断、亮度监控。默认 `opencv.histogram`（有掩膜时按游程计数，5MP 约 2 ms），可选 `halcon.histogram` |
+| Vision.RegionSetOperation | RegionAnalysisResult | “区域运算”：两个同帧 Region 的并集、交集、差集(A−B)、对称差，或 A 在图内的补集；直接在游程上归并，无引擎差异（31 万游程约 15 ms） |
+| Vision.FitRobustCircle | RobustCircleResult | “鲁棒拟合圆”：同帧卡尺边缘点 RANSAC 拟合圆，剔除离群点后几何细化；与“鲁棒拟合直线”成对。`managed.robust-circle` |
+| Vision.SaveImage | WorkflowVisionImageSaveResult | “图像存储”：保存目录 + 文件名模板（{date} {time} {ms} {seq} {result} {node} {frame}，“/”分子目录），PNG/BMP/JPEG/TIFF；可按 OK/NG 条件存；磁盘剩余低于下限时不存并给原因。默认后台保存（队列满时等待不丢图，后台失败在下一次执行时报错走失败端口）。默认 `opencv.image-write`，可选 `halcon.image-write` |
+| Vision.ClassifyTemplates | TemplateClassificationResult | 模板分类：“类别”按模板顺序写类别名（同名即同一类别的多个模板），每个模板在算法属性里选模板清单；各模板分别匹配，有模板达到最小分数且领先第二名“最小分差”的类别胜出，否则 no_match / ambiguous。所有模板须用同一个匹配实现（OpenCV 或 HALCON；新增模板默认 OpenCV 金字塔形状匹配 `opencv.template-shape-model`） |
+| Vision.VerifyCharacters | WorkflowVisionCharacterVerificationFact | 字符验证（OCV）：矩形框一行字（可画一个可旋转矩形并跟随定位，摆正裁出后验证，字符框换回原图），给出期望文本（可绑定）和参考字形文件夹（A.png、U+0061.png），经文字质量组合（分割 + 配对 + 单字比较）逐字比较缺墨/多墨，输出逐字状态与合格。分割和单字比较目前只有 OpenCV 实现 |
+| Vision.DeepClassify | DeepClassificationResult | “深度学习分类”：矩形范围送入分类网络（ONNX），输出最高类别、分数和各类别分数；最高分低于“最低分数”记为未完成（low_score）。模型文件、输入尺寸、缩放（拉伸/等比填充）、通道（RGB/BGR/灰度）、像素比例、均值、标准差按模型填写；Softmax 用于原始分数输出。默认 `onnx.dl-network`，可选 `opencv.dl-network`、`halcon.dl-network`（HALCON 需深度学习许可）；可画一个可旋转矩形并跟随定位：按原图像素间距摆正裁出后送网络，检测框（含方向）换回原图 |
+| Vision.DeepDetect | DeepDetectionResult | “深度学习检测”：YOLOv8 输出格式（[1,4+C,N] 或 [1,N,4+C]），每框取最高类别，置信度过滤后逐类 NMS，框坐标换回原图；默认 640×640 等比填充，“类别名”必填（决定类别数）；可画一个可旋转矩形并跟随定位：按原图像素间距摆正裁出后送网络，检测框（含方向）换回原图 |
+| Vision.DeepSegment | DeepSegmentationResult | “深度学习分割”：输出 [1,C,h,w]，类别0为背景（单通道输出按 logit>0），每个前景类别给出原图坐标的精确区域（与范围∩掩码取交集），可接连通域/缺陷判定 |
 | Vision.MorphRegion | RegionAnalysisResult | 膨胀、腐蚀、开闭、填孔；方形/离散椭圆/十字核 |
 | Vision.SelectBlobs | BlobAnalysisResult | 面积、栅格圆度、面积矩长短轴比筛选；可按面积/质心X/质心Y/圆度排序，`First`为排序首个；保留精确Region |
+| Vision.InspectVariation | VisionDefectSet | “差异模型检测”：良品图文件夹（1张=单张金样，允许偏差取8邻域最大差；≥2张=逐像素均值和标准差）建模，按 max(绝对容差, 相对容差×偏差) 判定偏亮/偏暗，8连通分块、最小面积过滤后转统一缺陷（类别“偏亮”/“偏暗”，可测对比度），接“缺陷判定”。良品图与检测图须同样对齐、同尺寸（会动的产品先摆正）；模型按文件清单缓存 |
+| Vision.JudgeDefects | VisionDefectJudgement | “缺陷判定”：连通域或缺陷集合转成统一缺陷（可测平均灰度与对比度），按等级表（严重的在前；最小面积/长度/宽度/对比度/分数，允许个数，允许总面积）判定；合格走 OK，不合格或无法判定走 NG，执行错误走失败出口 |
 | Vision.MeasureCaliper | VisionCaliperMeasurement | 直线或圆弧卡尺：双线性带采样、灰度剖面、极性、梯度峰抛物线插值、间距抑制 |
 | Vision.FitRobustLine | RobustLineResult | 聚合同帧卡尺边缘，确定性RANSAC＋正交TLS，输出内点索引与RMS |
 | Vision.FindLine | VisionFindLineResult | 矩形搜索框内排布N把卡尺（沿框宽度排布、沿高度扫描），每把取首个/最强/末个边缘，鲁棒拟合直线；输出拟合直线、角度、边缘点 |
 | Vision.FindCircle | VisionFindCircleResult | 期望圆周上排布N把径向卡尺（由内向外/由外向内，可只扫圆弧），鲁棒拟合圆；输出圆心、半径、直径、边缘点 |
 | Vision.FindRectangle | VisionFindRectangleResult | 期望矩形（可旋转）四边各排布N把卡尺，垂直于边扫描（由内向外/由外向内），每边鲁棒拟合直线（忽略点数按边计），相邻边求交；输出四个角点、中心、宽高、角度、最大直角偏差、各边直线及各边找线结果。某条边内点不足或相邻边接近平行时失败并指明哪条边/哪个角 |
 | Vision.MeasureGroup | VisionMeasureGroupResult | “测量组”：同一张图、同一坐标系下多个找线/找圆/找矩形测量项；每项产出与对应单节点相同的结果。下游按 `Items.<测量项标识>.成员` 绑定（设计器显示为“项名 · 成员”），失败策略为全部必须成功或允许部分失败 |
-| Vision.LocateTemplatePose | TemplatePoseResult | “模板定位”：显式角度／尺度区间，都固定时即平移定位；OpenCV按步长采样，HALCON资源模型原生范围搜索；单个最佳姿态 |
+| Vision.LocateTemplatePose | TemplatePoseResult | “模板定位”：显式角度／尺度区间，都固定时即平移定位；新节点默认 OpenCV 金字塔形状匹配（节点内制作的模板 `opencv.template-shape-model`，绑定模板图像 `opencv.template-pose-shape`，5MP/16MP 整图 ±180° 约 30～85 ms），旧配方缺实现字段时仍按原平方差 `opencv.template-pose`；HALCON资源模型原生范围搜索；“最大匹配数”大于1时输出“全部匹配”（按分数降序，第一个与中心/角度等单个成员相同），“最大重叠”控制同一目标不重复计入，两个引擎用同一条筛选规则 |
+
+卡尺、圆弧卡尺和找线/找圆/找矩形的取点、拟合与结果类型由 DP.Vision 工具层（`DP.Vision.Tools`）提供，节点只负责搜索ROI、坐标系换算、参数校验和算法槽位；所以这些结果类型的命名空间是 `DP.Vision.Tools`。
 
 ## 成功/失败出口（检测NG不中止）
 
@@ -40,7 +69,7 @@
 
 ## 定位随动扩展
 
-后续增加两个独立节点包，内置模块仍为19个节点：`Vision.ReadBarcode`（默认 zxing.code，精确掩码、同帧读码事实）与 `Vision.RecognizeTextLine`（默认 ppocr.recognize，显式预处理依赖；2026-10-06起为一个可旋转矩形文字框，识别前校正为水平小图，可跟随定位）。宿主从目录发现，不编译引用节点包。机器资源配置、取消检查、准备错误定位及人工复核详见 [复核说明](../plugins/vision-plugin-review.md)。
+后续增加两个独立节点包，内置模块仍为19个节点：`Vision.ReadBarcode`（默认 opencv.qr-code，其它码制选 halcon.code；精确掩码、同帧读码事实）与 `Vision.RecognizeTextLine`（默认 ppocr.recognize，显式预处理依赖；2026-10-06起为一个可旋转矩形文字框，识别前校正为水平小图，可跟随定位）。宿主从目录发现，不编译引用节点包。机器资源配置、取消检查、准备错误定位及人工复核详见 [复核说明](../plugins/vision-plugin-review.md)。
 
 模板匹配输出位姿测量值，经“构建本帧坐标系”生成`CoordinateSystem`后，Blob/颜色/阈值Region、卡尺及鲁棒直线可显式绑定。局部ROI编辑、正反矩阵、双坐标结果及不支持的范围详见[定位坐标系机制](vision-coordinate-systems.md)。下方653项为算子扩展时的历史验证基线。
 
@@ -116,7 +145,7 @@ var fit = new FitVisionRobustLineNodeModel {
 - `Edges[i].Distance`为从起始角开始的弧长，`AngleDegrees`为边缘所在角度；Rising/Falling相对起始角→终止角。
 - 采样带内侧不能越过圆心（`Radius ≥ HalfWidth×BandSampleStep`），整条环形采样带必须在图像内。
 - 绑定坐标系时圆心、半径、起始角为局部表达，运行时按相似变换换算到原图（角度加坐标系旋转，半径与间隔乘尺度）。
-- 圆弧卡尺是工作流内置的托管实现，不经过可替换的`ICaliperMeasurer`算法实现选择。
+- 圆弧卡尺是 Vision 工具层的托管实现，不经过可替换的`ICaliperMeasurer`算法实现选择。
 - RANSAC最多8192点、1024次采样，总距离评估不超过400万；正交重拟合内点集合不稳定、方向不可辨识、重合或证据不足均失败。不是鲁棒圆/圆弧拟合。
 - 亚像素插值已用非整数边缘合成真值验证，但不代表现场光学、标定与机械测量精度已经验收。
 

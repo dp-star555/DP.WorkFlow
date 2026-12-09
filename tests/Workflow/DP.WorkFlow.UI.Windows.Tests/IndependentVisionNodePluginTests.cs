@@ -37,10 +37,10 @@ public sealed class IndependentVisionNodePluginTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task BarcodeNodeAndEngine_AreDiscoveredFromPackages_WithoutNodeOrZxingReferences(bool masked)
+    public async Task BarcodeNode_IsDiscoveredFromPackage_WithoutNodeReferences(bool masked)
     {
         using var rig = new Rig();
-        Assert.DoesNotContain(GetType().Assembly.GetReferencedAssemblies(), a => a.Name is "DP.WorkFlow.Nodes.Vision.Barcode" or "DP.WorkFlow.Nodes.Vision.Ocr" or "DP.Vision.Zxing");
+        Assert.DoesNotContain(GetType().Assembly.GetReferencedAssemblies(), a => a.Name is "DP.WorkFlow.Nodes.Vision.Barcode" or "DP.WorkFlow.Nodes.Vision.Ocr");
         var node = (AnalyzeVisionFrameNodeModel)rig.Nodes.GetOrThrow("Vision.ReadBarcode").Factory(); node.Id = "read";
         if (masked) node.Regions.Add(new WorkflowVisionRoi { Id = "all", CenterX = 80, CenterY = 80, Width = 160, Height = 160 });
         var document = rig.Document(node);
@@ -60,8 +60,6 @@ public sealed class IndependentVisionNodePluginTests
         using var page = new VisionFrameEditorPageModel(node, rig.Frames);
         using var canvas = page.Capture(1); Assert.NotNull(canvas); Assert.Contains("DP-PLUGIN-001", page.Status);
         Assert.NotSame(AssemblyLoadContext.Default, AssemblyLoadContext.GetLoadContext(node.GetType().Assembly));
-        using var plan = await rig.Runtime.PrepareAsync(new[] { new VisionAlgorithmRequest("engine", typeof(IBarcodeReader), new() { ImplementationId = "zxing.code" }) });
-        Assert.NotSame(AssemblyLoadContext.Default, plan.Invoke<IBarcodeReader, AssemblyLoadContext?>("engine", reader => AssemblyLoadContext.GetLoadContext(reader.GetType().Assembly)));
     }
 
     [Fact]
@@ -86,14 +84,15 @@ public sealed class IndependentVisionNodePluginTests
     [Fact]
     public async Task MissingBarcodeEngine_LeavesNodeEditable_AndFailsBeforeAnyOutput()
     {
-        using var rig = new Rig(includeZxing: false);
+        using var rig = new Rig(includeOpenCv: false);
         var node = rig.Nodes.GetOrThrow("Vision.ReadBarcode").Factory(); node.Id = "read";
         var document = rig.Document((AnalyzeVisionFrameNodeModel)node);
         using var diagnostics = new WorkflowVisionAlgorithmDiagnostics(rig.Algorithms, rig.Runtime, rig.Bindings, () => new());
-        var issue = Assert.Single(diagnostics.Analyze(document)); Assert.Equal("read", issue.NodeId); Assert.True(issue.BlocksRun);
+        // 没有 OpenCV 时取图节点（opencv.image-read）也会报缺失；这里只关心读码节点自身的阻断诊断。
+        var issue = Assert.Single(diagnostics.Analyze(document), i => i.NodeId == "read"); Assert.True(issue.BlocksRun);
         using var host = rig.Host(document);
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => host.RunAsync());
-        Assert.Contains("zxing.code", error.Message); Assert.Empty(host.Engine!.RunState.NodeOutputs);
+        Assert.Contains("opencv.qr-code", error.Message); Assert.Empty(host.Engine!.RunState.NodeOutputs);
     }
 
     [Fact]
@@ -199,11 +198,11 @@ public sealed class IndependentVisionNodePluginTests
         public VisionAlgorithmRuntime Runtime { get; }
         public WorkflowVisionAlgorithmBindings Bindings { get; }
         public WorkflowVisionFrameScope Frames { get; } = new();
-        public Rig(bool includeZxing = true, IVisionAlgorithmModule? extra = null, bool includeOnnx = false)
+        public Rig(bool includeOpenCv = true, IVisionAlgorithmModule? extra = null, bool includeOnnx = false)
         {
             var root = Path.Combine(AppContext.BaseDirectory, "PluginTestRuns", Guid.NewGuid().ToString("N"));
             foreach (var package in new[] { "workflow.vision.barcode", "workflow.vision.ocr-line" }
-                .Concat(includeZxing ? new[] { "dp.vision.zxing" } : Array.Empty<string>()).Concat(includeOnnx ? new[] { "dp.vision.ppocr" } : Array.Empty<string>()))
+                .Concat(includeOnnx ? new[] { "dp.vision.ppocr" } : Array.Empty<string>()))
             {
                 var source = Path.Combine(AppContext.BaseDirectory, "plugins", package);
                 foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
@@ -214,8 +213,10 @@ public sealed class IndependentVisionNodePluginTests
             var workflowLoader = new WorkflowPluginLoader(session); session.RegisterSharedContracts(root);
             var composition = new WorkflowRuntimePluginCatalog(Nodes, Handlers).Register(new WorkflowImageRuntimePluginModule());
             Assert.Equal(2, composition.LoadPlugins(root, workflowLoader)); Assert.Empty(workflowLoader.DiscoveryFailures); composition.Freeze();
-            Algorithms = algorithmLoader.Load(root, extra == null ? new IVisionAlgorithmModule[] { new OpenCvVisionAlgorithmModule() }
-                : new IVisionAlgorithmModule[] { new OpenCvVisionAlgorithmModule(), extra }); Assert.Empty(Algorithms.Diagnostics);
+            var builtIn = new List<IVisionAlgorithmModule>();
+            if (includeOpenCv) builtIn.Add(new OpenCvVisionAlgorithmModule());
+            if (extra != null) builtIn.Add(extra);
+            Algorithms = algorithmLoader.Load(root, builtIn.ToArray()); Assert.Empty(Algorithms.Diagnostics);
             Runtime = new(Algorithms); Bindings = new(Runtime, Frames);
         }
         public WorkflowDocument Document(AnalyzeVisionFrameNodeModel node)
@@ -223,8 +224,8 @@ public sealed class IndependentVisionNodePluginTests
             var source = new AcquireVisionImageNodeModel { Id = "source", FilePath = Path.Combine(AppContext.BaseDirectory, "VisionData", "barcode.pgm") };
             node.Frame = WorkflowInput<ImageFrame>.FromBinding(new WorkflowBindingKey(source.Id, "$"));
             var document = new WorkflowDocument { EntryNodeId = source.Id };
-            document.CanvasProjection.Nodes.Add(new() { Node = source }); document.CanvasProjection.Nodes.Add(new() { Node = node });
-            document.CanvasProjection.Connections.Add(new() { FromNodeId = source.Id, FromPort = WorkflowPorts.Success, ToNodeId = node.Id, ToPort = WorkflowPorts.Input }); return document;
+            document.Nodes.Add(new() { Node = source }); document.Nodes.Add(new() { Node = node });
+            document.Connections.Add(new() { FromNodeId = source.Id, FromPort = WorkflowPorts.Success, ToNodeId = node.Id, ToPort = WorkflowPorts.Input }); return document;
         }
         public WorkflowRuntimeHost Host(WorkflowDocument document)
         {

@@ -11,9 +11,36 @@ internal sealed class WorkflowJsonDocument
 
     public string EntryNodeId { get; set; } = string.Empty;
 
+    // 根文档写出公共数据清单（子画布不写）。
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<WorkflowJsonPublicData>? PublicData { get; set; }
+
     public List<WorkflowJsonNode> Nodes { get; set; } = new();
 
     public List<WorkflowJsonConnection> Connections { get; set; } = new();
+}
+
+internal sealed class WorkflowJsonPublicData
+{
+    public string Key { get; set; } = string.Empty;
+
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    public WorkflowPublicDataKind Kind { get; set; }
+
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    public E_SignalValueType ValueType { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DefaultValue { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Persistent { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DisplayName { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ResetOnRecovery { get; set; }
 }
 
 internal sealed class WorkflowJsonNode
@@ -38,14 +65,9 @@ internal sealed class WorkflowJsonNode
 
     public List<string> HiddenOutputPorts { get; set; } = new();
 
-    public List<string> ExposedOutputMembers { get; set; } = new();
-
     public JsonElement Config { get; set; }
 
     public WorkflowJsonDocument? SubDocument { get; set; }
-
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public WorkflowJsonDocument? SubCanvas { get; set; }
 }
 
 internal sealed class WorkflowJsonConnection
@@ -67,13 +89,9 @@ internal sealed class WorkflowJsonConnection
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Note { get; set; }
 
-    // 旧文件没有该字段，按启用读入；只在停用时写出，保持旧文件格式不变。
+    // 只在停用时写出。
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool? Disabled { get; set; }
-
-    public WorkflowConnectionState State { get; set; }
-
-    public string? Diagnostic { get; set; }
 
     public List<WorkflowJsonPoint> Waypoints { get; set; } = new();
 }

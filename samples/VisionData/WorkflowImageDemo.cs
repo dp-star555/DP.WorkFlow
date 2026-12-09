@@ -24,6 +24,8 @@ public static class WorkflowImageDemo
         template.FilePath = Path.Combine(AppContext.BaseDirectory, "VisionData", "geometry-template.pgm");
         var location = (LocateVisionTemplatePoseNodeModel)session.AddNode("Vision.LocateTemplatePose", 680, 80).Node;
         location.Frame = Input<ImageFrame>(source.Id); location.Template = Input<ImageFrame>(template.Id); location.MinimumScore = .9999;
+        // 4×3 的示例模板小于金字塔引擎的最小模板，固定用逐像素平方差（分数 .9999 也按它的语义设定）。
+        location.Algorithm = new() { ImplementationId = "opencv.template-pose" };
         var build = (AnalyzeVisionFrameNodeModel)session.AddNode("Vision.BuildCoordinateSystem", 880, 80).Node;
         build.Frame = Input<ImageFrame>(source.Id);
         Set(build, "CoordinateId", "demo-workpiece"); Set(build, "CoordinateName", "工件中心坐标");

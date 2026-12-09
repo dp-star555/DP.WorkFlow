@@ -15,12 +15,13 @@ public sealed class NodeEditorTabsTests
             using var dialog = new DP.WorkFlow.UI.WinForms.WorkflowNodeEditorDialog(model);
             dialog.CreateControl();
 
+            // 左边页签：参数、输出（不再有右栏和“本节点提示”）。
             var tabs = Descendants(dialog).OfType<ModernUI.WinForms.ModernTabControl>().Single();
-            Assert.Equal(new[] { "参数", "运行结果" }, tabs.TabPages.Cast<TabPage>().Select(page => page.Text));
+            Assert.Equal(new[] { "参数", "输出" }, tabs.TabPages.Cast<TabPage>().Select(page => page.Text));
             Assert.Equal(0, tabs.SelectedIndex);
             Assert.DoesNotContain(Descendants(dialog), control => control.Name is "nodeIdTextBox" or "titleTextBox" or "headerLayout");
-            var results = tabs.TabPages[1];
-            Assert.Contains(Descendants(results), control => control is ModernUI.WinForms.ModernDataGridView);
+            Assert.Contains(Descendants(tabs.TabPages[1]), control => control is ModernUI.WinForms.ModernDataGridView);
+            Assert.DoesNotContain(Descendants(dialog).OfType<DP.WorkFlow.UI.WinForms.WorkflowCardHeader>(), header => header.Text == "本节点提示");
         });
     }
 
@@ -34,11 +35,11 @@ public sealed class NodeEditorTabsTests
             using var dialog = new DP.WorkFlow.UI.WinForms.WorkflowNodeEditorDialog(model);
             dialog.CreateControl();
 
-            var split = Descendants(dialog).OfType<SplitContainer>().First();
-            var tabs = Assert.Single(Descendants(split.Panel1).OfType<ModernUI.WinForms.ModernTabControl>());
-            Assert.Equal(new[] { "Properties", "Results" }, tabs.TabPages.Cast<TabPage>().Select(page => page.Name));
+            var tabs = Assert.Single(Descendants(dialog).OfType<ModernUI.WinForms.ModernTabControl>());
+            Assert.Equal(new[] { "Properties", WorkflowNodeResultPageProvider.PageId }, tabs.TabPages.Cast<TabPage>().Select(page => page.Name));
             Assert.Equal(0, tabs.SelectedIndex);
-            Assert.Contains(Descendants(split.Panel2), control => control is DP.WorkFlow.UI.WinForms.WorkflowCSharpScriptEditorControl);
+            Assert.DoesNotContain(Descendants(tabs), control => control is DP.WorkFlow.UI.WinForms.WorkflowCSharpScriptEditorControl);
+            Assert.Contains(Descendants(dialog), control => control is DP.WorkFlow.UI.WinForms.WorkflowCSharpScriptEditorControl);
         });
     }
 
@@ -100,11 +101,13 @@ public sealed class NodeEditorTabsTests
             using var frame = new DP.WorkFlow.Vision.UI.VisionFrameEditorPageModel(new AnalyzeVisionColorNodeModel());
             var page = new WorkflowNodeEditorPageDescriptor("Image", "图像", WorkflowNodeEditorPageKind.Custom, 450, frame,
                 RendererKey: DP.WorkFlow.Vision.UI.VisionFrameEditorPageProvider.RendererKey);
-            var winForms = Assert.Single(new DP.WorkFlow.Vision.UI.WinForms.VisionFrameEditorRenderer().CreateSidePanels(page));
-            Assert.Equal(("Roi", "ROI列表"), (winForms.PanelId, winForms.Title));
-            winForms.Content.Dispose();
-            var wpf = Assert.Single(new DP.WorkFlow.Vision.UI.Wpf.VisionFrameEditorRenderer().CreateSidePanels(page));
-            Assert.Equal(("Roi", "ROI列表"), (wpf.PanelId, wpf.Title));
+            // ROI 列表之外，所有视觉节点共用结果表格和直方图。
+            var expected = new[] { ("Roi", "ROI列表"), ("ResultTable", "结果表格"), ("Histogram", "直方图") };
+            var winForms = new DP.WorkFlow.Vision.UI.WinForms.VisionFrameEditorRenderer().CreateSidePanels(page).ToArray();
+            Assert.Equal(expected, winForms.Select(p => (p.PanelId, p.Title)));
+            foreach (var panel in winForms) panel.Content.Dispose();
+            var wpf = new DP.WorkFlow.Vision.UI.Wpf.VisionFrameEditorRenderer().CreateSidePanels(page).ToArray();
+            Assert.Equal(expected, wpf.Select(p => (p.PanelId, p.Title)));
         });
     }
 
@@ -119,7 +122,7 @@ public sealed class NodeEditorTabsTests
             try
             {
                 var tabs = WpfDescendants(window).OfType<System.Windows.Controls.TabControl>().Single();
-                Assert.Equal(new object[] { "参数", "运行结果" },
+                Assert.Equal(new object[] { "参数", "输出" },
                     tabs.Items.Cast<System.Windows.Controls.TabItem>().Select(item => item.Header).ToArray());
                 Assert.Contains(WpfDescendants(window), element => element is System.Windows.Controls.DataGrid);
             }

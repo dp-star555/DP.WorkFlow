@@ -225,7 +225,8 @@ public sealed class VisionGeometryPluginPipelineTests
                 Assert.Null(Assert.Single(forms.Controls.OfType<DP.Vision.Winform.VisionCanvasControl>()).Editor);
                 var wpf = Assert.IsAssignableFrom<System.Windows.Controls.DockPanel>(new DP.WorkFlow.Vision.UI.Wpf.VisionFrameEditorRenderer().CreateElement(descriptor));
                 Refresh(wpf);
-                Assert.Null(Assert.Single(wpf.Children.OfType<DP.Vision.WPF.VisionCanvasControl>()).Editor);
+                // 画布和结果卡片叠在同一格子里。
+                Assert.Null(Assert.Single(wpf.Children.OfType<System.Windows.Controls.Grid>().SelectMany(g => g.Children.OfType<DP.Vision.WPF.VisionCanvasControl>())).Editor);
             }
             catch (Exception error) { failure = error; }
         });
@@ -256,7 +257,7 @@ public sealed class VisionGeometryPluginPipelineTests
     {
         using var rig = new Rig();
         Assert.DoesNotContain(GetType().Assembly.GetReferencedAssemblies(), a => a.Name == "DP.WorkFlow.Nodes.Vision.Geometry");
-        Assert.Equal(26, rig.Nodes.Snapshot().Count);
+        Assert.Equal(58, rig.Nodes.Snapshot().Count); // 44 个核心视觉节点 + 几何插件包 14 个节点。
         var document = rig.BasicDocument();
         var store = new WorkflowDocumentJsonStore(rig.Nodes); document = store.Deserialize(store.Serialize(document)).Document;
         var json = store.Serialize(document);
@@ -372,7 +373,7 @@ public sealed class VisionGeometryPluginPipelineTests
             StartX = 4, StartY = 10, EndX = 24, EndY = 10, MinimumSeparation = 3, BandSampleStep = 1 };
         var session = new WorkflowDesignerSession(rig.Document(document.Graph.Nodes.ToArray().Append(caliper).ToArray()), rig.Nodes) { SelectedNodeId = "caliper" };
         using var inspector = new WorkflowPropertyInspectorModel(session, "source", null,
-            WorkflowVisionCoordinateProperties.CreateProvider(rig.Frames, () => session.Canvas.Nodes.Select(n => n.Node).ToArray()));
+            WorkflowVisionCoordinateProperties.CreateProvider(rig.Frames, () => session.Document.Nodes.Select(n => n.Node).ToArray()));
         WorkflowPropertyEntry Coordinate() => inspector.Entries.Single(e => e.Name == WorkflowVisionCoordinateProperties.EntryName);
         // 只列出构建坐标系的节点，模板匹配本身不是坐标来源。
         Assert.Equal(new object?[] { "", "business-source", "scaled-part" }, Coordinate().Choices.Select(c => c.Value));
@@ -526,8 +527,8 @@ public sealed class VisionGeometryPluginPipelineTests
         public WorkflowDocument Document(params IWorkflowNodeModel[] nodes)
         {
             var document = new WorkflowDocument { EntryNodeId = nodes[0].Id };
-            foreach (var node in nodes) document.CanvasProjection.Nodes.Add(new() { Node = node });
-            for (var index = 1; index < nodes.Length; index++) document.CanvasProjection.Connections.Add(new()
+            foreach (var node in nodes) document.Nodes.Add(new() { Node = node });
+            for (var index = 1; index < nodes.Length; index++) document.Connections.Add(new()
                 { FromNodeId = nodes[index - 1].Id, FromPort = WorkflowPorts.Success, ToNodeId = nodes[index].Id, ToPort = WorkflowPorts.Input });
             return document;
         }

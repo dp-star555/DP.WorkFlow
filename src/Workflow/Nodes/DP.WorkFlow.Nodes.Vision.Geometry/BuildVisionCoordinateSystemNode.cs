@@ -27,7 +27,10 @@ public enum EVisionCoordinateBuildMode
     Matrix,
     /// <summary>局部到原图对应点，求解仿射标定。</summary>
     [Description("对应点标定")]
-    Correspondences
+    Correspondences,
+    /// <summary>以标定的世界坐标（毫米）为局部坐标；只接受仿射且无畸变的标定。</summary>
+    [Description("标定（世界坐标）")]
+    Calibration
 }
 
 /// <summary>可保存的标定点对。</summary>
@@ -48,9 +51,10 @@ public sealed class WorkflowVisionCoordinateSample
 public sealed record WorkflowVisionCoordinateChoice(string Id, string Name, int Version, EVisionCoordinateUnit Unit);
 
 /// <summary>定义坐标系（名称、版本、单位）并用本帧来源构建它；不持久化运行矩阵。</summary>
-[WorkflowNode("Vision.BuildCoordinateSystem", DisplayName = "构建本帧坐标系", Category = WorkflowVisionCategories.Location)]
+[WorkflowNode("Vision.BuildCoordinateSystem", DisplayName = "构建本帧坐标系", Category = WorkflowVisionCategories.Location, OutputType = typeof(DP.Vision.Algorithms.VisionCoordinateSystemResult), Icon = "axes")]
+[WorkflowOutputPorts(WorkflowPorts.Success, FailurePort = true)]
 public sealed class BuildVisionCoordinateSystemNodeModel : WorkflowVisionGeometryNodeModel, IWorkflowNodeDocumentConfigurationValidator,
-    IWorkflowVisionCoordinateProducerNode, IWorkflowDocumentPropertyChoices
+    IWorkflowVisionCoordinateProducerNode, IWorkflowPropertyChoices
 {
     /// <inheritdoc/>
     public override string NodeType => "Vision.BuildCoordinateSystem";
@@ -71,7 +75,7 @@ public sealed class BuildVisionCoordinateSystemNodeModel : WorkflowVisionGeometr
     /// <summary>从本文档已有坐标系中选择，或新建。</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     [WorkflowProperty("坐标系", "选择本文档已有的坐标系：采用它的名称、版本和单位，本节点成为它的又一个来源；选择“新建坐标系”：新增一个坐标系。", Category = "坐标系")]
-    [WorkflowPropertyEditor(WorkflowPropertyEditorKeys.DocumentChoice)]
+    [WorkflowPropertyEditor(WorkflowPropertyEditorKeys.NodeChoice)]
     public WorkflowVisionCoordinateChoice CoordinateSystem
     {
         get => new(CoordinateId, CoordinateName, DefinitionVersion, Unit);
@@ -84,10 +88,10 @@ public sealed class BuildVisionCoordinateSystemNodeModel : WorkflowVisionGeometr
     /// <inheritdoc/>
     public VisionCoordinateDefinition GetCoordinateDefinition() => new(CoordinateId, CoordinateName, DefinitionVersion, Unit);
     /// <inheritdoc/>
-    public IReadOnlyList<KeyValuePair<string, object?>> GetPropertyChoices(string propertyName, IReadOnlyList<IWorkflowNodeModel> documentNodes)
+    public IReadOnlyList<KeyValuePair<string, object?>> GetPropertyChoices(string propertyName, WorkflowPropertyChoiceContext context)
     {
         if (propertyName != nameof(CoordinateSystem)) return [];
-        var existing = documentNodes.OfType<BuildVisionCoordinateSystemNodeModel>().Where(n => n.Id != Id).Select(n => n.CoordinateSystem)
+        var existing = context.DocumentNodes.OfType<BuildVisionCoordinateSystemNodeModel>().Where(n => n.Id != Id).Select(n => n.CoordinateSystem)
             .Prepend(CoordinateSystem).Distinct().ToArray();
         string Label(WorkflowVisionCoordinateChoice c)
         {
@@ -163,6 +167,10 @@ public sealed class BuildVisionCoordinateSystemNodeModel : WorkflowVisionGeometr
     /// <summary>至少三个不共线的局部/原图对应点。</summary>
     [WorkflowPropertyVisibleWhen(nameof(Mode), "Correspondences")]
     public List<WorkflowVisionCoordinateSample> Samples { get; set; } = [];
+    /// <summary>“标定（世界坐标）”方式的标定结果。</summary>
+    [WorkflowProperty("标定结果", "绑定“标定”节点的输出：局部坐标就是标定的世界坐标（毫米），下游测量直接得到毫米。只接受相似/仿射且无镜头畸变的标定；透视或带畸变时请用“映射到世界坐标”逐点映射。", Category = "标定")]
+    [WorkflowPropertyVisibleWhen(nameof(Mode), "Calibration")]
+    public WorkflowInput<VisionCalibration> Calibration { get; set; } = WorkflowInput<VisionCalibration>.FromLiteral(null);
     /// <summary>固定标定适用的图像宽度。</summary>
     [WorkflowProperty("标定图像宽", "“对应点标定”适用的图像尺寸。", Category = "标定")]
     [WorkflowPropertyVisibleWhen(nameof(Mode), "Correspondences")]
@@ -187,6 +195,11 @@ public sealed class BuildVisionCoordinateSystemNodeModel : WorkflowVisionGeometr
         if (Mode == EVisionCoordinateBuildMode.Template && !IsBound(Template)) errors.Add("模板方式需要绑定模板匹配结果。");
         if (Mode == EVisionCoordinateBuildMode.TwoPoints && (!IsBound(OriginPoint) || !IsBound(DirectionPoint))) errors.Add("双点构建需要绑定两个视觉点。");
         if (Mode == EVisionCoordinateBuildMode.LineIntersection && (!IsBound(AxisLine) || !IsBound(CrossLine))) errors.Add("交线构建需要绑定两条视觉线。");
+        if (Mode == EVisionCoordinateBuildMode.Calibration)
+        {
+            if (!IsBound(Calibration)) errors.Add("标定方式需要绑定标定结果。");
+            if (Unit != EVisionCoordinateUnit.Millimeter) errors.Add("由标定建立的坐标系单位必须是毫米。");
+        }
         if (Mode == EVisionCoordinateBuildMode.Correspondences)
         {
             if (Samples is null || Samples.Count < 3 || Samples.Count > 1024 || Samples.Any(s => s is null || !Polyfill.IsFinite(s.LocalX) || !Polyfill.IsFinite(s.LocalY) || !Polyfill.IsFinite(s.ImageX) || !Polyfill.IsFinite(s.ImageY))) errors.Add("标定必须有3..1024个有限的对应点。");
@@ -222,8 +235,12 @@ public sealed class BuildVisionCoordinateSystemNodeModel : WorkflowVisionGeometr
 }
 
 /// <summary>构建同帧坐标，检查退化/残差，再发布有身份的矩阵。</summary>
-public sealed class BuildVisionCoordinateSystemNodeHandler : WorkflowNodeHandler<BuildVisionCoordinateSystemNodeModel>
+public sealed class BuildVisionCoordinateSystemNodeHandler : WorkflowSideEffectFreeNodeHandler<BuildVisionCoordinateSystemNodeModel>
 {
+    /// <inheritdoc />
+    protected override IEnumerable<WorkflowRuntimeCapabilityRequirement> GetRequiredCapabilities(BuildVisionCoordinateSystemNodeModel node) =>
+        new[] { WorkflowRuntimeCapabilityRequirement.Require<IWorkflowVisionFrameScope>() };
+
     /// <inheritdoc/>
     protected override ValueTask<NodeExecutionResult> ExecuteAsync(BuildVisionCoordinateSystemNodeModel node, IWorkflowNodeExecutionContext context, CancellationToken cancellationToken)
     {
@@ -254,6 +271,11 @@ public sealed class BuildVisionCoordinateSystemNodeHandler : WorkflowNodeHandler
                 system = VisionCoordinateBuilder.FromCorrespondences(definition, frame, node.Samples.Select(s => new CalibrationSample(new Coordinate2D(s.LocalX, s.LocalY), new Coordinate2D(s.ImageX, s.ImageY))), out double error, cancellationToken);
                 rms = error;
                 if (error > node.MaximumRms) throw new InvalidOperationException("标定拟合误差超过最大RMS。");
+                break;
+            case EVisionCoordinateBuildMode.Calibration:
+                var calibration = context.ResolveInput(node.Calibration) ?? throw new InvalidOperationException("标定结果为空。");
+                system = VisionCoordinateBuilder.FromCalibration(definition, frame, calibration);
+                rms = calibration.RmsError;
                 break;
             default: throw new InvalidOperationException("坐标构建方式无效。");
         }

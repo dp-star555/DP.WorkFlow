@@ -62,8 +62,6 @@ public static class WorkflowNodeConfigurationSnapshotter
             return existing;
         if (source is WorkflowDocument document)
             return CloneDocument(document, visited);
-        if (source is WorkflowCanvasModel)
-            throw new InvalidOperationException("节点配置不得持有 WorkflowCanvasModel；复合节点必须持有 WorkflowDocument。");
         if (type.IsArray)
             return CloneArray((Array)source, visited);
         if (source is IDictionary dictionary)
@@ -103,15 +101,15 @@ public static class WorkflowNodeConfigurationSnapshotter
             Name = source.Name,
             EntryNodeId = source.EntryNodeId
         };
+        clone.PublicData.AddRange(source.PublicData);
         visited[source] = clone;
-        visited[source.CanvasProjection] = clone.CanvasProjection;
-        PopulateCanvas(source.CanvasProjection, clone.CanvasProjection, visited);
+        PopulateCanvas(source, clone, visited);
         return clone;
     }
 
     private static void PopulateCanvas(
-        WorkflowCanvasModel source,
-        WorkflowCanvasModel clone,
+        WorkflowDocument source,
+        WorkflowDocument clone,
         IDictionary<object, object> visited)
     {
         foreach (var item in source.Nodes)
@@ -129,8 +127,6 @@ public static class WorkflowNodeConfigurationSnapshotter
                 clonedNode.PortSides[pair.Key] = pair.Value;
             foreach (var portKey in item.HiddenOutputPorts)
                 clonedNode.HiddenOutputPorts.Add(portKey);
-            foreach (var member in item.ExposedOutputMembers)
-                clonedNode.ExposedOutputMembers.Add(member);
             clone.Nodes.Add(clonedNode);
         }
         foreach (var connection in source.Connections)

@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Text.Json.Serialization;
 using DP.Vision;
 using DP.Vision.Algorithms;
+using DP.Vision.Tools;
 
 namespace DP.WorkFlow;
 
@@ -94,9 +95,23 @@ public sealed class VisionMeasureItem
 /// 下游按 <c>Items.&lt;测量项标识&gt;.成员</c> 绑定（例如 <c>Items.m3f9a1c2b.MeasuredLine</c>），设计器显示为“测量项名 · 成员”。
 /// </summary>
 [WorkflowNode("Vision.MeasureGroup", DisplayName = "测量组", Category = WorkflowVisionCategories.Measurement,
-    Description = "同一张图、同一坐标系下测量多个找线/找圆/找矩形项；每项结果可单独绑定。")]
+    Description = "同一张图、同一坐标系下测量多个找线/找圆/找矩形项；每项结果可单独绑定。", OutputType = typeof(VisionMeasureGroupResult))]
+[WorkflowOutputPorts(WorkflowPorts.Success, FailurePort = true)]
 public sealed class MeasureVisionGroupNodeModel : AnalyzeVisionFrameNodeModel, IWorkflowVisionAlgorithmNode, IWorkflowDynamicOutputNode
 {
+    /// <inheritdoc/>
+    public override bool UsesLocalDistances => true;
+    /// <inheritdoc/>
+    public override bool FitPlaceholderRange(int imageWidth, int imageHeight) =>
+        Coordinates is null && Items.Select(i => i.Shape?.FitPlaceholderSearchRoi(imageWidth, imageHeight) == true).ToArray().Any(changed => changed);
+    /// <inheritdoc/>
+    public override Action? PrepareCoordinateRemap(VisionLocalRemap remap)
+    {
+        // 每个测量项的搜索范围和长度参数按同样规则换算，先全部算好再写入。
+        var items = Items.Where(i => i.Shape is not null).Select(i => (Shape: i.Shape!, Regions: remap.MapRegions(i.Shape!.Regions))).ToArray();
+        return () => { foreach (var (shape, regions) in items) { shape.ScaleLocal(remap); shape.Regions = regions; } };
+    }
+
     internal const string LineFitterSlot = "line-fitter", CircleFitterSlot = "circle-fitter", CaliperSlot = "caliper";
 
     /// <inheritdoc/>
@@ -314,8 +329,19 @@ public sealed class VisionMeasureGroupResult : IVisionGeometryFact, IVisionDispl
 }
 
 /// <summary>测量组：逐项测量，按失败策略汇总。</summary>
-public sealed class MeasureVisionGroupNodeHandler : WorkflowNodeHandler<MeasureVisionGroupNodeModel>
+public sealed class MeasureVisionGroupNodeHandler : WorkflowSideEffectFreeNodeHandler<MeasureVisionGroupNodeModel>
 {
+    /// <inheritdoc />
+    protected override IEnumerable<WorkflowRuntimeCapabilityRequirement> GetRequiredCapabilities(MeasureVisionGroupNodeModel node)
+    {
+        // 只要求实际用到的拟合能力：没有找圆项时不要求圆拟合。
+        var kinds = node.Items.Where(i => i.Enabled).Select(i => i.Kind).ToHashSet();
+        var requirements = new List<WorkflowRuntimeCapabilityRequirement> { WorkflowRuntimeCapabilityRequirement.Require<ICaliperMeasurer>() };
+        if (kinds.Contains(EVisionMeasureKind.Line) || kinds.Contains(EVisionMeasureKind.Rectangle)) requirements.Add(WorkflowRuntimeCapabilityRequirement.Require<IRobustLineFitter>());
+        if (kinds.Contains(EVisionMeasureKind.Circle)) requirements.Add(WorkflowRuntimeCapabilityRequirement.Require<IRobustCircleFitter>());
+        return requirements;
+    }
+
     /// <inheritdoc/>
     protected override ValueTask<NodeExecutionResult> ExecuteAsync(MeasureVisionGroupNodeModel node, IWorkflowNodeExecutionContext context, CancellationToken cancellationToken)
     {

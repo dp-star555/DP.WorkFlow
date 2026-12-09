@@ -30,16 +30,15 @@ public readonly record struct WorkflowNodeHeaderLayout(
 
 /// <summary>
 /// 节点正文的行结构（每行一格 <see cref="WorkflowDesignerGeometry.RowHeight"/>），自上而下：
-/// 上边多端口名称行、左右侧端口行、外置数据成员行、下边多端口名称行。没有正文内容时整行数为 0，节点只有标题行。
+/// 上边多端口名称行、左右侧端口行、下边多端口名称行。没有正文内容时整行数为 0，节点只有标题行。
 /// </summary>
 /// <param name="TopLabelRows">上边多端口名称行（0 或 1）。</param>
 /// <param name="SideRows">左右两边端口行数（取两边端口数的较大者）。</param>
-/// <param name="DataRows">外置数据成员行数。</param>
 /// <param name="BottomLabelRows">下边多端口名称行（0 或 1）。</param>
-public readonly record struct WorkflowNodeRows(int TopLabelRows, int SideRows, int DataRows, int BottomLabelRows)
+public readonly record struct WorkflowNodeRows(int TopLabelRows, int SideRows, int BottomLabelRows)
 {
     /// <summary>正文总行数。</summary>
-    public int Count => TopLabelRows + SideRows + DataRows + BottomLabelRows;
+    public int Count => TopLabelRows + SideRows + BottomLabelRows;
 
     /// <summary>节点设计高度：标题行加正文各行。</summary>
     public double NodeHeight => WorkflowDesignerGeometry.HeaderHeight + Count * WorkflowDesignerGeometry.RowHeight;
@@ -113,6 +112,10 @@ public static class WorkflowDesignerGeometry
     public const double RowHeight = GridSize;
     /// <summary>节点允许的最小设计高度：只有标题行。</summary>
     public const double MinimumNodeHeight = HeaderHeight;
+    /// <summary>节点最小宽度，也是目录中找不到节点类型（插件未加载）且文档没写尺寸时的显示宽度。</summary>
+    public const double DefaultNodeWidth = 180;
+    /// <summary>目录中找不到节点类型且文档没写尺寸时的显示高度。</summary>
+    public const double DefaultNodeHeight = 60;
     /// <summary>端口命中使用的基础半径。</summary>
     public const double PortRadius = 5;
 
@@ -131,42 +134,51 @@ public static class WorkflowDesignerGeometry
     /// <param name="zoom">当前缩放。</param>
     /// <param name="measuredOrderWidth">序号文字测量宽度；0 表示不显示序号。</param>
     /// <param name="measuredDurationWidth">耗时文字测量宽度；0 表示不显示耗时。</param>
+    /// <param name="runtimeShown">画布在显示运行状态（有运行快照）：所有节点一律两行，标题在上半行、序号和耗时在下半行，
+    /// 节点之间对齐，耗时文字变长变短时标题也不跳动；还没执行的节点下半行留空。</param>
     public static WorkflowNodeHeaderLayout CalculateNodeHeaderLayout(
         WorkflowDesignerRect nodeBounds,
         double zoom,
         double measuredOrderWidth,
-        double measuredDurationWidth = 0)
+        double measuredDurationWidth = 0,
+        bool runtimeShown = false)
     {
         zoom = Math.Max(0.05, zoom);
         var headerHeight = Math.Min(nodeBounds.Height, HeaderHeight * zoom);
-        double Center(double size) => nodeBounds.Y + (headerHeight - size) / 2;
         var indicator = 7 * zoom;
         var icon = HeaderIconSize * zoom;
         var left = nodeBounds.X + 10 * zoom;
-        var indicatorBounds = new WorkflowDesignerRect(left, Center(indicator), indicator, indicator);
-        var iconBounds = new WorkflowDesignerRect(left + indicator + 8 * zoom, Center(icon), icon, icon);
-        var titleLeft = iconBounds.X + icon + 8 * zoom;
+        var titleLeft = left + indicator + 8 * zoom + icon + 8 * zoom;
         var right = nodeBounds.X + nodeBounds.Width - 10 * zoom;
         var available = Math.Max(0, right - titleLeft);
         var gap = 6 * zoom;
-        var badgeHeight = Math.Min(headerHeight, 18 * zoom);
         var orderWidth = measuredOrderWidth > 0 ? measuredOrderWidth + 10 * zoom : 0;
-        var durationWidth = measuredDurationWidth > 0 ? measuredDurationWidth : 0;
+        // 量出的宽度留 2 px 余量，避免取整后被省略成“53…”。
+        var durationWidth = measuredDurationWidth > 0 ? measuredDurationWidth + 2 * zoom : 0;
         var runtimeWidth = orderWidth + durationWidth + (orderWidth > 0 && durationWidth > 0 ? gap : 0);
-        if (runtimeWidth > available * 0.5 && runtimeWidth > 0)
-        {
-            // 空间不足时先压缩耗时，序号保持完整。
-            durationWidth = Math.Max(0, durationWidth - (runtimeWidth - available * 0.5));
-            runtimeWidth = orderWidth + durationWidth + (orderWidth > 0 && durationWidth > 0 ? gap : 0);
-        }
-        var durationBounds = new WorkflowDesignerRect(right - durationWidth, nodeBounds.Y, durationWidth, headerHeight);
+        // 运行信息（序号、耗时）始终完整显示。显示运行状态时一律两行（标题占上半行全宽，序号和耗时靠右放在下半行），
+        // 不按文字宽度临时切换，否则各节点高低不齐、耗时一变标题就上下跳。
+        var stacked = runtimeShown || runtimeWidth > available * 0.5;
+        var half = headerHeight / 2;
+        var titleBounds = stacked
+            ? new WorkflowDesignerRect(titleLeft, nodeBounds.Y + 2 * zoom, available, half)
+            : new WorkflowDesignerRect(titleLeft, nodeBounds.Y, Math.Max(0, available - runtimeWidth - (runtimeWidth > 0 ? 8 * zoom : 0)), headerHeight);
+        // 状态点、图标和标题始终在同一行垂直居中（两行时就是上半行）。
+        double Center(double size) => titleBounds.Y + (titleBounds.Height - size) / 2;
+        var indicatorBounds = new WorkflowDesignerRect(left, Center(indicator), indicator, indicator);
+        var iconBounds = new WorkflowDesignerRect(left + indicator + 8 * zoom, Center(icon), icon, icon);
+        var rowTop = stacked ? nodeBounds.Y + half - 1 * zoom : nodeBounds.Y;
+        var rowHeight = stacked ? half : headerHeight;
+        var badgeHeight = Math.Min(rowHeight, (stacked ? 16 : 18) * zoom);
+        if (runtimeWidth > available && orderWidth > 0 && durationWidth > 0) orderWidth = 0; // 极窄时先让出序号。
+        var durationBounds = new WorkflowDesignerRect(right - durationWidth, rowTop, durationWidth, rowHeight);
         var orderRight = durationWidth > 0 ? durationBounds.X - gap : right;
-        var orderBounds = new WorkflowDesignerRect(orderRight - orderWidth, Center(badgeHeight), orderWidth, orderWidth > 0 ? badgeHeight : 0);
-        var titleWidth = Math.Max(0, available - runtimeWidth - (runtimeWidth > 0 ? 8 * zoom : 0));
+        var orderBounds = new WorkflowDesignerRect(orderRight - orderWidth, rowTop + (rowHeight - badgeHeight) / 2,
+            orderWidth, orderWidth > 0 ? badgeHeight : 0);
         return new WorkflowNodeHeaderLayout(
             indicatorBounds,
             iconBounds,
-            new WorkflowDesignerRect(titleLeft, nodeBounds.Y, titleWidth, headerHeight),
+            titleBounds,
             orderBounds,
             durationBounds,
             Math.Max(3, TitleFontPixels * zoom),
@@ -174,12 +186,11 @@ public static class WorkflowDesignerGeometry
     }
 
     /// <summary>
-    /// 由端口所在边和外置数据成员数确定正文行结构：左右边各端口一行；某方向端口多于一个时，上/下边要显示端口名称，各占一行；
-    /// 每个外置数据成员一行。设计器尺寸计算与绘制共用这一规则。
+    /// 由端口所在边确定正文行结构：左右边各端口一行；某方向端口多于一个时，上/下边要显示端口名称，各占一行。
+    /// 设计器尺寸计算与绘制共用这一规则。
     /// </summary>
     /// <param name="ports">节点显示的端口及其所在边。</param>
-    /// <param name="dataMembers">外置数据成员数。</param>
-    public static WorkflowNodeRows GetNodeRows(IEnumerable<(WorkflowPortDescriptor Port, WorkflowPortSide Side)> ports, int dataMembers)
+    public static WorkflowNodeRows GetNodeRows(IEnumerable<(WorkflowPortDescriptor Port, WorkflowPortSide Side)> ports)
     {
         var list = ports.ToArray();
         bool Labeled(WorkflowPortDirection direction) => list.Count(item => item.Port.Direction == direction) > 1;
@@ -187,11 +198,10 @@ public static class WorkflowDesignerGeometry
         return new WorkflowNodeRows(
             list.Any(item => item.Side == WorkflowPortSide.Top && Labeled(item.Port.Direction)) ? 1 : 0,
             Math.Max(left, right),
-            Math.Max(0, dataMembers),
             list.Any(item => item.Side == WorkflowPortSide.Bottom && Labeled(item.Port.Direction)) ? 1 : 0);
     }
 
-    /// <summary>按会话中节点当前显示的端口和外置成员计算正文行结构。</summary>
+    /// <summary>按会话中节点当前显示的端口计算正文行结构。</summary>
     /// <param name="session">设计器会话。</param>
     /// <param name="node">画布节点。</param>
     public static WorkflowNodeRows GetNodeRows(WorkflowDesignerSession session, WorkflowCanvasNode node)
@@ -199,7 +209,7 @@ public static class WorkflowDesignerGeometry
         var ports = session.GetPorts(node.Node.Id, WorkflowPortDirection.Input)
             .Concat(session.GetPorts(node.Node.Id, WorkflowPortDirection.Output))
             .Select(port => (port, node.GetPortSide(port)));
-        return GetNodeRows(ports, session.GetExposedOutputMembers(node).Count);
+        return GetNodeRows(ports);
     }
 
     /// <summary>第 <paramref name="index"/> 个正文行（从 0 起，不含标题行）中心相对节点顶边的屏幕偏移。</summary>
@@ -226,12 +236,97 @@ public static class WorkflowDesignerGeometry
     /// <param name="node">目标画布节点或节点模型。</param>
     public static WorkflowDesignerRect GetNodeScreenRect(
         WorkflowDesignerSession session,
-        WorkflowCanvasNode node) =>
-        new(
-            node.X * session.Zoom + session.PanX,
-            node.Y * session.Zoom + session.PanY,
-            node.Width * session.Zoom,
-            node.Height * session.Zoom);
+        WorkflowCanvasNode node)
+    {
+        var rect = session.GetNodeDisplayRect(node);
+        return new(
+            rect.X * session.Zoom + session.PanX,
+            rect.Y * session.Zoom + session.PanY,
+            rect.Width * session.Zoom,
+            rect.Height * session.Zoom);
+    }
+
+    /// <summary>
+    /// 复合节点左下角的展开 / 收起按钮（屏幕矩形）：圆心在卡片左下角外沿，展开后仍在卡片部分的左下角（展开区在它下面）。
+    /// </summary>
+    /// <param name="nodeRect">节点屏幕矩形（展开时为整个展开区）。</param>
+    /// <param name="cardHeight">卡片部分的屏幕高度（收起时就是节点高度）。</param>
+    /// <param name="zoom">当前缩放。</param>
+    public static WorkflowDesignerRect ExpandToggleBounds(WorkflowDesignerRect nodeRect, double cardHeight, double zoom)
+    {
+        var size = Math.Max(14, 18 * zoom);
+        return new WorkflowDesignerRect(nodeRect.X - size / 2 + 2 * zoom, nodeRect.Y + cardHeight - size / 2, size, size);
+    }
+
+    /// <summary>查找屏幕坐标下的展开 / 收起按钮；按钮画在节点之上，优先于节点本身命中。</summary>
+    /// <param name="session">设计器会话。</param>
+    /// <param name="x">屏幕 X。</param>
+    /// <param name="y">屏幕 Y。</param>
+    /// <returns>按钮所属节点；没有命中时为空。</returns>
+    public static WorkflowCanvasNode? HitExpandToggle(WorkflowDesignerSession session, double x, double y)
+    {
+        Guard.NotNull(session);
+        for (var i = session.Document.Nodes.Count - 1; i >= 0; i--)
+        {
+            var node = session.Document.Nodes[i];
+            if (!WorkflowDesignerSession.CanExpand(node)) continue;
+            var bounds = ExpandToggleBounds(GetNodeScreenRect(session, node), node.Height * session.Zoom, session.Zoom);
+            if (x >= bounds.X - 2 && x <= bounds.X + bounds.Width + 2 && y >= bounds.Y - 2 && y <= bounds.Y + bounds.Height + 2)
+                return node;
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// 节点诊断角标（“!”）的屏幕矩形：圆心在节点左上角外沿，和右上角的提示角标左右分开。
+    /// </summary>
+    /// <param name="nodeRect">节点屏幕矩形。</param>
+    /// <param name="zoom">当前缩放。</param>
+    public static WorkflowDesignerRect DiagnosticBadgeBounds(WorkflowDesignerRect nodeRect, double zoom)
+    {
+        var size = Math.Max(14, 18 * zoom);
+        return new WorkflowDesignerRect(nodeRect.X - size / 2 + 2 * zoom, nodeRect.Y - size / 2, size, size);
+    }
+
+    /// <summary>
+    /// 节点提示角标的屏幕矩形：圆心在节点右上角外沿（跨在边框上），不占标题行空间，和执行序号、耗时不重叠。
+    /// 数字超过一位时横向拉长为胶囊。
+    /// </summary>
+    /// <param name="nodeRect">节点屏幕矩形。</param>
+    /// <param name="zoom">当前缩放。</param>
+    /// <param name="count">显示的条数。</param>
+    public static WorkflowDesignerRect NoticeBadgeBounds(WorkflowDesignerRect nodeRect, double zoom, int count)
+    {
+        var height = Math.Max(14, 18 * zoom);
+        var digits = Math.Max(1, NoticeBadgeText(count).Length);
+        var width = Math.Max(height, height * (0.55 + 0.38 * digits));
+        return new WorkflowDesignerRect(nodeRect.X + nodeRect.Width - width / 2 - 2 * zoom, nodeRect.Y - height / 2, width, height);
+    }
+
+    /// <summary>角标文字：1～99 显示数字，更多显示 99+。</summary>
+    /// <param name="count">条数。</param>
+    public static string NoticeBadgeText(int count) => count > 99 ? "99+" : count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>查找屏幕坐标下的节点提示角标；角标画在节点之上，所以优先于节点本身命中。</summary>
+    /// <param name="session">设计器会话。</param>
+    /// <param name="x">屏幕 X。</param>
+    /// <param name="y">屏幕 Y。</param>
+    /// <returns>角标所属节点；没有命中时为空。</returns>
+    public static WorkflowCanvasNode? HitNoticeBadge(WorkflowDesignerSession session, double x, double y)
+    {
+        Guard.NotNull(session);
+        if (session.Notices is null) return null;
+        for (var i = session.Document.Nodes.Count - 1; i >= 0; i--)
+        {
+            var node = session.Document.Nodes[i];
+            var count = session.GetNodeNotices(node.Node.Id).Count;
+            if (count == 0) continue;
+            var bounds = NoticeBadgeBounds(GetNodeScreenRect(session, node), session.Zoom, count);
+            if (x >= bounds.X - 2 && x <= bounds.X + bounds.Width + 2 && y >= bounds.Y - 2 && y <= bounds.Y + bounds.Height + 2)
+                return node;
+        }
+        return null;
+    }
 
     /// <summary>计算端口在节点指定边上的屏幕坐标。</summary>
     /// <param name="session">设计器会话。</param>
@@ -318,35 +413,6 @@ public static class WorkflowDesignerGeometry
         if (rows.SideRows == 0) return (rect.Y, Math.Max(1, rect.Height));
         zoom = Math.Max(0.05, zoom);
         return (rect.Y + (HeaderHeight + rows.TopLabelRows * RowHeight) * zoom, rows.SideRows * RowHeight * zoom);
-    }
-
-    /// <summary>外置数据成员行所在区间（屏幕坐标）；没有数据成员时高度为 0。</summary>
-    /// <param name="rect">节点屏幕矩形。</param>
-    /// <param name="zoom">当前缩放。</param>
-    /// <param name="rows">节点正文行结构。</param>
-    public static (double Top, double Height) GetDataBand(WorkflowDesignerRect rect, double zoom, WorkflowNodeRows rows)
-    {
-        zoom = Math.Max(0.05, zoom);
-        return (rect.Y + (HeaderHeight + (rows.TopLabelRows + rows.SideRows) * RowHeight) * zoom, rows.DataRows * RowHeight * zoom);
-    }
-
-    /// <summary>
-    /// 计算节点右边缘各数据端口的屏幕坐标：每个外置成员一行，位于侧边端口行之后、下边名称行之前。
-    /// </summary>
-    /// <param name="session">设计器会话。</param>
-    /// <param name="node">目标画布节点。</param>
-    public static IReadOnlyList<(WorkflowOutputMember Member, WorkflowPoint Point)> GetDataPortPoints(
-        WorkflowDesignerSession session,
-        WorkflowCanvasNode node)
-    {
-        var members = session.GetExposedOutputMembers(node);
-        if (members.Count == 0) return Array.Empty<(WorkflowOutputMember, WorkflowPoint)>();
-        var rect = GetNodeScreenRect(session, node);
-        var rows = GetNodeRows(session, node);
-        return members
-            .Select((member, index) => (member, new WorkflowPoint(rect.X + rect.Width,
-                rect.Y + RowCenterOffset(rows.TopLabelRows + rows.SideRows + index, session.Zoom))))
-            .ToArray();
     }
 
     /// <summary>使用默认上输入、下输出的简化几何调用。</summary>

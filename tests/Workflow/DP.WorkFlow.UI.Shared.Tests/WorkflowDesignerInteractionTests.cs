@@ -5,10 +5,10 @@ namespace DP.WorkFlow.Tests;
 public sealed class WorkflowDesignerInteractionTests
 {
     [Theory]
-    [InlineData(1500, "1.50s")]
+    [InlineData(1500, "1.5s")]
     [InlineData(25, "25ms")]
     [InlineData(2.5, "2.5ms")]
-    [InlineData(0.25, "0.250ms")]
+    [InlineData(0.25, "<1ms")]
     public void FormatElapsed_ChoosesPrecisionByMagnitude(double milliseconds, string expected) =>
         Assert.Equal(expected, WorkflowDesignerInteraction.FormatElapsed(TimeSpan.FromMilliseconds(milliseconds)));
 
@@ -66,7 +66,7 @@ public sealed class WorkflowDesignerInteractionTests
         // 没有侧边端口行时左右锚点取节点竖直中点；有侧边行时取这些行的中点。
         Assert.Equal(new WorkflowPoint(100, 25), WorkflowDesignerInteraction.GetSideCenter(rect, WorkflowPortSide.Right, 1));
         var tall = new WorkflowDesignerRect(0, 0, 96, 120);
-        Assert.Equal(new WorkflowPoint(0, 48 + 24 + 24), WorkflowDesignerInteraction.GetSideCenter(tall, WorkflowPortSide.Left, 1, new WorkflowNodeRows(1, 2, 0, 0)));
+        Assert.Equal(new WorkflowPoint(0, 48 + 24 + 24), WorkflowDesignerInteraction.GetSideCenter(tall, WorkflowPortSide.Left, 1, new WorkflowNodeRows(1, 2, 0)));
         Assert.Equal(new WorkflowPoint(50, 0), WorkflowDesignerInteraction.GetSideCenter(rect, WorkflowPortSide.Top, 1));
     }
 

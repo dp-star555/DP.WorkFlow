@@ -11,7 +11,7 @@ public sealed class VisionModuleTests
     {
         var nodes = new WorkflowNodeCatalog(); var handlers = new WorkflowNodeHandlerCatalog();
         new WorkflowRuntimePluginCatalog(nodes, handlers).Register(new WorkflowImageRuntimePluginModule()).Freeze();
-        Assert.Equal(17, nodes.Snapshot().Count);
+        Assert.Equal(44, nodes.Snapshot().Count);
         Assert.Equal(typeof(DP.Vision.Algorithms.RegionAnalysisResult), nodes.GetOrThrow("Vision.CreateRegion").OutputType);
         Assert.Equal(typeof(ImageFrame), nodes.GetOrThrow("Vision.AcquireFrame").OutputType);
         Assert.Equal(WorkflowVisionCategories.Acquisition, nodes.GetOrThrow("Vision.AcquireFrame").Category);
@@ -39,7 +39,7 @@ public sealed class VisionModuleTests
             var nodes = new WorkflowNodeCatalog(); var handlers = new WorkflowNodeHandlerCatalog();
             var composition = new WorkflowRuntimePluginCatalog(nodes, handlers);
             Assert.Equal(1, composition.LoadPlugins(root)); composition.Freeze();
-            Assert.Equal(17, nodes.Snapshot().Count);
+            Assert.Equal(44, nodes.Snapshot().Count);
         }
         finally { Directory.Delete(root, true); }
     }
@@ -71,7 +71,7 @@ public sealed class VisionModuleTests
             var nodes = new WorkflowNodeCatalog(); var handlers = new WorkflowNodeHandlerCatalog();
             var composition = new WorkflowRuntimePluginCatalog(nodes, handlers).Register(new WorkflowImageRuntimePluginModule());
             Assert.Equal(0, composition.LoadPlugins(root)); composition.Freeze();
-            Assert.Equal(17, nodes.Snapshot().Count);
+            Assert.Equal(44, nodes.Snapshot().Count);
         }
         finally { Directory.Delete(root, true); }
     }
@@ -82,11 +82,11 @@ public sealed class VisionModuleTests
         var nodes = new WorkflowNodeCatalog().RegisterImageNodes();
         var store = new WorkflowDocumentJsonStore(nodes);
         var document = new WorkflowDocument { EntryNodeId = "file" };
-        document.CanvasProjection.Nodes.Add(new WorkflowCanvasNode { Node = new AcquireVisionImageNodeModel { Id = "file" } });
+        document.Nodes.Add(new WorkflowCanvasNode { Node = new AcquireVisionImageNodeModel { Id = "file" } });
         var json = store.Serialize(document).Replace("Vision.AcquireFrame", "Vision.AcquireImage", StringComparison.Ordinal);
         var loaded = store.Deserialize(json).Document;
-        Assert.Equal("Vision.AcquireImage", loaded.CanvasProjection.Nodes[0].Node.NodeType);
-        Assert.IsType<UnknownWorkflowNodeModel>(loaded.CanvasProjection.Nodes[0].Node);
+        Assert.Equal("Vision.AcquireImage", loaded.Nodes[0].Node.NodeType);
+        Assert.IsType<UnknownWorkflowNodeModel>(loaded.Nodes[0].Node);
         var plan = new WorkflowCompiler(nodes).Compile(loaded);
         var binder = new WorkflowRuntimeBinder(new WorkflowNodeHandlerCatalog().RegisterImageNodeHandlers());
         var error = Assert.Throws<InvalidOperationException>(() => binder.Bind(plan));

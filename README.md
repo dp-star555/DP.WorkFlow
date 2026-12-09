@@ -72,7 +72,7 @@ powershell -ExecutionPolicy Bypass -File tools/Test-DPWorkFlow.ps1 -Configuratio
 - 流程局部变量、独立公共数据仓及带 Run/Token/Scope/Execution 身份的节点输出；
 - 绑定的祖先可见、兄弟隔离和汇聚后开放规则；
 - 设计期支配分析、并行汇聚可见性、成员路径与类型候选；
-- Start、Action、Decision、ValueCompare、StringCompare、WaitFunction、Delay、Loop、Jump、ParallelAll、WaitAllInputsCompleted、End 标准节点；
+- Start、Action、Decision、ValueCompare、StringCompare、ResultJudge、Switch、FormatText、WriteCsv、WaitFunction、Delay、Loop、Jump、ParallelAll、WaitAllInputsCompleted、End 标准节点；
 - 独立 Composite 程序集中的 Block 子流程节点；
 - Success、True、False、Timeout、Loop、Completed、Branch 显式端口；
 - 节点端口声明、连接基数和编译期规则检查；
@@ -95,7 +95,7 @@ powershell -ExecutionPolicy Bypass -File tools/Test-DPWorkFlow.ps1 -Configuratio
 - 编译期子画布、隔离子 Context、父子 Pause/Hold/取消传播及嵌套快照；
 - Block 子文档默认变量隔离，仅通过显式输入/输出映射交换数据；
 - InvariantCulture 数值比较、Ordinal 字符串比较及安全 Like；
-- Schema 4 JSON、旧 Schema 1/2/3 显式迁移和未知节点保留；
+- Schema 5 JSON（只读写当前版本）和未知节点保留；
 - 覆盖 Core、Runtime、节点、持久化、视觉与双 UI 的 xUnit 回归测试。
 
 后续改造顺序和已冻结范围见 [渐进重构路线](docs/refactoring-roadmap.md)。

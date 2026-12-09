@@ -168,7 +168,7 @@ public sealed class VisionTemplateAuthoringTests
         using var fixture = new Fixture();
         var node = new LocateVisionTemplatePoseNodeModel { Id = "locate" };
         var document = new WorkflowDocument { EntryNodeId = node.Id };
-        document.CanvasProjection.Nodes.Add(new() { Node = node });
+        document.Nodes.Add(new() { Node = node });
         var session = new WorkflowDesignerSession(document, new WorkflowNodeCatalog().RegisterImageNodes());
         await using var parent = new WorkflowNodeEditorModel(session, node.Id, node.Id,
             new[] { new VisionFrameEditorPageProvider(reader: fixture.Reader, templates: fixture.Editing) });
@@ -402,9 +402,9 @@ public sealed class VisionTemplateAuthoringTests
         var oldReference = node.TemplateResourcePath;
         var nodes = new WorkflowNodeCatalog().RegisterImageNodes();
         var document = new WorkflowDocument { EntryNodeId = "source" };
-        document.CanvasProjection.Nodes.Add(new() { Node = new AcquireVisionImageNodeModel { Id = "source", FilePath = fixture.SamplePath } });
-        document.CanvasProjection.Nodes.Add(new() { Node = node });
-        document.CanvasProjection.Connections.Add(new() { FromNodeId = "source", FromPort = WorkflowPorts.Success, ToNodeId = node.Id, ToPort = WorkflowPorts.Input });
+        document.Nodes.Add(new() { Node = new AcquireVisionImageNodeModel { Id = "source", FilePath = fixture.SamplePath } });
+        document.Nodes.Add(new() { Node = node });
+        document.Connections.Add(new() { FromNodeId = "source", FromPort = WorkflowPorts.Success, ToNodeId = node.Id, ToPort = WorkflowPorts.Input });
         var session = new WorkflowDesignerSession(document, nodes) { SelectedNodeId = node.Id };
         using var frames = new WorkflowVisionFrameScope();
         using var bindings = new WorkflowVisionAlgorithmBindings(fixture.Runtime, frames, () => new VisionAlgorithmResourceContext(fixture.Root));
@@ -494,7 +494,7 @@ public sealed class VisionTemplateAuthoringTests
         var originalPath = node.TemplateResourcePath;
 
         var document = new WorkflowDocument { EntryNodeId = node.Id };
-        document.CanvasProjection.Nodes.Add(new() { Node = node });
+        document.Nodes.Add(new() { Node = node });
         var session = new WorkflowDesignerSession(document, new WorkflowNodeCatalog().RegisterImageNodes()) { SelectedNodeId = node.Id };
         using var inspector = new WorkflowPropertyInspectorModel(session, node.Id);
         inspector.SetValue(inspector.Entries.Single(e => e.Name == nameof(node.MinimumAngleRadians)), 90d);
@@ -619,7 +619,7 @@ public sealed class VisionTemplateAuthoringTests
                 File.WriteAllText(fixture.SamplePath, "P2\n128 96\n255\n" + string.Join(" ", pixels) + "\n");
                 var node = new LocateVisionTemplatePoseNodeModel { Id = "locate", ModelAlgorithm = new() { ImplementationId = implementation } };
                 var document = new WorkflowDocument { EntryNodeId = node.Id };
-                document.CanvasProjection.Nodes.Add(new() { Node = node });
+                document.Nodes.Add(new() { Node = node });
                 var session = new WorkflowDesignerSession(document, new WorkflowNodeCatalog().RegisterImageNodes()) { SelectedNodeId = node.Id };
                 using var host = new System.Windows.Forms.Form { ClientSize = new System.Drawing.Size(500, 700), ShowInTaskbar = false,
                     StartPosition = System.Windows.Forms.FormStartPosition.Manual, Location = new System.Drawing.Point(-3000, -3000) };
@@ -1145,7 +1145,7 @@ public sealed class VisionTemplateAuthoringTests
         using var fixture = new Fixture();
         var node = new LocateVisionTemplatePoseNodeModel();
         using (var maker = new VisionFrameEditorPageModel(node, reader: fixture.Reader, templates: fixture.Editing))
-        { await maker.Template!.ReadSourceAsync(fixture.SamplePath); await maker.Template.BuildAsync(); maker.PrepareCommit(); }
+        { await maker.Extension<VisionTemplateExtension>()!.Draft.ReadSourceAsync(fixture.SamplePath); await maker.Extension<VisionTemplateExtension>()!.Draft.BuildAsync(); maker.PrepareCommit(); }
         using var mounted = new VisionTemplateAuthoringPageModel(new VisionFrameEditorPageModel(node, reader: fixture.Reader,
             templates: fixture.Editing, templateEditorOnly: true));
         await mounted.OpenAsync();
@@ -1163,11 +1163,11 @@ public sealed class VisionTemplateAuthoringTests
         var node = new LocateVisionTemplatePoseNodeModel { Id = "locate" };
         node.FullImage = false; node.X = 1; node.Y = 1; node.Width = 2; node.Height = 2;
         var document = new WorkflowDocument { EntryNodeId = node.Id };
-        document.CanvasProjection.Nodes.Add(new() { Node = node });
+        document.Nodes.Add(new() { Node = node });
         var session = new WorkflowDesignerSession(document, new WorkflowNodeCatalog().RegisterImageNodes());
         var providers = new[] { new VisionFrameEditorPageProvider(reader: fixture.Reader, templates: fixture.Editing) };
         await using var parent = new WorkflowNodeEditorModel(session, node.Id, node.Id, providers);
-        Assert.Null(parent.Pages.Select(p => p.Model).OfType<VisionFrameEditorPageModel>().Single().Template);
+        Assert.Null(parent.Pages.Select(p => p.Model).OfType<VisionFrameEditorPageModel>().Single().Extension<VisionTemplateExtension>());
         Assert.DoesNotContain(parent.Pages, p => p.PropertyEditorKey != null);
         using var inspector = new WorkflowPropertyInspectorModel(parent.EditingSession, node.Id);
         var entry = Assert.Single(inspector.Entries, e => e.EditorKey == WorkflowPropertyEditorKeys.VisionTemplateEditor);
@@ -1209,7 +1209,7 @@ public sealed class VisionTemplateAuthoringTests
         var node = new LocateVisionTemplatePoseNodeModel { Id = "locate" };
         using (var first = new VisionFrameEditorPageModel(node, reader: fixture.Reader, templates: fixture.Editing))
         {
-            await first.Template!.ReadSourceAsync(fixture.SamplePath); await first.Template.BuildAsync(); first.PrepareCommit();
+            await first.Extension<VisionTemplateExtension>()!.Draft.ReadSourceAsync(fixture.SamplePath); await first.Extension<VisionTemplateExtension>()!.Draft.BuildAsync(); first.PrepareCommit();
         }
         var reference = node.TemplateResourcePath;
         using var mounted = new VisionTemplateAuthoringPageModel(new VisionFrameEditorPageModel(node, reader: fixture.Reader,
@@ -1242,7 +1242,7 @@ public sealed class VisionTemplateAuthoringTests
                 using var fixture = new Fixture();
                 var node = new LocateVisionTemplatePoseNodeModel { Id = "locate" };
                 var document = new WorkflowDocument { EntryNodeId = node.Id };
-                document.CanvasProjection.Nodes.Add(new() { Node = node });
+                document.Nodes.Add(new() { Node = node });
                 var session = new WorkflowDesignerSession(document, new WorkflowNodeCatalog().RegisterImageNodes()) { SelectedNodeId = node.Id };
                 WorkflowPropertyActionRequest? requested = null;
                 var editor = new WorkflowNodeEditorModel(session, node.Id, node.Id,
@@ -1334,17 +1334,17 @@ public sealed class VisionTemplateAuthoringTests
         var source = new AcquireVisionImageNodeModel { Id = "source", FilePath = fixture.SamplePath };
         var nodes = new WorkflowNodeCatalog().RegisterImageNodes();
         var document = new WorkflowDocument { EntryNodeId = "source" };
-        foreach (var n in new IWorkflowNodeModel[] { source, node }) document.CanvasProjection.Nodes.Add(new WorkflowCanvasNode { Node = n });
-        document.CanvasProjection.Connections.Add(new WorkflowConnectionModel { FromNodeId = "source", FromPort = WorkflowPorts.Success, ToNodeId = "locate", ToPort = WorkflowPorts.Input });
+        foreach (var n in new IWorkflowNodeModel[] { source, node }) document.Nodes.Add(new WorkflowCanvasNode { Node = n });
+        document.Connections.Add(new WorkflowConnectionModel { FromNodeId = "source", FromPort = WorkflowPorts.Success, ToNodeId = "locate", ToPort = WorkflowPorts.Input });
         var session = new WorkflowDesignerSession(document, nodes);
         var editor = new WorkflowNodeEditorModel(session, "source", node.Id, new[] { new VisionFrameEditorPageProvider(reader: fixture.Reader, templates: fixture.Editing) }, propertyEditorKey: WorkflowPropertyEditorKeys.VisionTemplateEditor);
         try
         {
             var page = editor.Pages.Select(p => p.Model).OfType<VisionTemplateAuthoringPageModel>().Single().Frame;
-            await page.Template!.ReadSourceAsync(fixture.SamplePath);
-            page.Template.Editor.Load(new RoiDocument(new[] { new RoiDefinition("part", new RectangleGeometry(new PointD(2, 2), 2, 2)) }));
-            page.Template.OriginX = pose ? 2 : 1; page.Template.OriginY = 1;
-            await page.Template.BuildAsync();
+            await page.Extension<VisionTemplateExtension>()!.Draft.ReadSourceAsync(fixture.SamplePath);
+            page.Extension<VisionTemplateExtension>()!.Draft.Editor.Load(new RoiDocument(new[] { new RoiDefinition("part", new RectangleGeometry(new PointD(2, 2), 2, 2)) }));
+            page.Extension<VisionTemplateExtension>()!.Draft.OriginX = pose ? 2 : 1; page.Extension<VisionTemplateExtension>()!.Draft.OriginY = 1;
+            await page.Extension<VisionTemplateExtension>()!.Draft.BuildAsync();
             Assert.False(Directory.Exists(Path.Combine(fixture.Root, "Resources")));
             editor.ApplyChanges();
             var templateNode = (IWorkflowVisionTemplateNode)node;
@@ -1371,10 +1371,10 @@ public sealed class VisionTemplateAuthoringTests
         using var fixture = new Fixture();
         var node = new LocateVisionTemplatePoseNodeModel { Id = "locate", Frame = Input<ImageFrame>("source") };
         var nodes = new WorkflowNodeCatalog().RegisterImageNodes(); var document = new WorkflowDocument { EntryNodeId = node.Id };
-        document.CanvasProjection.Nodes.Add(new WorkflowCanvasNode { Node = node }); var session = new WorkflowDesignerSession(document, nodes);
+        document.Nodes.Add(new WorkflowCanvasNode { Node = node }); var session = new WorkflowDesignerSession(document, nodes);
         var editor = new WorkflowNodeEditorModel(session, node.Id, node.Id, new[] { new VisionFrameEditorPageProvider(reader: fixture.Reader, templates: fixture.Editing) }, propertyEditorKey: WorkflowPropertyEditorKeys.VisionTemplateEditor);
         var page = editor.Pages.Select(p => p.Model).OfType<VisionTemplateAuthoringPageModel>().Single().Frame;
-        await page.Template!.ReadSourceAsync(fixture.SamplePath); await page.Template.BuildAsync(); page.Template.OriginX += 1;
+        await page.Extension<VisionTemplateExtension>()!.Draft.ReadSourceAsync(fixture.SamplePath); await page.Extension<VisionTemplateExtension>()!.Draft.BuildAsync(); page.Extension<VisionTemplateExtension>()!.Draft.OriginX += 1;
         Assert.Throws<InvalidOperationException>(editor.ApplyChanges);
         Assert.Equal(EWorkflowVisionTemplateSource.ImageBinding, node.TemplateSource); Assert.Empty(node.ModelAlgorithm.Settings);
         await editor.DisposeAsync(); Assert.False(Directory.Exists(Path.Combine(fixture.Root, "Resources")));
@@ -1387,7 +1387,7 @@ public sealed class VisionTemplateAuthoringTests
         var node = new LocateVisionTemplatePoseNodeModel { Id = "locate", TemplateSource = EWorkflowVisionTemplateSource.Resource };
         node.TemplateResourcePath = "Resources/Templates/old/manifest.json";
         var document = new WorkflowDocument { EntryNodeId = node.Id };
-        document.CanvasProjection.Nodes.Add(new WorkflowCanvasNode { Node = node });
+        document.Nodes.Add(new WorkflowCanvasNode { Node = node });
         var session = new WorkflowDesignerSession(document, new WorkflowNodeCatalog().RegisterImageNodes()) { SelectedNodeId = node.Id };
         using var inspector = new WorkflowPropertyInspectorModel(session, node.Id, null, WorkflowVisionAlgorithmProperties.CreateProvider(fixture.Catalog));
         var path = Assert.Single(inspector.Entries, e => e.Name == "Algorithm.model.templatePath");
@@ -1553,11 +1553,12 @@ public sealed class VisionTemplateAuthoringTests
         using (var plan = await fixture.Runtime.PrepareAsync(new[] { new VisionAlgorithmRequest("moved", typeof(IPreparedVisionTemplateMatcher), node.ModelAlgorithm) }, new VisionAlgorithmResourceContext(moved), CancellationToken.None))
             Assert.NotNull(plan.Invoke<IPreparedVisionTemplateMatcher, object>("moved", m => m));
         var actualOrigin = node.TemplateReferenceDefinition!.OriginX;
-        node.TemplateReferenceDefinition.OriginX = double.NaN; // 过时的制作缓存不应作为运行契约。
+        // 过时的制作缓存不应作为运行契约。用有限的错值：运行前配置按保存格式复制，NaN 不是可保存的值。
+        node.TemplateReferenceDefinition.OriginX = actualOrigin + 1000;
         var source = new AcquireVisionImageNodeModel { Id = "source", FilePath = fixture.SamplePath };
         var document = new WorkflowDocument { EntryNodeId = "source" };
-        foreach (var n in new IWorkflowNodeModel[] { source, node }) document.CanvasProjection.Nodes.Add(new WorkflowCanvasNode { Node = n });
-        document.CanvasProjection.Connections.Add(new WorkflowConnectionModel { FromNodeId = "source", FromPort = WorkflowPorts.Success, ToNodeId = node.Id, ToPort = WorkflowPorts.Input });
+        foreach (var n in new IWorkflowNodeModel[] { source, node }) document.Nodes.Add(new WorkflowCanvasNode { Node = n });
+        document.Connections.Add(new WorkflowConnectionModel { FromNodeId = "source", FromPort = WorkflowPorts.Success, ToNodeId = node.Id, ToPort = WorkflowPorts.Input });
         using var frames = new WorkflowVisionFrameScope(); using var bindings = new WorkflowVisionAlgorithmBindings(fixture.Runtime, frames, () => new VisionAlgorithmResourceContext(moved));
         WorkflowVisionAlgorithmPreparationReport? report = null; bindings.PreparationChanged += value => report = value;
         var services = new WorkflowServiceProvider().Add<IWorkflowVisionFrameScope>(frames).Add<IWorkflowVisionAlgorithmBindings>(bindings)

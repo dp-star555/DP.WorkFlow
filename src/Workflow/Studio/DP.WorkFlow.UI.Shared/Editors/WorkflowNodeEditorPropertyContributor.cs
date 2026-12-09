@@ -22,7 +22,13 @@ public static class WorkflowNodeEditorPropertyContributors
     {
         var contributors = pages.Select(page => page.Model).OfType<IWorkflowNodeEditorPropertyContributor>().ToArray();
         if (contributors.Length == 0) return host;
-        return node => (host?.Invoke(node) ?? Array.Empty<WorkflowPropertyEntry>())
-            .Concat(contributors.SelectMany(contributor => contributor.CreateProperties(node))).ToArray();
+        return node =>
+        {
+            var entries = (host?.Invoke(node) ?? Array.Empty<WorkflowPropertyEntry>())
+                .Concat(contributors.SelectMany(contributor => contributor.CreateProperties(node))).ToArray();
+            // 附加条目保持贡献顺序（排在节点自身参数之后）。
+            for (int i = 0; i < entries.Length; i++) entries[i].Order = 10_000 + i;
+            return entries;
+        };
     }
 }

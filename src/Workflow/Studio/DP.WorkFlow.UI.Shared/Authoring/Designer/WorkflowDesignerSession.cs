@@ -80,15 +80,15 @@ public sealed partial class WorkflowDesignerSession
     /// <summary>初始化正式工作流文档的设计会话；构造过程只读取文档，不执行布局修复。</summary>
     /// <param name="document">目标工作流文档。</param>
     /// <param name="catalog">用于创建和查询节点的节点目录。</param>
-    /// <param name="publicDataCatalog">宿主可绑定公共数据目录。</param>
+    /// <param name="publicData">根流程的公共数据清单；编辑子画布时传入根文档的清单，为空时使用本文档的清单。</param>
     public WorkflowDesignerSession(
         WorkflowDocument document,
         WorkflowNodeCatalog catalog,
-        WorkflowPublicDataCatalog? publicDataCatalog = null)
+        List<WorkflowPublicDataDeclaration>? publicData = null)
     {
         Document = document ?? throw new ArgumentNullException(nameof(document));
         Catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
-        PublicDataCatalog = publicDataCatalog ?? new WorkflowPublicDataCatalog();
+        PublicData = publicData ?? document.PublicData;
         FitNodeSizesToContent();
     }
 
@@ -99,9 +99,21 @@ public sealed partial class WorkflowDesignerSession
     /// </summary>
     private void FitNodeSizesToContent()
     {
-        foreach (var node in Canvas.Nodes)
+        foreach (var node in Document.Nodes)
         {
-            if (!Catalog.TryGet(node.Node.NodeType, out _)) continue;
+            if (!Catalog.TryGet(node.Node.NodeType, out _))
+            {
+                // 插件未加载：保持原尺寸；文档没写尺寸时给一个能看见、能选中的默认大小。
+                if (node.Width <= 0) node.Width = WorkflowDesignerGeometry.DefaultNodeWidth;
+                if (node.Height <= 0) node.Height = WorkflowDesignerGeometry.DefaultNodeHeight;
+                continue;
+            }
+            if (node.Width <= 0 || node.Height <= 0)
+            {
+                // 未设定尺寸的节点（代码生成、旧数据）按左上角定位，不按中心。
+                EnsureNodeDisplaySize(node);
+                continue;
+            }
             var (centerX, top) = (node.X + node.Width / 2, node.Y);
             EnsureNodeDisplaySize(node);
             node.X = centerX - node.Width / 2;
@@ -112,14 +124,58 @@ public sealed partial class WorkflowDesignerSession
     /// <summary>获取当前正式工作流文档。</summary>
     public WorkflowDocument Document { get; }
 
-    /// <summary>获取当前设计器使用的画布投影。</summary>
-    public WorkflowCanvasModel Canvas => Document.CanvasProjection;
-
     /// <summary>获取节点目录。</summary>
     public WorkflowNodeCatalog Catalog { get; }
 
-    /// <summary>获取宿主声明的公共可绑定数据目录。</summary>
-    public WorkflowPublicDataCatalog PublicDataCatalog { get; }
+    /// <summary>获取根流程的公共数据清单（R2-d）；子画布会话与根会话共用同一个清单。</summary>
+    public List<WorkflowPublicDataDeclaration> PublicData { get; }
+
+    /// <summary>登记或替换一项公共数据（按键），可撤销。</summary>
+    /// <param name="declaration">登记项。</param>
+    public void DeclarePublicData(WorkflowPublicDataDeclaration declaration)
+    {
+        Guard.NotNull(declaration);
+        if (string.IsNullOrWhiteSpace(declaration.Key))
+            throw new ArgumentException("公共数据键不能为空。", nameof(declaration));
+        var item = declaration with { Key = declaration.Key.Trim() };
+        var before = PublicData.ToArray();
+        var after = before.ToList();
+        var index = after.FindIndex(existing => string.Equals(existing.Key, item.Key, StringComparison.Ordinal));
+        if (index >= 0) after[index] = item; else after.Add(item);
+        ReplacePublicData(before, after.ToArray());
+    }
+
+    /// <summary>移除一项公共数据登记，可撤销；不存在时返回 <see langword="false"/>。</summary>
+    /// <param name="key">键。</param>
+    public bool RemovePublicData(string key)
+    {
+        var before = PublicData.ToArray();
+        var after = before.Where(item => !string.Equals(item.Key, key, StringComparison.Ordinal)).ToArray();
+        if (after.Length == before.Length) return false;
+        ReplacePublicData(before, after);
+        return true;
+    }
+
+    /// <summary>按节点的使用把尚未登记的公共数据补进清单，可撤销；返回补进的项。</summary>
+    /// <param name="rootDocument">根文档；清单覆盖根画布和全部子画布。为空时使用本会话的文档。</param>
+    public IReadOnlyList<WorkflowPublicDataDeclaration> DeclareMissingPublicData(WorkflowDocument? rootDocument = null)
+    {
+        var known = new HashSet<string>(PublicData.Select(item => item.Key), StringComparer.Ordinal);
+        var added = WorkflowPublicDataManifest.Infer(rootDocument ?? Document).Where(item => known.Add(item.Key)).ToArray();
+        if (added.Length > 0)
+            ReplacePublicData(PublicData.ToArray(), PublicData.Concat(added).ToArray());
+        return added;
+    }
+
+    private void ReplacePublicData(WorkflowPublicDataDeclaration[] before, WorkflowPublicDataDeclaration[] after)
+    {
+        void Apply(WorkflowPublicDataDeclaration[] items)
+        {
+            PublicData.Clear();
+            PublicData.AddRange(items);
+        }
+        Execute(new DesignerOperation(() => Apply(after), () => Apply(before)));
+    }
 
     /// <summary>获取或设置节点与手工路径点是否吸附到设计栅格（<see cref="WorkflowDesignerGeometry.GridSize"/>）。</summary>
     public bool SnapToGrid { get; set; } = true;
@@ -151,7 +207,7 @@ public sealed partial class WorkflowDesignerSession
         get => _selectedNodeId;
         set
         {
-            var normalized = value is not null && Canvas.Nodes.Any(item => item.Node.Id == value) ? value : null;
+            var normalized = value is not null && Document.Nodes.Any(item => item.Node.Id == value) ? value : null;
             if (_selectedNodeId == normalized
                 && ((normalized is null && _selectedNodeIds.Count == 0)
                     || (normalized is not null && _selectedNodeIds.Count == 1 && _selectedNodeIds.Contains(normalized))))
@@ -177,7 +233,7 @@ public sealed partial class WorkflowDesignerSession
     /// <param name="additive">是否保留现有选择并增选。</param>
     public bool SelectNode(string nodeId, bool additive = false)
     {
-        if (!Canvas.Nodes.Any(item => item.Node.Id == nodeId))
+        if (!Document.Nodes.Any(item => item.Node.Id == nodeId))
             return false;
         if (!additive)
             _selectedNodeIds.Clear();
@@ -201,7 +257,7 @@ public sealed partial class WorkflowDesignerSession
         Guard.NotNull(nodeIds);
         if (!additive)
             _selectedNodeIds.Clear();
-        var validIds = Canvas.Nodes.Select(item => item.Node.Id).ToHashSet(StringComparer.Ordinal);
+        var validIds = Document.Nodes.Select(item => item.Node.Id).ToHashSet(StringComparer.Ordinal);
         foreach (var nodeId in nodeIds.Where(validIds.Contains))
             _selectedNodeIds.Add(nodeId);
         _selectedNodeId = _selectedNodeIds.LastOrDefault();
@@ -216,7 +272,7 @@ public sealed partial class WorkflowDesignerSession
     /// <param name="connection">目标连接。</param>
     public bool SelectConnection(WorkflowConnectionModel? connection)
     {
-        if (connection is not null && !Canvas.Connections.Contains(connection))
+        if (connection is not null && !Document.Connections.Contains(connection))
             return false;
         if (ReferenceEquals(_selectedConnection, connection) && _selectedNodeId is null)
             return true;
@@ -240,10 +296,10 @@ public sealed partial class WorkflowDesignerSession
     public WorkflowRuntimeSnapshot? RuntimeSnapshot => _runtimeSnapshot;
 
     /// <summary>获取是否可以撤销。</summary>
-    public bool CanUndo => _undo.Count > 0;
+    public bool CanUndo => UndoOwner._undo.Count > 0;
 
     /// <summary>获取是否可以重做。</summary>
-    public bool CanRedo => _redo.Count > 0;
+    public bool CanRedo => UndoOwner._redo.Count > 0;
 
     /// <summary>设计状态变化时发生。</summary>
     public event EventHandler<WorkflowDesignerChangedEventArgs>? Changed;
@@ -295,13 +351,13 @@ public sealed partial class WorkflowDesignerSession
         Execute(new DesignerOperation(
             () =>
             {
-                Canvas.Nodes.Add(canvasNode);
+                Document.Nodes.Add(canvasNode);
                 if (assignAsEntry)
                     Document.EntryNodeId = node.Id;
             },
             () =>
             {
-                Canvas.Nodes.Remove(canvasNode);
+                Document.Nodes.Remove(canvasNode);
                 if (assignAsEntry)
                     Document.EntryNodeId = previousEntryNodeId;
             }));
@@ -328,7 +384,7 @@ public sealed partial class WorkflowDesignerSession
         WorkflowPortSide? outputSide = null)
     {
         Guard.NotNull(connection);
-        if (!Canvas.Connections.Contains(connection))
+        if (!Document.Connections.Contains(connection))
             return null;
         var descriptor = Catalog.GetOrThrow(nodeType);
         var node = descriptor.Factory();
@@ -360,7 +416,7 @@ public sealed partial class WorkflowDesignerSession
             canvasNode.SetPortSide(WorkflowPortDirection.Input, input.Key, inputSide.Value);
         if (outputSide.HasValue)
             canvasNode.SetPortSide(WorkflowPortDirection.Output, output.Key, outputSide.Value);
-        var connectionIndex = Canvas.Connections.IndexOf(connection);
+        var connectionIndex = Document.Connections.IndexOf(connection);
         var incoming = new WorkflowConnectionModel
         {
             FromNodeId = connection.FromNodeId,
@@ -382,17 +438,17 @@ public sealed partial class WorkflowDesignerSession
         Execute(new DesignerOperation(
             () =>
             {
-                Canvas.Connections.Remove(connection);
-                Canvas.Nodes.Add(canvasNode);
-                Canvas.Connections.Insert(Math.Min(connectionIndex, Canvas.Connections.Count), incoming);
-                Canvas.Connections.Insert(Math.Min(connectionIndex + 1, Canvas.Connections.Count), outgoing);
+                Document.Connections.Remove(connection);
+                Document.Nodes.Add(canvasNode);
+                Document.Connections.Insert(Math.Min(connectionIndex, Document.Connections.Count), incoming);
+                Document.Connections.Insert(Math.Min(connectionIndex + 1, Document.Connections.Count), outgoing);
             },
             () =>
             {
-                Canvas.Connections.Remove(incoming);
-                Canvas.Connections.Remove(outgoing);
-                Canvas.Nodes.Remove(canvasNode);
-                Canvas.Connections.Insert(Math.Min(connectionIndex, Canvas.Connections.Count), connection);
+                Document.Connections.Remove(incoming);
+                Document.Connections.Remove(outgoing);
+                Document.Nodes.Remove(canvasNode);
+                Document.Connections.Insert(Math.Min(connectionIndex, Document.Connections.Count), connection);
             }));
         SelectedNodeId = node.Id;
         return canvasNode;
@@ -402,11 +458,11 @@ public sealed partial class WorkflowDesignerSession
     /// <param name="nodeId">节点标识。</param>
     public bool RemoveNode(string nodeId)
     {
-        var canvasNode = Canvas.Nodes.FirstOrDefault(item => item.Node.Id == nodeId);
+        var canvasNode = Document.Nodes.FirstOrDefault(item => item.Node.Id == nodeId);
         if (canvasNode is null)
             return false;
-        var nodeIndex = Canvas.Nodes.IndexOf(canvasNode);
-        var connections = Canvas.Connections
+        var nodeIndex = Document.Nodes.IndexOf(canvasNode);
+        var connections = Document.Connections
             .Select((connection, index) => (Connection: connection, Index: index))
             .Where(item => item.Connection.FromNodeId == nodeId || item.Connection.ToNodeId == nodeId)
             .ToArray();
@@ -416,16 +472,16 @@ public sealed partial class WorkflowDesignerSession
             () =>
             {
                 foreach (var item in connections.OrderByDescending(item => item.Index))
-                    Canvas.Connections.Remove(item.Connection);
-                Canvas.Nodes.Remove(canvasNode);
+                    Document.Connections.Remove(item.Connection);
+                Document.Nodes.Remove(canvasNode);
                 if (removesEntry)
                     Document.EntryNodeId = string.Empty;
             },
             () =>
             {
-                Canvas.Nodes.Insert(Math.Min(nodeIndex, Canvas.Nodes.Count), canvasNode);
+                Document.Nodes.Insert(Math.Min(nodeIndex, Document.Nodes.Count), canvasNode);
                 foreach (var item in connections.OrderBy(item => item.Index))
-                    Canvas.Connections.Insert(Math.Min(item.Index, Canvas.Connections.Count), item.Connection);
+                    Document.Connections.Insert(Math.Min(item.Index, Document.Connections.Count), item.Connection);
                 if (removesEntry)
                     Document.EntryNodeId = previousEntryNodeId;
             }));
@@ -463,7 +519,7 @@ public sealed partial class WorkflowDesignerSession
     /// <param name="y">纵坐标。</param>
     public bool MoveNode(string nodeId, double x, double y)
     {
-        var item = Canvas.Nodes.FirstOrDefault(node => node.Node.Id == nodeId);
+        var item = Document.Nodes.FirstOrDefault(node => node.Node.Id == nodeId);
         if (item is null)
             return false;
         var snapped = SnapNodePosition(item, new WorkflowPoint(x, y));
@@ -484,7 +540,7 @@ public sealed partial class WorkflowDesignerSession
     public bool MoveNodes(IReadOnlyDictionary<string, WorkflowPoint> positions)
     {
         Guard.NotNull(positions);
-        var changes = Canvas.Nodes
+        var changes = Document.Nodes
             .Where(item => positions.ContainsKey(item.Node.Id))
             .Select(item => (Node: item, Old: new WorkflowPoint(item.X, item.Y), New: positions[item.Node.Id]))
             .Where(item => item.Old != item.New)
@@ -495,7 +551,7 @@ public sealed partial class WorkflowDesignerSession
             item => item.Node.Node.Id,
             item => new WorkflowPoint(item.New.X - item.Old.X, item.New.Y - item.Old.Y),
             StringComparer.Ordinal);
-        var waypointChanges = Canvas.Connections
+        var waypointChanges = Document.Connections
             .Where(connection => connection.Waypoints.Count > 0
                 && (deltas.ContainsKey(connection.FromNodeId) || deltas.ContainsKey(connection.ToNodeId)))
             .Select(connection =>
@@ -529,11 +585,11 @@ public sealed partial class WorkflowDesignerSession
         var selected = new HashSet<string>(_selectedNodeIds, StringComparer.Ordinal);
         if (selected.Count == 0)
             return false;
-        var nodes = Canvas.Nodes
+        var nodes = Document.Nodes
             .Select((node, index) => (Node: node, Index: index))
             .Where(item => selected.Contains(item.Node.Node.Id))
             .ToArray();
-        var connections = Canvas.Connections
+        var connections = Document.Connections
             .Select((connection, index) => (Connection: connection, Index: index))
             .Where(item => selected.Contains(item.Connection.FromNodeId) || selected.Contains(item.Connection.ToNodeId))
             .ToArray();
@@ -542,14 +598,14 @@ public sealed partial class WorkflowDesignerSession
         Execute(new DesignerOperation(
             () =>
             {
-                foreach (var item in connections.OrderByDescending(item => item.Index)) Canvas.Connections.Remove(item.Connection);
-                foreach (var item in nodes.OrderByDescending(item => item.Index)) Canvas.Nodes.Remove(item.Node);
+                foreach (var item in connections.OrderByDescending(item => item.Index)) Document.Connections.Remove(item.Connection);
+                foreach (var item in nodes.OrderByDescending(item => item.Index)) Document.Nodes.Remove(item.Node);
                 if (removesEntry) Document.EntryNodeId = string.Empty;
             },
             () =>
             {
-                foreach (var item in nodes.OrderBy(item => item.Index)) Canvas.Nodes.Insert(Math.Min(item.Index, Canvas.Nodes.Count), item.Node);
-                foreach (var item in connections.OrderBy(item => item.Index)) Canvas.Connections.Insert(Math.Min(item.Index, Canvas.Connections.Count), item.Connection);
+                foreach (var item in nodes.OrderBy(item => item.Index)) Document.Nodes.Insert(Math.Min(item.Index, Document.Nodes.Count), item.Node);
+                foreach (var item in connections.OrderBy(item => item.Index)) Document.Connections.Insert(Math.Min(item.Index, Document.Connections.Count), item.Connection);
                 if (removesEntry) Document.EntryNodeId = previousEntryNodeId;
             }));
         _selectedNodeIds.Clear();
@@ -566,10 +622,10 @@ public sealed partial class WorkflowDesignerSession
             selected.Add(_selectedNodeId);
         if (selected.Count == 0) return false;
         var clipboardDocument = new WorkflowDocument { Name = "Clipboard" };
-        var clipboardCanvas = clipboardDocument.CanvasProjection;
-        foreach (var node in Canvas.Nodes.Where(item => selected.Contains(item.Node.Id)))
+        var clipboardCanvas = clipboardDocument;
+        foreach (var node in Document.Nodes.Where(item => selected.Contains(item.Node.Id)))
             clipboardCanvas.Nodes.Add(node);
-        foreach (var connection in Canvas.Connections.Where(item =>
+        foreach (var connection in Document.Connections.Where(item =>
                      selected.Contains(item.FromNodeId) && selected.Contains(item.ToNodeId)))
         {
             clipboardCanvas.Connections.Add(connection);
@@ -595,9 +651,9 @@ public sealed partial class WorkflowDesignerSession
             pasteCount = ++s_clipboardPasteCount;
         }
         if (string.IsNullOrWhiteSpace(json)) return Array.Empty<WorkflowCanvasNode>();
-        var source = new WorkflowDocumentJsonStore(Catalog).Deserialize(json).Canvas;
+        var source = new WorkflowDocumentJsonStore(Catalog).Deserialize(json).Document;
         var offset = 24d * pasteCount;
-        var reserved = new HashSet<string>(Canvas.Nodes.Select(item => item.Node.Id), StringComparer.Ordinal);
+        var reserved = new HashSet<string>(Document.Nodes.Select(item => item.Node.Id), StringComparer.Ordinal);
         var idMap = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var node in source.Nodes)
         {
@@ -627,29 +683,34 @@ public sealed partial class WorkflowDesignerSession
         Execute(new DesignerOperation(
             () =>
             {
-                foreach (var node in nodes) Canvas.Nodes.Add(node);
-                foreach (var connection in connections) Canvas.Connections.Add(connection);
+                foreach (var node in nodes) Document.Nodes.Add(node);
+                foreach (var connection in connections) Document.Connections.Add(connection);
             },
             () =>
             {
-                foreach (var connection in connections) Canvas.Connections.Remove(connection);
-                foreach (var node in nodes) Canvas.Nodes.Remove(node);
+                foreach (var connection in connections) Document.Connections.Remove(connection);
+                foreach (var node in nodes) Document.Nodes.Remove(node);
             }));
         SelectNodes(nodes.Select(item => item.Node.Id));
         return nodes;
     }
 
-    /// <summary>按指定方式对齐选中节点。</summary>
+    /// <summary>
+    /// 按指定方式对齐选中节点。对齐后会叠在一起的节点（例如同一行的节点做水平居中）沿另一个方向按原来的先后依次让开，
+    /// 间距 1 格，让开后的位置对齐栅格。
+    /// </summary>
     /// <param name="alignment">对齐方式。</param>
     public bool AlignSelectedNodes(WorkflowNodeAlignment alignment)
     {
-        var nodes = Canvas.Nodes.Where(item => _selectedNodeIds.Contains(item.Node.Id)).ToArray();
+        var nodes = Document.Nodes.Where(item => _selectedNodeIds.Contains(item.Node.Id)).ToArray();
         if (nodes.Length < 2)
             return false;
         var left = nodes.Min(node => node.X);
         var right = nodes.Max(node => node.X + node.Width);
         var top = nodes.Min(node => node.Y);
         var bottom = nodes.Max(node => node.Y + node.Height);
+        var centerX = WorkflowDesignerGeometry.SnapToGrid((left + right) / 2);
+        var centerY = WorkflowDesignerGeometry.SnapToGrid((top + bottom) / 2);
         var positions = nodes.ToDictionary(
             node => node.Node.Id,
             node => alignment switch
@@ -658,29 +719,50 @@ public sealed partial class WorkflowDesignerSession
                 WorkflowNodeAlignment.Right => new WorkflowPoint(right - node.Width, node.Y),
                 WorkflowNodeAlignment.Top => new WorkflowPoint(node.X, top),
                 WorkflowNodeAlignment.Bottom => new WorkflowPoint(node.X, bottom - node.Height),
-                WorkflowNodeAlignment.HorizontalCenter => new WorkflowPoint((left + right - node.Width) / 2, node.Y),
-                WorkflowNodeAlignment.VerticalCenter => new WorkflowPoint(node.X, (top + bottom - node.Height) / 2),
+                WorkflowNodeAlignment.HorizontalCenter => new WorkflowPoint(centerX - node.Width / 2, node.Y),
+                WorkflowNodeAlignment.VerticalCenter => new WorkflowPoint(node.X, centerY - node.Height / 2),
                 _ => throw new NotSupportedException($"不支持的对齐方式：{alignment}。")
             },
             StringComparer.Ordinal);
+        // 左、右、水平居中改的是 X，叠住时沿 Y 让开；上、下、垂直居中反过来。
+        var alongY = alignment is WorkflowNodeAlignment.Left or WorkflowNodeAlignment.Right or WorkflowNodeAlignment.HorizontalCenter;
+        var gap = WorkflowDesignerGeometry.GridSize;
+        var placed = new List<WorkflowDesignerRect>();
+        foreach (var node in nodes.OrderBy(node => alongY ? node.Y : node.X).ThenBy(node => alongY ? node.X : node.Y))
+        {
+            var point = positions[node.Node.Id];
+            var rect = new WorkflowDesignerRect(point.X, point.Y, node.Width, node.Height);
+            bool Overlaps(WorkflowDesignerRect other) => alongY
+                ? rect.X < other.X + other.Width && other.X < rect.X + rect.Width && rect.Y < other.Y + other.Height + gap
+                : rect.Y < other.Y + other.Height && other.Y < rect.Y + rect.Height && rect.X < other.X + other.Width + gap;
+            while (placed.FirstOrDefault(Overlaps) is { Width: > 0 } blocker)
+                rect = alongY
+                    ? rect with { Y = SnapUp(blocker.Y + blocker.Height + gap) }
+                    : rect with { X = SnapUp(blocker.X + blocker.Width + gap) };
+            positions[node.Node.Id] = new WorkflowPoint(rect.X, rect.Y);
+            placed.Add(rect);
+        }
         return MoveNodes(positions);
     }
 
-    /// <summary>在首尾节点之间等距分布选中节点。</summary>
+    private static double SnapUp(double value) => Math.Ceiling(value / WorkflowDesignerGeometry.GridSize - 1e-9) * WorkflowDesignerGeometry.GridSize;
+
+    /// <summary>在首尾节点之间等距分布选中节点；中间节点的位置对齐栅格。</summary>
     /// <param name="distribution">分布方向。</param>
     public bool DistributeSelectedNodes(WorkflowNodeDistribution distribution)
     {
-        var nodes = Canvas.Nodes.Where(item => _selectedNodeIds.Contains(item.Node.Id)).ToArray();
+        var nodes = Document.Nodes.Where(item => _selectedNodeIds.Contains(item.Node.Id)).ToArray();
         if (nodes.Length < 3)
             return false;
         var positions = nodes.ToDictionary(node => node.Node.Id, node => new WorkflowPoint(node.X, node.Y), StringComparer.Ordinal);
+        var snap = WorkflowDesignerGeometry.SnapToGrid;
         if (distribution == WorkflowNodeDistribution.Horizontal)
         {
             var ordered = nodes.OrderBy(node => node.X + node.Width / 2).ToArray();
             var first = ordered[0].X + ordered[0].Width / 2;
             var last = ordered[^1].X + ordered[^1].Width / 2;
             for (var index = 1; index < ordered.Length - 1; index++)
-                positions[ordered[index].Node.Id] = new WorkflowPoint(first + (last - first) * index / (ordered.Length - 1) - ordered[index].Width / 2, ordered[index].Y);
+                positions[ordered[index].Node.Id] = new WorkflowPoint(snap(first + (last - first) * index / (ordered.Length - 1) - ordered[index].Width / 2), ordered[index].Y);
         }
         else
         {
@@ -688,49 +770,152 @@ public sealed partial class WorkflowDesignerSession
             var first = ordered[0].Y + ordered[0].Height / 2;
             var last = ordered[^1].Y + ordered[^1].Height / 2;
             for (var index = 1; index < ordered.Length - 1; index++)
-                positions[ordered[index].Node.Id] = new WorkflowPoint(ordered[index].X, first + (last - first) * index / (ordered.Length - 1) - ordered[index].Height / 2);
+                positions[ordered[index].Node.Id] = new WorkflowPoint(ordered[index].X, snap(first + (last - first) * index / (ordered.Length - 1) - ordered[index].Height / 2));
         }
         return MoveNodes(positions);
     }
 
-    /// <summary>按连接方向执行稳定的分层自动布局。</summary>
-    /// <param name="layerSpacing">自动布局的层间距。</param>
-    /// <param name="nodeSpacing">同层节点间距。</param>
-    public bool AutoLayout(double layerSpacing = 260, double nodeSpacing = 110)
+    /// <summary>
+    /// 自动布局：按连线走向分层，紧凑排列。
+    /// <list type="bullet">
+    /// <item>走向看连线从哪条边出：多数从下边出就自上而下分层，否则从左到右。</item>
+    /// <item>从入口节点开始按输出端口的声明顺序深度优先走一遍（例如循环节点先走“循环体”再走“完成”）；
+    /// 指回正在走的路径上的连线（循环回边）不参与分层，所以循环体不会被拉成一长排。</item>
+    /// <item>每个节点放在所有前驱的下一层（最长路径）；横向让输入端口对准最先走到它的前驱的输出端口，连线是直线；
+    /// 同一层重叠就往后让 2 格。层间 3 格，整体保持原来的左上角位置，层的位置对齐栅格。</item>
+    /// </list>
+    /// </summary>
+    public bool AutoLayout()
     {
-        if (Canvas.Nodes.Count == 0)
+        if (Document.Nodes.Count == 0)
             return false;
-        var nodeIds = Canvas.Nodes.Select(item => item.Node.Id).ToArray();
-        var incoming = nodeIds.ToDictionary(
-            id => id,
-            id => Canvas.Connections.Count(connection => connection.ToNodeId == id),
-            StringComparer.Ordinal);
-        var layers = new Dictionary<string, int>(StringComparer.Ordinal);
-        var roots = nodeIds.Where(id => incoming[id] == 0).OrderBy(id => id, StringComparer.Ordinal).ToArray();
-        foreach (var root in roots)
-            layers[root] = 0;
-        var queue = new Queue<string>(roots);
-        while (queue.Count > 0)
+        var nodes = Document.Nodes.ToDictionary(item => item.Node.Id, StringComparer.Ordinal);
+        var outgoing = nodes.Keys.ToDictionary(id => id, id =>
         {
-            var current = queue.Dequeue();
-            var layer = layers.GetValueOrDefault(current);
-            foreach (var target in Canvas.Connections.Where(connection => connection.FromNodeId == current).Select(connection => connection.ToNodeId).Distinct(StringComparer.Ordinal))
+            var ports = GetDeclaredPorts(id, WorkflowPortDirection.Output).Select(port => port.Key).ToList();
+            return Document.Connections
+                .Where(connection => connection.FromNodeId == id && nodes.ContainsKey(connection.ToNodeId) && connection.ToNodeId != id)
+                .OrderBy(connection => ports.IndexOf(connection.FromPort) is var index && index >= 0 ? index : int.MaxValue)
+                .ToArray();
+        }, StringComparer.Ordinal);
+
+        // 深度优先：记下发现顺序、第一个走到它的前驱、回边。
+        var state = new Dictionary<string, int>(StringComparer.Ordinal);
+        var discovery = new Dictionary<string, int>(StringComparer.Ordinal);
+        var parent = new Dictionary<string, string>(StringComparer.Ordinal);
+        var back = new HashSet<WorkflowConnectionModel>();
+        var postOrder = new List<string>();
+        var componentRoots = new List<string>();
+        void Visit(string id)
+        {
+            state[id] = 1;
+            discovery[id] = discovery.Count;
+            foreach (var connection in outgoing[id])
             {
-                layers[target] = Math.Max(layers.GetValueOrDefault(target), layer + 1);
-                incoming[target]--;
-                if (incoming[target] == 0) queue.Enqueue(target);
+                var target = connection.ToNodeId;
+                switch (state.GetValueOrDefault(target))
+                {
+                    case 1:
+                        back.Add(connection);
+                        break;
+                    case 0:
+                        parent[target] = id;
+                        Visit(target);
+                        break;
+                }
+            }
+            state[id] = 2;
+            postOrder.Add(id);
+        }
+        var hasIncoming = new HashSet<string>(Document.Connections.Where(connection => connection.FromNodeId != connection.ToNodeId).Select(connection => connection.ToNodeId), StringComparer.Ordinal);
+        var roots = new[] { Document.EntryNodeId }
+            .Concat(Document.Nodes.Where(item => !hasIncoming.Contains(item.Node.Id)).Select(item => item.Node.Id))
+            .Concat(Document.Nodes.Select(item => item.Node.Id));
+        foreach (var root in roots)
+        {
+            if (root is null || !nodes.ContainsKey(root) || state.ContainsKey(root)) continue;
+            componentRoots.Add(root);
+            Visit(root);
+        }
+
+        // 最长路径分层（不算回边）。
+        var layer = nodes.Keys.ToDictionary(id => id, _ => 0, StringComparer.Ordinal);
+        for (var index = postOrder.Count - 1; index >= 0; index--)
+        {
+            var id = postOrder[index];
+            foreach (var connection in outgoing[id])
+                if (!back.Contains(connection))
+                    layer[connection.ToNodeId] = Math.Max(layer[connection.ToNodeId], layer[id] + 1);
+        }
+
+        // 走向：连线多数从下边出就自上而下分层，否则从左到右。
+        var sides = Document.Connections.Where(connection => !back.Contains(connection) && nodes.ContainsKey(connection.FromNodeId))
+            .Select(connection => connection.FromSide
+                ?? WorkflowDesignerInteraction.FindPortSide(this, connection.FromNodeId, connection.FromPort, WorkflowPortDirection.Output))
+            .ToArray();
+        var vertical = sides.Count(side => side is WorkflowPortSide.Bottom or WorkflowPortSide.Top)
+            > sides.Count(side => side is WorkflowPortSide.Right or WorkflowPortSide.Left);
+        double Main(WorkflowCanvasNode node) => vertical ? node.Height : node.Width;
+        double Cross(WorkflowCanvasNode node) => vertical ? node.Width : node.Height;
+        // 端口在节点上沿横向（自上而下时是 X，从左到右时是 Y）的位置，用画布单位。
+        double PortOffset(string nodeId, string port, WorkflowPortDirection direction, WorkflowPortSide? side)
+        {
+            var node = nodes[nodeId];
+            var rect = WorkflowDesignerGeometry.GetNodeScreenRect(this, node);
+            return WorkflowDesignerInteraction.FindPortPoint(this, nodeId, port, direction, side) is { } point
+                ? (vertical ? point.X - rect.X : point.Y - rect.Y) / Zoom
+                : Cross(node) / 2;
+        }
+
+        // 横向位置：一层一层排，每个节点让自己的输入端口对准第一个走到它的前驱的输出端口（连线走直线）；
+        // 同一层按想要的位置从前往后排，重叠就往后让，间距 2 格。不连通的部分接在已排部分的后面。
+        var grid = WorkflowDesignerGeometry.GridSize;
+        var crossGap = grid * 2;
+        var cross = new Dictionary<string, double>(StringComparer.Ordinal);
+        var crossEnd = double.NegativeInfinity;
+        foreach (var group in nodes.Keys.GroupBy(id => layer[id]).OrderBy(group => group.Key))
+        {
+            var wanted = group.Select(id =>
+            {
+                var tree = parent.TryGetValue(id, out var from)
+                    ? outgoing[from].FirstOrDefault(connection => connection.ToNodeId == id && !back.Contains(connection))
+                    : null;
+                double? desired = tree is null || !cross.TryGetValue(tree.FromNodeId, out var parentCross)
+                    ? null
+                    : parentCross + PortOffset(tree.FromNodeId, tree.FromPort, WorkflowPortDirection.Output, tree.FromSide)
+                      - PortOffset(id, tree.ToPort, WorkflowPortDirection.Input, tree.ToSide);
+                return (Id: id, Desired: desired);
+            }).ToArray();
+            var previousEnd = double.NegativeInfinity;
+            foreach (var item in wanted.OrderBy(item => item.Desired ?? double.MaxValue).ThenBy(item => discovery[item.Id]))
+            {
+                var start = item.Desired ?? (double.IsNegativeInfinity(crossEnd) ? 0 : SnapUp(crossEnd + crossGap));
+                if (start < previousEnd + crossGap) start = SnapUp(previousEnd + crossGap);
+                cross[item.Id] = start;
+                previousEnd = start + Cross(nodes[item.Id]);
+                crossEnd = Math.Max(crossEnd, previousEnd);
             }
         }
-        var fallbackLayer = layers.Count == 0 ? 0 : layers.Values.Max() + 1;
-        foreach (var id in nodeIds.Where(id => !layers.ContainsKey(id)).OrderBy(id => id, StringComparer.Ordinal))
-            layers[id] = fallbackLayer++;
-        var positions = new Dictionary<string, WorkflowPoint>(StringComparer.Ordinal);
-        foreach (var group in Canvas.Nodes.GroupBy(node => layers[node.Node.Id]).OrderBy(group => group.Key))
-        {
-            var row = 0;
-            foreach (var node in group.OrderBy(item => item.Node.Id, StringComparer.Ordinal))
-                positions[node.Node.Id] = new WorkflowPoint(group.Key * layerSpacing, row++ * nodeSpacing);
-        }
+
+        // 纵向：每层占这一层最大的节点尺寸，层间 3 格；整体保持原来的左上角位置。
+        const double mainGap = WorkflowDesignerGeometry.GridSize * 3;
+        var bandSize = nodes.Values.GroupBy(node => layer[node.Node.Id]).ToDictionary(group => group.Key, group => group.Max(Main));
+        double BandOffset(int index) => Enumerable.Range(0, index).Sum(item => bandSize.TryGetValue(item, out var size) ? size + mainGap : 0);
+        // 整体平移时保持栅格相位：对齐端口的节点可能不在整格上，平移整数格不破坏对齐。
+        var shift = Math.Floor(cross.Values.Min() / grid) * grid;
+        var originX = WorkflowDesignerGeometry.SnapToGrid(nodes.Values.Min(node => node.X));
+        var originY = WorkflowDesignerGeometry.SnapToGrid(nodes.Values.Min(node => node.Y));
+        var positions = nodes.Values.ToDictionary(
+            node => node.Node.Id,
+            node =>
+            {
+                var main = WorkflowDesignerGeometry.SnapToGrid(BandOffset(layer[node.Node.Id]));
+                var side = cross[node.Node.Id] - shift;
+                return vertical
+                    ? new WorkflowPoint(originX + side, originY + main)
+                    : new WorkflowPoint(originX + main, originY + side);
+            },
+            StringComparer.Ordinal);
         return MoveNodes(positions);
     }
 
@@ -755,16 +940,16 @@ public sealed partial class WorkflowDesignerSession
         var target = GetCanvasNodeOrThrow(toNodeId);
         var sourcePort = GetPortOrThrow(source.Node, fromPort, WorkflowPortDirection.Output);
         var targetPort = GetPortOrThrow(target.Node, toPort, WorkflowPortDirection.Input);
-        if (Canvas.Connections.Any(connection =>
+        if (Document.Connections.Any(connection =>
                 connection.FromNodeId == fromNodeId && connection.FromPort == fromPort
                 && connection.ToNodeId == toNodeId && connection.ToPort == toPort))
         {
             throw new InvalidOperationException("该连接已经存在。");
         }
-        var sourceCount = Canvas.Connections.Count(connection =>
+        var sourceCount = Document.Connections.Count(connection =>
             connection.State == WorkflowConnectionState.Active
             && connection.FromNodeId == fromNodeId && connection.FromPort == fromPort);
-        var targetCount = Canvas.Connections.Count(connection =>
+        var targetCount = Document.Connections.Count(connection =>
             connection.State == WorkflowConnectionState.Active
             && connection.ToNodeId == toNodeId && connection.ToPort == toPort);
         if (sourceCount >= sourcePort.MaxConnections)
@@ -782,8 +967,8 @@ public sealed partial class WorkflowDesignerSession
             ToSide = toSide
         };
         Execute(new DesignerOperation(
-            () => Canvas.Connections.Add(connection),
-            () => Canvas.Connections.Remove(connection)));
+            () => Document.Connections.Add(connection),
+            () => Document.Connections.Remove(connection)));
         return connection;
     }
 
@@ -889,12 +1074,12 @@ public sealed partial class WorkflowDesignerSession
     public bool RemoveConnection(WorkflowConnectionModel connection)
     {
         Guard.NotNull(connection);
-        var index = Canvas.Connections.IndexOf(connection);
+        var index = Document.Connections.IndexOf(connection);
         if (index < 0)
             return false;
         Execute(new DesignerOperation(
-            () => Canvas.Connections.Remove(connection),
-            () => Canvas.Connections.Insert(Math.Min(index, Canvas.Connections.Count), connection)));
+            () => Document.Connections.Remove(connection),
+            () => Document.Connections.Insert(Math.Min(index, Document.Connections.Count), connection)));
         if (ReferenceEquals(_selectedConnection, connection))
             SelectConnection(null);
         return true;
@@ -924,12 +1109,13 @@ public sealed partial class WorkflowDesignerSession
     /// <param name="padding">内容与视口边缘的预留距离。</param>
     public void FitToView(double viewportWidth, double viewportHeight, double padding = 48)
     {
-        if (viewportWidth <= 0 || viewportHeight <= 0 || Canvas.Nodes.Count == 0)
+        if (viewportWidth <= 0 || viewportHeight <= 0 || Document.Nodes.Count == 0)
             return;
-        var left = Canvas.Nodes.Min(node => node.X);
-        var top = Canvas.Nodes.Min(node => node.Y);
-        var right = Canvas.Nodes.Max(node => node.X + node.Width);
-        var bottom = Canvas.Nodes.Max(node => node.Y + node.Height);
+        var bounds = GetDisplayBounds()!.Value;
+        var left = bounds.X;
+        var top = bounds.Y;
+        var right = bounds.X + bounds.Width;
+        var bottom = bounds.Y + bounds.Height;
         var contentWidth = Math.Max(1, right - left);
         var contentHeight = Math.Max(1, bottom - top);
         var zoom = Polyfill.Clamp(
@@ -965,17 +1151,17 @@ public sealed partial class WorkflowDesignerSession
     /// <param name="nodeId">要修改的节点 ID。</param>
     /// <param name="change">针对现有节点实例执行的配置修改。</param>
     /// <param name="hiddenOutputPorts">可选的设计器隐藏端口集合；为空时保持现状。</param>
-    /// <param name="exposedOutputMembers">可选的数据端口成员集合；为空时保持现状。</param>
     public void ExecuteNodeConfigurationChange(
         string nodeId,
         Action<IWorkflowNodeModel> change,
-        IReadOnlyCollection<string>? hiddenOutputPorts = null,
-        IReadOnlyCollection<string>? exposedOutputMembers = null)
+        IReadOnlyCollection<string>? hiddenOutputPorts = null)
     {
         Guard.NotNull(change);
         var canvasNode = GetCanvasNodeOrThrow(nodeId);
         var before = CaptureConfigurationState(canvasNode);
+        var ports = CapturePortPoints(nodeId);
         ConfigurationState after;
+        IReadOnlyList<WaypointChange> waypoints;
         try
         {
             change(canvasNode.Node);
@@ -985,15 +1171,10 @@ public sealed partial class WorkflowDesignerSession
                 foreach (var portKey in hiddenOutputPorts)
                     canvasNode.HiddenOutputPorts.Add(portKey);
             }
-            if (exposedOutputMembers is not null)
-            {
-                canvasNode.ExposedOutputMembers.Clear();
-                foreach (var member in exposedOutputMembers)
-                    canvasNode.ExposedOutputMembers.Add(member);
-            }
             EnsureNodeDisplaySize(canvasNode);
             RefreshConnectionStates();
             after = CaptureConfigurationState(canvasNode);
+            waypoints = RealignWaypoints(ports);
         }
         catch
         {
@@ -1003,8 +1184,16 @@ public sealed partial class WorkflowDesignerSession
 
         ApplyConfigurationState(canvasNode, before);
         Execute(new DesignerOperation(
-            () => ApplyConfigurationState(canvasNode, after),
-            () => ApplyConfigurationState(canvasNode, before)));
+            () =>
+            {
+                ApplyConfigurationState(canvasNode, after);
+                foreach (var change in waypoints) SetWaypoints(change.Connection, change.After);
+            },
+            () =>
+            {
+                ApplyConfigurationState(canvasNode, before);
+                foreach (var change in waypoints) SetWaypoints(change.Connection, change.Before);
+            }));
     }
 
     /// <summary>
@@ -1013,7 +1202,7 @@ public sealed partial class WorkflowDesignerSession
     /// </summary>
     public void NotifyNodeConfigurationChanged()
     {
-        foreach (var node in Canvas.Nodes)
+        foreach (var node in Document.Nodes)
             EnsureNodeDisplaySize(node);
         RefreshConnectionStates();
         RaiseChanged(WorkflowDesignerChangeKind.Document);
@@ -1038,7 +1227,7 @@ public sealed partial class WorkflowDesignerSession
         var oldSide = node.GetPortSide(port);
         if (oldSide == side)
             return;
-        var affectedConnections = Canvas.Connections
+        var affectedConnections = Document.Connections
             .Where(connection => direction == WorkflowPortDirection.Output
                 ? connection.FromNodeId == nodeId && connection.FromPort == portKey
                   && (connection.FromSide ?? oldSide) == oldSide
@@ -1152,29 +1341,29 @@ public sealed partial class WorkflowDesignerSession
     /// <returns>至少一个节点尺寸、位置或连接路径发生变化时返回 true。</returns>
     public bool NormalizeLayout()
     {
-        var beforeNodes = Canvas.Nodes.ToDictionary(
+        var beforeNodes = Document.Nodes.ToDictionary(
             item => item.Node.Id,
             item => new NodeLayoutState(item.X, item.Y, item.Width, item.Height),
             StringComparer.Ordinal);
-        var beforeRoutes = Canvas.Connections.ToDictionary(
+        var beforeRoutes = Document.Connections.ToDictionary(
             connection => connection,
             connection => connection.Waypoints.ToArray());
 
-        foreach (var node in Canvas.Nodes)
+        foreach (var node in Document.Nodes)
         {
             EnsureNodeDisplaySize(node);
             var position = SnapNodePosition(node, new WorkflowPoint(node.X, node.Y));
             node.X = position.X;
             node.Y = position.Y;
         }
-        foreach (var connection in Canvas.Connections)
+        foreach (var connection in Document.Connections)
             SetWaypoints(connection, NormalizeWaypoints(connection.Waypoints));
 
-        var afterNodes = Canvas.Nodes.ToDictionary(
+        var afterNodes = Document.Nodes.ToDictionary(
             item => item.Node.Id,
             item => new NodeLayoutState(item.X, item.Y, item.Width, item.Height),
             StringComparer.Ordinal);
-        var afterRoutes = Canvas.Connections.ToDictionary(
+        var afterRoutes = Document.Connections.ToDictionary(
             connection => connection,
             connection => connection.Waypoints.ToArray());
         var changed = beforeNodes.Any(pair => !afterNodes.TryGetValue(pair.Key, out var value) || value != pair.Value)
@@ -1202,6 +1391,7 @@ public sealed partial class WorkflowDesignerSession
     /// <summary>撤销最近一次文档操作。</summary>
     public bool Undo()
     {
+        if (_owner is not null) return UndoOwner.Undo();
         if (!_undo.TryPop(out var operation))
             return false;
         operation.Undo();
@@ -1213,6 +1403,7 @@ public sealed partial class WorkflowDesignerSession
     /// <summary>重做最近一次撤销操作。</summary>
     public bool Redo()
     {
+        if (_owner is not null) return UndoOwner.Redo();
         if (!_redo.TryPop(out var operation))
             return false;
         operation.Do();
@@ -1238,7 +1429,7 @@ public sealed partial class WorkflowDesignerSession
     /// </summary>
     /// <param name="node">画布节点。</param><param name="port">输出端口。</param>
     public bool IsOutputPortShown(WorkflowCanvasNode node, WorkflowPortDescriptor port) =>
-        !node.IsOutputPortHidden(port) || port.HiddenByDefault && !node.HiddenOutputPorts.Contains(port.Key) && Canvas.Connections.Any(connection =>
+        !node.IsOutputPortHidden(port) || port.HiddenByDefault && !node.HiddenOutputPorts.Contains(port.Key) && Document.Connections.Any(connection =>
             string.Equals(connection.FromNodeId, node.Node.Id, StringComparison.Ordinal)
             && string.Equals(connection.FromPort, port.Key, StringComparison.Ordinal));
 
@@ -1265,24 +1456,93 @@ public sealed partial class WorkflowDesignerSession
         if (outputs.Count <= 1 || port is null) return false;
         if (node.IsOutputPortHidden(port) != visible) return false;
         var before = node.HiddenOutputPorts.ToArray();
+        var layout = new NodeLayoutState(node.X, node.Y, node.Width, node.Height);
+        var ports = CapturePortPoints(nodeId);
         node.SetOutputPortHidden(port, !visible);
         var after = node.HiddenOutputPorts.ToArray();
+        EnsureNodeDisplaySize(node);
+        var waypoints = RealignWaypoints(ports);
         node.HiddenOutputPorts.Clear();
         foreach (var key in before) node.HiddenOutputPorts.Add(key);
-        void Apply(string[] keys)
+        (node.X, node.Y, node.Width, node.Height) = (layout.X, layout.Y, layout.Width, layout.Height);
+        void Apply(string[] keys, bool forward)
         {
             node.HiddenOutputPorts.Clear();
             foreach (var key in keys) node.HiddenOutputPorts.Add(key);
             EnsureNodeDisplaySize(node);
+            foreach (var change in waypoints) SetWaypoints(change.Connection, forward ? change.After : change.Before);
         }
-        Execute(new DesignerOperation(() => Apply(after), () => Apply(before)));
+        Execute(new DesignerOperation(() => Apply(after, true), () => Apply(before, false)));
         return true;
     }
+
+    /// <summary>节点上有拐点的连线两端端口当前的位置（保存坐标），改端口前记下，改完后用来挪拐点。</summary>
+    private Dictionary<WorkflowConnectionModel, (WorkflowPoint? From, WorkflowPoint? To)> CapturePortPoints(string nodeId) =>
+        Document.Connections
+            .Where(connection => connection.Waypoints.Count > 0 && (connection.FromNodeId == nodeId || connection.ToNodeId == nodeId))
+            .ToDictionary(connection => connection, connection => (PortPoint(connection, true), PortPoint(connection, false)));
+
+    private WorkflowPoint? PortPoint(WorkflowConnectionModel connection, bool from)
+    {
+        var screen = from
+            ? WorkflowDesignerInteraction.FindPortPoint(this, connection.FromNodeId, connection.FromPort, WorkflowPortDirection.Output, connection.FromSide)
+            : WorkflowDesignerInteraction.FindPortPoint(this, connection.ToNodeId, connection.ToPort, WorkflowPortDirection.Input, connection.ToSide);
+        return screen is { } point ? ToStoredPoint(WorkflowDesignerGeometry.ScreenToCanvas(this, point.X, point.Y)) : null;
+    }
+
+    /// <summary>
+    /// 加 / 减端口、改尺寸后端口会挪位置（例如下边从一个端口变成两个）。原来紧挨端口、和端口在一条线上的拐点
+    /// （连同同一条线上的后续拐点）跟着挪到新的端口线上，不然最后一段会多出一个折。只算出新拐点，不改文档。
+    /// </summary>
+    private IReadOnlyList<WaypointChange> RealignWaypoints(Dictionary<WorkflowConnectionModel, (WorkflowPoint? From, WorkflowPoint? To)> before)
+    {
+        var changes = new List<WaypointChange>();
+        foreach (var pair in before)
+        {
+            var connection = pair.Key;
+            var points = connection.Waypoints.ToArray();
+            var changed = false;
+            if (pair.Value.From is { } oldFrom && PortPoint(connection, true) is { } newFrom)
+                changed |= ShiftRun(points, 0, 1, oldFrom, newFrom,
+                    connection.FromSide ?? WorkflowDesignerInteraction.FindPortSide(this, connection.FromNodeId, connection.FromPort, WorkflowPortDirection.Output));
+            if (pair.Value.To is { } oldTo && PortPoint(connection, false) is { } newTo)
+                changed |= ShiftRun(points, points.Length - 1, -1, oldTo, newTo,
+                    connection.ToSide ?? WorkflowDesignerInteraction.FindPortSide(this, connection.ToNodeId, connection.ToPort, WorkflowPortDirection.Input));
+            if (changed) changes.Add(new WaypointChange(connection, connection.Waypoints.ToArray(), points));
+        }
+        return changes;
+    }
+
+    private static bool ShiftRun(WorkflowPoint[] points, int index, int step, WorkflowPoint oldPort, WorkflowPoint newPort, WorkflowPortSide side)
+    {
+        if (index < 0 || index >= points.Length) return false;
+        var horizontal = side is WorkflowPortSide.Left or WorkflowPortSide.Right;
+        var oldLine = horizontal ? oldPort.Y : oldPort.X;
+        var newLine = horizontal ? newPort.Y : newPort.X;
+        var first = horizontal ? points[index].Y : points[index].X;
+        if (Math.Abs(newLine - oldLine) < 0.01 || Math.Abs(first - oldLine) > WorkflowDesignerGeometry.GridSize / 2 + 0.01) return false;
+        for (var i = index; i >= 0 && i < points.Length; i += step)
+        {
+            if (Math.Abs((horizontal ? points[i].Y : points[i].X) - first) > 0.01) break;
+            points[i] = horizontal ? new WorkflowPoint(points[i].X, newLine) : new WorkflowPoint(newLine, points[i].Y);
+        }
+        return true;
+    }
+
+    private sealed record WaypointChange(WorkflowConnectionModel Connection, WorkflowPoint[] Before, WorkflowPoint[] After);
 
     /// <summary>执行设计器操作、维护撤销栈并发出变更通知。</summary>
     /// <param name="operation">要执行并登记的设计器操作。</param>
     private void Execute(DesignerOperation operation)
     {
+        // 展开区里的编辑记到最外层画布的撤销栈；撤销时也通知展开区自己刷新。
+        if (_owner is not null)
+        {
+            UndoOwner.Execute(new DesignerOperation(
+                () => { operation.Do(); RaiseChanged(WorkflowDesignerChangeKind.Document); },
+                () => { operation.Undo(); RaiseChanged(WorkflowDesignerChangeKind.Document); }));
+            return;
+        }
         operation.Do();
         _undo.Push(operation);
         _redo.Clear();
@@ -1293,8 +1553,7 @@ public sealed partial class WorkflowDesignerSession
         WorkflowNodeConfigurationSnapshotter.Capture(node.Node),
         new NodeLayoutState(node.X, node.Y, node.Width, node.Height),
         node.HiddenOutputPorts.OrderBy(key => key, StringComparer.Ordinal).ToArray(),
-        node.ExposedOutputMembers.OrderBy(key => key, StringComparer.Ordinal).ToArray(),
-        Canvas.Connections.ToDictionary(
+        Document.Connections.ToDictionary(
             connection => connection,
             connection => new ConnectionContractState(connection.State, connection.Diagnostic)));
 
@@ -1308,9 +1567,6 @@ public sealed partial class WorkflowDesignerSession
         node.HiddenOutputPorts.Clear();
         foreach (var portKey in state.HiddenOutputPorts)
             node.HiddenOutputPorts.Add(portKey);
-        node.ExposedOutputMembers.Clear();
-        foreach (var member in state.ExposedOutputMembers)
-            node.ExposedOutputMembers.Add(member);
         foreach (var pair in state.ConnectionStates)
         {
             pair.Key.State = pair.Value.State;
@@ -1320,10 +1576,10 @@ public sealed partial class WorkflowDesignerSession
 
     private void RefreshConnectionStates()
     {
-        var nodeMap = Canvas.Nodes
+        var nodeMap = Document.Nodes
             .GroupBy(item => item.Node.Id, StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
-        foreach (var connection in Canvas.Connections)
+        foreach (var connection in Document.Connections)
         {
             string? diagnostic = null;
             if (!nodeMap.TryGetValue(connection.FromNodeId, out var source))
@@ -1348,7 +1604,7 @@ public sealed partial class WorkflowDesignerSession
         IReadOnlyDictionary<string, NodeLayoutState> nodes,
         IReadOnlyDictionary<WorkflowConnectionModel, WorkflowPoint[]> routes)
     {
-        foreach (var node in Canvas.Nodes)
+        foreach (var node in Document.Nodes)
         {
             if (!nodes.TryGetValue(node.Node.Id, out var state))
                 continue;
@@ -1364,7 +1620,7 @@ public sealed partial class WorkflowDesignerSession
     /// <summary>查找指定画布节点；不存在时抛出异常。</summary>
     /// <param name="nodeId">节点标识。</param>
     private WorkflowCanvasNode GetCanvasNodeOrThrow(string nodeId) =>
-        Canvas.Nodes.FirstOrDefault(item => item.Node.Id == nodeId)
+        Document.Nodes.FirstOrDefault(item => item.Node.Id == nodeId)
         ?? throw new KeyNotFoundException($"画布中不存在节点 {nodeId}。");
 
     /// <summary>清理连接拐点，移除重复点和不必要的共线点。</summary>
@@ -1438,7 +1694,7 @@ public sealed partial class WorkflowDesignerSession
     private void ValidateConnection(WorkflowConnectionModel connection)
     {
         Guard.NotNull(connection);
-        if (!Canvas.Connections.Contains(connection))
+        if (!Document.Connections.Contains(connection))
             throw new InvalidOperationException("连接不属于当前画布。");
     }
 
@@ -1477,22 +1733,19 @@ public sealed partial class WorkflowDesignerSession
             .Select(port => TextWidth(WorkflowPorts.GetDisplayName(port.Key)))
             .DefaultIfEmpty(0)
             .Max();
-        var exposed = GetExposedOutputMembers(node);
-        var dataLabelWidth = exposed.Count == 0
-            ? 0
-            : exposed.Select(member => TextWidth(member.DisplayName)).DefaultIfEmpty(0).Max() + 40;
         // 标题行：左右内边距、状态点、图标与间距约 60，右侧执行序号徽标与耗时约 90。
-        var requiredWidth = Math.Max(Math.Max(180, dataLabelWidth + sideLabelWidth + 24),
+        var requiredWidth = Math.Max(Math.Max(WorkflowDesignerGeometry.DefaultNodeWidth, sideLabelWidth + 24),
             Math.Max(titleWidth + 150, Math.Max(horizontalPortWidth + 20, titleWidth + sideLabelWidth * 2 + 72)));
-        var rows = WorkflowDesignerGeometry.GetNodeRows(ports.Select(port => (port, node.GetPortSide(port))), exposed.Count);
+        var rows = WorkflowDesignerGeometry.GetNodeRows(ports.Select(port => (port, node.GetPortSide(port))));
         var requiredHeight = rows.NodeHeight;
         // 尺寸始终取整格（与是否吸附无关），切换吸附不会改变节点大小。
         requiredWidth = WorkflowDesignerGeometry.QuantizeNodeWidth(requiredWidth);
         requiredHeight = WorkflowDesignerGeometry.QuantizeNodeHeight(requiredHeight);
         if (Math.Abs(node.Width - requiredWidth) < 0.01 && Math.Abs(node.Height - requiredHeight) < 0.01)
             return;
-        var centerX = node.X + node.Width / 2;
-        var centerY = node.Y + node.Height / 2;
+        // 已有尺寸时保持中心不动；未设定尺寸（0）时保持左上角不动。
+        var centerX = node.X + (node.Width > 0 ? node.Width / 2 : requiredWidth / 2);
+        var centerY = node.Y + (node.Height > 0 ? node.Height / 2 : requiredHeight / 2);
         node.Width = requiredWidth;
         node.Height = requiredHeight;
         var position = SnapNodePosition(node, new WorkflowPoint(centerX - node.Width / 2, centerY - node.Height / 2));
@@ -1503,7 +1756,7 @@ public sealed partial class WorkflowDesignerSession
     /// <summary>根据节点类型生成画布内不重复的节点标识。</summary>
     /// <param name="nodeType">节点类型键。</param>
     private string CreateUniqueNodeId(string nodeType) =>
-        CreateUniqueNodeId(nodeType, new HashSet<string>(Canvas.Nodes.Select(item => item.Node.Id), StringComparer.Ordinal));
+        CreateUniqueNodeId(nodeType, new HashSet<string>(Document.Nodes.Select(item => item.Node.Id), StringComparer.Ordinal));
 
     /// <summary>根据节点类型生成画布内不重复的节点标识。</summary>
     /// <param name="nodeType">节点类型键。</param>
@@ -1524,15 +1777,17 @@ public sealed partial class WorkflowDesignerSession
     /// <param name="kind">节点、页面或变更类型。</param>
     private void RaiseChanged(WorkflowDesignerChangeKind kind)
     {
-        if (kind == WorkflowDesignerChangeKind.Document) _dataLinks = null;
+        if (kind == WorkflowDesignerChangeKind.Document)
+            InvalidateExpansion();
         Changed?.Invoke(this, new WorkflowDesignerChangedEventArgs(kind));
+        // 展开区的文档变化也是上层文档的变化（标记修改、重画、重算展开大小）。
+        if (kind == WorkflowDesignerChangeKind.Document) _owner?.RaiseChanged(kind);
     }
 
     private sealed record ConfigurationState(
         IWorkflowNodeModel NodeSnapshot,
         NodeLayoutState Layout,
         IReadOnlyList<string> HiddenOutputPorts,
-        IReadOnlyList<string> ExposedOutputMembers,
         IReadOnlyDictionary<WorkflowConnectionModel, ConnectionContractState> ConnectionStates);
 
     private readonly record struct NodeLayoutState(double X, double Y, double Width, double Height);

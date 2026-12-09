@@ -1,139 +1,158 @@
-using System.IO;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
-using DP.WorkFlow.UI;
+using System.Windows.Input;
+using ModernUI.Wpf;
 
 namespace DP.WorkFlow.UI.Wpf;
 
-/// <summary>组合工具箱、画布、属性面板和常用命令的 WPF 工作流工作台。</summary>
+/// <summary>
+/// 工作流工作台：画布工作区（命令卡、工具箱、画布、诊断、运行命令）加上文档命令（“文件”菜单、保存）和右侧节点检查器。
+/// 双击节点打开节点窗口；导航到子画布时运行按钮运行当前子流程。Ctrl+S 保存。
+/// </summary>
 public sealed class WorkflowStudioControl : UserControl
 {
-    public static readonly DependencyProperty SessionProperty = DependencyProperty.Register(
-        nameof(Session), typeof(WorkflowDesignerSession), typeof(WorkflowStudioControl),
-        new PropertyMetadata(null, OnSessionChanged));
-
-    public static readonly DependencyProperty EntryNodeIdProperty = DependencyProperty.Register(
-        nameof(EntryNodeId), typeof(string), typeof(WorkflowStudioControl),
-        new PropertyMetadata(null, OnEntryNodeIdChanged));
-
-    private readonly WorkflowCanvasWorkspaceControl _canvasWorkspace = new();
-    private WorkflowStudioRuntimeBinding? _runtimeBinding;
-    private WorkflowStudioRunCommands? _runCommands;
-    private WorkflowDocumentWorkspace? _workspace;
+    private readonly WorkflowCanvasWorkspaceControl _canvas = new();
+    private readonly WorkflowPropertyPanel _properties = new();
+    private readonly ContextMenu _fileMenu = new();
+    private readonly Button _save;
+    private WorkflowDesignerSession? _session;
     private WorkflowDesignerNavigator? _navigator;
-    private int _toolWindowCount;
+    private WorkflowStudioRuntimeBinding? _runtimeBinding;
+    private WorkflowDocumentWorkspace? _workspace;
+    private WorkflowStudioRunCommands? _runCommands;
+    private string? _startNodeId;
+    private bool _hasToolWindows;
+    private readonly List<Window> _toolWindows = new();
 
-    /// <summary>初始化集设计器、工具箱、诊断和运行控制于一体的工作室控件。</summary>
+    /// <summary>创建工作台。</summary>
     public WorkflowStudioControl()
     {
-        Background = Brush(30, 30, 30);
-        Properties = new WorkflowPropertyPanel();
+        var file = Ui.Link("文件 ▾", "file");
+        file.Click += (_, _) => Ui.ShowMenu(file, _fileMenu);
+        _save = Ui.IconButton("save", "保存（Ctrl+S）", Save);
+        _canvas.AddToolbarItem(file);
+        _canvas.AddToolbarItem(_save);
+        AddFileMenuItem("新建", "plus", NewDocument);
+        AddFileMenuItem("打开…", "folder", OpenDocument);
+        AddFileMenuItem("保存", "save", () => SaveDocument(false));
+        AddFileMenuItem("另存为…", "download", () => SaveDocument(true));
 
-        // 画布工具栏、工具箱、诊断与运行监视来自共用的画布工作区；这里只加工作台自己的文档命令。
-        var newButton = WorkflowCanvasWorkspaceControl.CommandButton("新建");
-        var openButton = WorkflowCanvasWorkspaceControl.CommandButton("打开");
-        var saveButton = WorkflowCanvasWorkspaceControl.CommandButton("保存");
-        _canvasWorkspace.Toolbar.Children.Insert(0, saveButton);
-        _canvasWorkspace.Toolbar.Children.Insert(0, openButton);
-        _canvasWorkspace.Toolbar.Children.Insert(0, newButton);
-        Content = _canvasWorkspace;
-
-        newButton.Click += (_, _) => NewDocument();
-        openButton.Click += (_, _) => OpenDocument();
-        saveButton.Click += (_, _) => SaveDocument();
-        _canvasWorkspace.InteractionError += (_, message) => InteractionError?.Invoke(this, message);
-        _canvasWorkspace.RunFaulted += (_, message) => RunFaulted?.Invoke(this, message);
-        Designer.NodeEditRequested += OnDesignerNodeEditRequested;
-        Properties.EditError += (_, message) => InteractionError?.Invoke(this, message);
-        Properties.PropertyActionRequested += OnPropertyActionRequested;
+        Inspector = new WorkflowNodeInspectorControl(_properties);
+        Inspector.EditRequested += (_, node) => OpenNodeEditor(node);
+        _canvas.Inspector = Inspector;
+        _canvas.InteractionError += (_, message) => InteractionError?.Invoke(this, message);
+        _canvas.RunFaulted += (_, message) => RunFaulted?.Invoke(this, message);
+        Designer.NodeEditRequested += (_, node) => OpenNodeEditor(node);
+        // 展开区里的节点：属性面板按子流程的入口生成绑定候选。
+        Designer.ActiveSessionChanged += (_, _) => _properties.EntryNodeId = Designer.ActiveEntryNodeId ?? _startNodeId;
+        _properties.EditError += (_, message) => InteractionError?.Invoke(this, message);
+        _properties.PropertyActionRequested += OnPropertyActionRequested;
+        Content = _canvas;
+        InputBindings.Add(new KeyBinding(new RelayCommand(Save), Key.S, ModifierKeys.Control));
         Unloaded += (_, _) =>
         {
-            if (_navigator is not null)
-                _navigator.CurrentChanged -= OnNavigatorChanged;
-            if (_workspace is not null)
-            {
-                _workspace.DocumentChanged -= OnWorkspaceChanged;
-                _workspace.DirtyStateChanged -= OnWorkspaceChanged;
-            }
-        };
-        Loaded += (_, _) =>
-        {
-            if (_navigator is not null)
-            {
-                _navigator.CurrentChanged -= OnNavigatorChanged;
-                _navigator.CurrentChanged += OnNavigatorChanged;
-            }
-            if (_workspace is not null)
-            {
-                _workspace.DocumentChanged -= OnWorkspaceChanged;
-                _workspace.DirtyStateChanged -= OnWorkspaceChanged;
-                _workspace.DocumentChanged += OnWorkspaceChanged;
-                _workspace.DirtyStateChanged += OnWorkspaceChanged;
-            }
-            UpdateNavigation();
+            foreach (var window in _toolWindows) window.Hide();
         };
         UpdateNavigation();
     }
 
-    /// <summary>获取共用的画布工作区（工具栏、工具箱、画布、诊断、运行监视）。</summary>
-    public WorkflowCanvasWorkspaceControl CanvasWorkspace => _canvasWorkspace;
+    /// <summary>共用的画布工作区（命令卡、工具箱、画布、诊断）。</summary>
+    public WorkflowCanvasWorkspaceControl CanvasWorkspace => _canvas;
 
-    /// <summary>获取或设置 Designer 成员。</summary>
-    public WorkflowDesignerControl Designer => _canvasWorkspace.Designer;
+    /// <summary>画布。</summary>
+    public WorkflowDesignerControl Designer => _canvas.Designer;
 
-    /// <summary>获取或设置 Toolbox 成员。</summary>
-    public WorkflowToolboxControl Toolbox => _canvasWorkspace.Toolbox;
+    /// <summary>工具箱。</summary>
+    public WorkflowToolboxControl Toolbox => _canvas.Toolbox;
 
-    /// <summary>获取或设置 Properties 成员。</summary>
-    public WorkflowPropertyPanel Properties { get; }
+    /// <summary>属性面板（检查器的“参数”页）。</summary>
+    public WorkflowPropertyPanel Properties => _properties;
 
-    /// <summary>获取或设置 Diagnostics 成员。</summary>
-    public WorkflowDiagnosticsControl Diagnostics => _canvasWorkspace.Diagnostics;
-    /// <summary>为领域工具添加弹出窗口入口：工具栏“保存”之后出现同名按钮，点击打开；关闭窗口不会丢失面板状态。</summary>
-    /// <param name="title">按钮与窗口标题。</param>
-    /// <param name="content">窗口内容。</param>
-    public void AddToolWindow(string title, UIElement content)
+    /// <summary>右侧节点检查器。</summary>
+    public WorkflowNodeInspectorControl Inspector { get; }
+
+    /// <summary>画布诊断。</summary>
+    public WorkflowCanvasDiagnostics Diagnostics => _canvas.Diagnostics;
+
+    /// <summary>“文件”菜单。宿主有自己的流程库时可以清空后放自己的条目，保存用 <see cref="Save"/>。</summary>
+    public ContextMenu FileMenu => _fileMenu;
+
+    /// <summary>向“文件”菜单加一个条目。</summary>
+    /// <param name="text">文字。</param>
+    /// <param name="icon">ModernUI 图标名；可为空。</param>
+    /// <param name="action">点击时执行。</param>
+    public MenuItem AddFileMenuItem(string text, string? icon, Action action)
+    {
+        var item = Ui.MenuItem(text, action, icon);
+        _fileMenu.Items.Add(item);
+        return item;
+    }
+
+    /// <summary>保存当前文件（还没有路径时询问保存位置）。</summary>
+    public void Save() => SaveDocument(false);
+
+    /// <summary>
+    /// 为领域工具加弹出窗口入口：“文件”菜单末尾出现同名条目，点击打开窗口；关闭只隐藏，面板状态和进行中的检查都保留。
+    /// </summary>
+    public void AddToolWindow(string title, FrameworkElement content, string icon = "settings")
     {
         Guard.NotNullOrWhiteSpace(title);
         Guard.NotNull(content);
-        Window? window = null;
-        var button = WorkflowCanvasWorkspaceControl.CommandButton(title + "…");
-        button.Click += (_, _) =>
+        ModernWindow? window = null;
+        if (!_hasToolWindows)
+        {
+            _fileMenu.Items.Add(new Separator());
+            _hasToolWindows = true;
+        }
+        AddFileMenuItem(title + "…", icon, () =>
         {
             if (window is null)
             {
-                window = new Window
+                window = new ModernWindow
                 {
                     Title = title,
-                    Content = content,
-                    Owner = Window.GetWindow(this),
                     Width = 1100,
                     Height = 640,
-                    WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                    MinWidth = 640,
+                    MinHeight = 360,
                     ShowInTaskbar = false,
-                    Background = Brush(30, 30, 30)
+                    Owner = Ui.WindowOf(this),
+                    WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                    Content = new Border { Padding = new Thickness(14), Child = content }
                 };
-                // 关闭时释放内容，下次打开重新承载同一实例，面板状态得以保留。
-                window.Closed += (_, _) => { window.Content = null; window = null; };
+                var current = window;
+                current.Closing += (_, e) =>
+                {
+                    if (!_closingToolWindows)
+                    {
+                        e.Cancel = true;
+                        current.Hide();
+                    }
+                };
+                _toolWindows.Add(current);
+                if (current.Owner is { } owner) owner.Closed += (_, _) => CloseToolWindows();
             }
-            window.Show();
-            window.Activate();
-        };
-        _canvasWorkspace.Toolbar.Children.Insert(3 + _toolWindowCount++, button);
+            if (window.IsVisible) window.Activate();
+            else window.Show();
+        });
     }
 
-    /// <summary>获取或设置 Runtime Monitor 成员。</summary>
-    public WorkflowRuntimeMonitorControl RuntimeMonitor => _canvasWorkspace.RuntimeMonitor;
+    private bool _closingToolWindows;
 
-    /// <summary>获取或设置文档工作区。</summary>
+    private void CloseToolWindows()
+    {
+        _closingToolWindows = true;
+        foreach (var window in _toolWindows) window.Close();
+        _toolWindows.Clear();
+    }
+
+    /// <summary>文档工作区。</summary>
     public WorkflowDocumentWorkspace? Workspace
     {
         get => _workspace;
         set
         {
-            if (ReferenceEquals(_workspace, value))
-                return;
+            if (ReferenceEquals(_workspace, value)) return;
             if (_workspace is not null)
             {
                 _workspace.DocumentChanged -= OnWorkspaceChanged;
@@ -150,47 +169,42 @@ public sealed class WorkflowStudioControl : UserControl
         }
     }
 
-    /// <summary>存在未保存修改时由宿主确认是否放弃。</summary>
+    /// <summary>有未保存修改时由宿主确认是否放弃；未设置时拒绝放弃。</summary>
     public Func<bool>? ConfirmDiscardChanges { get; set; }
 
-    /// <summary>获取或设置运行时绑定。</summary>
+    /// <summary>运行时绑定。</summary>
     public WorkflowStudioRuntimeBinding? RuntimeBinding
     {
         get => _runtimeBinding;
         set
         {
-            if (ReferenceEquals(_runtimeBinding, value))
-                return;
+            if (ReferenceEquals(_runtimeBinding, value)) return;
             _runCommands?.Dispose();
             _runCommands = null;
+            if (_runtimeBinding is not null) _runtimeBinding.OperationFailed -= OnBindingOperationFailed;
             _runtimeBinding = value;
-            RuntimeMonitor.RuntimeBinding = value;
             if (_runtimeBinding is not null)
             {
+                _runtimeBinding.OperationFailed += OnBindingOperationFailed;
                 if (_navigator is not null)
                 {
                     _runtimeBinding.SetNavigator(_navigator);
-                    _runtimeBinding.RunTarget = _navigator.Depth > 0
-                        ? WorkflowStudioRunTarget.CurrentCanvas
-                        : WorkflowStudioRunTarget.RootWorkflow;
+                    _runtimeBinding.RunTarget = _navigator.Depth > 0 ? WorkflowStudioRunTarget.CurrentCanvas : WorkflowStudioRunTarget.RootWorkflow;
                 }
-                _runCommands = new WorkflowStudioRunCommands(_runtimeBinding,
-                    () => Navigator?.Depth > 0 ? "运行当前子流程" : "运行");
+                _runCommands = new WorkflowStudioRunCommands(_runtimeBinding, () => Navigator?.Depth > 0 ? "运行当前子流程" : "调试运行");
             }
-            _canvasWorkspace.RunCommands = _runCommands;
+            _canvas.RunCommands = _runCommands;
         }
     }
 
-    /// <summary>获取或设置子画布导航器。</summary>
+    /// <summary>子画布导航器；设置后自动切换会话和入口。</summary>
     public WorkflowDesignerNavigator? Navigator
     {
         get => _navigator;
         set
         {
-            if (ReferenceEquals(_navigator, value))
-                return;
-            if (_navigator is not null)
-                _navigator.CurrentChanged -= OnNavigatorChanged;
+            if (ReferenceEquals(_navigator, value)) return;
+            if (_navigator is not null) _navigator.CurrentChanged -= OnNavigatorChanged;
             _navigator = value;
             Diagnostics.Navigator = value;
             if (_navigator is not null)
@@ -199,203 +213,213 @@ public sealed class WorkflowStudioControl : UserControl
                 _runtimeBinding?.SetNavigator(_navigator);
                 ApplyNavigator();
             }
-            else
-                UpdateNavigation();
+            else UpdateNavigation();
         }
     }
 
+    /// <summary>设计会话。</summary>
     public WorkflowDesignerSession? Session
     {
-        get => (WorkflowDesignerSession?)GetValue(SessionProperty);
-        set => SetValue(SessionProperty, value);
+        get => _session;
+        set
+        {
+            if (ReferenceEquals(_session, value)) return;
+            _session = value;
+            _canvas.Session = value;
+            UpdateNavigation();
+        }
     }
 
+    /// <summary>流程入口，用于属性面板生成绑定候选。</summary>
     public string? EntryNodeId
     {
-        get => (string?)GetValue(EntryNodeIdProperty);
-        set => SetValue(EntryNodeIdProperty, value);
+        get => _startNodeId;
+        set
+        {
+            _startNodeId = value;
+            Diagnostics.EntryNodeId = value;
+            _properties.EntryNodeId = Designer.ActiveEntryNodeId ?? value;
+        }
     }
 
-    /// <summary>获取或设置 Interaction Error 成员。</summary>
+    /// <summary>工作台交互出错时发生。</summary>
     public event EventHandler<string>? InteractionError;
 
-    /// <summary>流程运行以故障结束时发生（只用于记录；故障详情已写入运行监视）。</summary>
+    /// <summary>流程运行以故障结束时发生（只用于记录；详情已写入运行监视）。</summary>
     public event EventHandler<string>? RunFaulted;
 
-    /// <summary>双击节点并关闭统一节点工作台后发生。</summary>
+    /// <summary>节点窗口关闭后发生。</summary>
     public event EventHandler<IWorkflowNodeModel>? NodeEditRequested;
 
-    /// <summary>获取节点详情插件组合目录；插件应在首次打开节点编辑器前完成注册。</summary>
+    /// <summary>节点窗口扩展目录；插件应在首次打开节点窗口前注册。</summary>
     public WorkflowWpfStudioExtensionCatalog NodeEditorExtensions { get; } = new();
 
-    /// <summary>从插件目录自动发现并注册 WPF Studio Module。</summary>
+    /// <summary>从插件目录发现并注册 WPF Studio 模块。</summary>
     /// <param name="pluginRoot">插件包根目录。</param>
-    /// <param name="loader">可复用的插件加载器；为空时创建新实例。</param>
-    /// <returns>实际注册的插件 Module 数量。</returns>
+    /// <param name="loader">可复用的插件加载器；为空时新建。</param>
+    /// <returns>实际注册的模块数量。</returns>
     public int LoadNodeEditorPlugins(string pluginRoot, WorkflowPluginLoader? loader = null)
     {
-        var effectiveLoader = loader ?? new WorkflowPluginLoader();
-        var count = NodeEditorExtensions.LoadSharedPlugins(pluginRoot, effectiveLoader);
-        var modules = effectiveLoader.LoadModules<IWorkflowWpfStudioExtension>(
-            pluginRoot,
-            WorkflowPluginModuleGroups.Wpf);
-        foreach (var module in modules)
-            NodeEditorExtensions.Register(module);
+        var effective = loader ?? new WorkflowPluginLoader();
+        var count = NodeEditorExtensions.LoadSharedPlugins(pluginRoot, effective);
+        var modules = effective.LoadModules<IWorkflowWpfStudioExtension>(pluginRoot, WorkflowPluginModuleGroups.Wpf);
+        foreach (var module in modules) NodeEditorExtensions.Register(module);
         return count + modules.Count;
     }
 
-    /// <summary>处理工作室 Session 依赖属性变化并同步各子控件。</summary>
-    /// <param name="dependencyObject">发生属性变化的工作室控件。</param>
-    /// <param name="e">依赖属性变化参数。</param>
-    private static void OnSessionChanged(DependencyObject dependencyObject, DependencyPropertyChangedEventArgs e)
+    /// <summary>重新读取运行按钮的可用性和提示（整线状态、权限变化后）。</summary>
+    public void RefreshRunCommands()
     {
-        var control = (WorkflowStudioControl)dependencyObject;
-        control._canvasWorkspace.Session = (WorkflowDesignerSession?)e.NewValue;
-        control.UpdateNavigation();
+        _runCommands?.Refresh();
+        _canvas.RefreshRunCommands();
     }
 
-    private static void OnEntryNodeIdChanged(DependencyObject dependencyObject, DependencyPropertyChangedEventArgs e)
+    /// <summary>打开节点窗口（专用页面、子画布、脚本等）；关闭后通知宿主。</summary>
+    public void OpenNodeEditor(IWorkflowNodeModel node)
     {
-        var control = (WorkflowStudioControl)dependencyObject;
-        control.Diagnostics.EntryNodeId = (string?)e.NewValue;
+        Guard.NotNull(node);
+        // 展开区里的节点用展开区的会话和入口打开。
+        var inExpanded = Designer.ActiveSession is { Owner: not null } active && active.Document.Nodes.Any(item => ReferenceEquals(item.Node, node));
+        var session = inExpanded ? Designer.ActiveSession : Session;
+        var entry = inExpanded ? Designer.ActiveEntryNodeId : EntryNodeId;
+        if (session is null || string.IsNullOrWhiteSpace(entry)) return;
+        try
+        {
+            var model = new WorkflowNodeEditorModel(session, entry!, node.Id, NodeEditorExtensions.GetPageProviders(),
+                _properties.ChoiceProvider, _properties.AdditionalProperties, services: _properties.Services);
+            new WorkflowNodeEditorWindow(model, NodeEditorExtensions.GetRenderers(), this).ShowDialog();
+            NodeEditRequested?.Invoke(this, node);
+        }
+        catch (InvalidOperationException exception)
+        {
+            InteractionError?.Invoke(this, $"无法打开节点编辑：{exception.Message}");
+        }
     }
 
-    /// <summary>执行 New Document 相关处理。</summary>
+    /// <summary>关闭工具窗口并释放画布工作区（宿主卸载工作台时调用）。</summary>
+    public void Release()
+    {
+        CloseToolWindows();
+        if (_navigator is not null) _navigator.CurrentChanged -= OnNavigatorChanged;
+        _runCommands?.Dispose();
+        _runCommands = null;
+        if (_workspace is not null)
+        {
+            _workspace.DocumentChanged -= OnWorkspaceChanged;
+            _workspace.DirtyStateChanged -= OnWorkspaceChanged;
+        }
+        _canvas.Release();
+    }
+
     private void NewDocument()
     {
-        if (Workspace is null || !CanDiscardCurrentDocument())
-            return;
+        if (Workspace is null || !CanDiscardCurrentDocument()) return;
         Navigator = Workspace.New();
     }
 
-    /// <summary>执行 Open Document 相关处理。</summary>
     private void OpenDocument()
     {
-        if (Workspace is null || !CanDiscardCurrentDocument())
-            return;
-        var dialog = new Microsoft.Win32.OpenFileDialog
-        {
-            Filter = "DP.WorkFlow JSON (*.json)|*.json|All files (*.*)|*.*",
-            CheckFileExists = true
-        };
-        if (dialog.ShowDialog() != true)
-            return;
+        if (Workspace is null || !CanDiscardCurrentDocument()) return;
+        var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "DP.WorkFlow JSON (*.json)|*.json|所有文件 (*.*)|*.*", CheckFileExists = true };
+        if (dialog.ShowDialog(Ui.WindowOf(this)) != true) return;
         try { Navigator = Workspace.Open(dialog.FileName); }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+        catch (Exception exception) when (exception is System.IO.IOException or UnauthorizedAccessException
                                           or InvalidOperationException or System.Text.Json.JsonException)
-        { InteractionError?.Invoke(this, exception.Message); }
+        {
+            InteractionError?.Invoke(this, exception.Message);
+        }
     }
 
-    /// <summary>执行 Save Document 相关处理。</summary>
-    private void SaveDocument()
+    private void SaveDocument(bool saveAs)
     {
-        if (Workspace is null)
-            return;
+        if (Workspace is null) return;
         try
         {
-            if (string.IsNullOrWhiteSpace(Workspace.CurrentFilePath))
+            if (saveAs || string.IsNullOrWhiteSpace(Workspace.CurrentFilePath))
             {
-                var dialog = new Microsoft.Win32.SaveFileDialog
-                {
-                    Filter = "DP.WorkFlow JSON (*.json)|*.json|All files (*.*)|*.*",
-                    DefaultExt = ".json",
-                    AddExtension = true
-                };
-                if (dialog.ShowDialog() != true)
-                    return;
+                var dialog = new Microsoft.Win32.SaveFileDialog { Filter = "DP.WorkFlow JSON (*.json)|*.json|所有文件 (*.*)|*.*", DefaultExt = "json", AddExtension = true };
+                if (dialog.ShowDialog(Ui.WindowOf(this)) != true) return;
                 Workspace.SaveAs(dialog.FileName);
             }
-            else
-                Workspace.Save();
+            else Workspace.Save();
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
-        { InteractionError?.Invoke(this, exception.Message); }
+        catch (Exception exception) when (exception is System.IO.IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            InteractionError?.Invoke(this, exception.Message);
+        }
     }
 
-    /// <summary>执行 Invoke 相关处理。</summary>
     private bool CanDiscardCurrentDocument() => Workspace?.IsDirty != true || ConfirmDiscardChanges?.Invoke() == true;
 
     private void OnWorkspaceChanged(object? sender, EventArgs e)
     {
-        if (Workspace?.Navigator is not null && !ReferenceEquals(Navigator, Workspace.Navigator))
-            Navigator = Workspace.Navigator;
+        if (Workspace?.Navigator is not null && !ReferenceEquals(Navigator, Workspace.Navigator)) Navigator = Workspace.Navigator;
         UpdateNavigation();
     }
 
     private async void OnPropertyActionRequested(object? sender, WorkflowPropertyActionRequest request)
     {
-        if (Session == null || string.IsNullOrWhiteSpace(EntryNodeId)) return;
+        // 属性面板可能正显示展开区里的节点：用面板自己的会话和入口。
+        var session = _properties.Session ?? Session;
+        var entry = _properties.EntryNodeId ?? EntryNodeId;
+        if (session is null || string.IsNullOrWhiteSpace(entry)) return;
         WorkflowNodeEditorModel? model = null;
         try
         {
-            model = new WorkflowNodeEditorModel(Session, EntryNodeId, request.NodeId, NodeEditorExtensions.GetPageProviders(),
-                Properties.ChoiceProvider, Properties.AdditionalProperties, request.EditorKey);
-            var dialog = new WorkflowNodeEditorWindow(model, NodeEditorExtensions.GetRenderers()) { Owner = Window.GetWindow(this) };
-            dialog.ShowDialog();
+            model = new WorkflowNodeEditorModel(session, entry!, request.NodeId, NodeEditorExtensions.GetPageProviders(),
+                _properties.ChoiceProvider, _properties.AdditionalProperties, request.EditorKey, _properties.Services);
+            new WorkflowNodeEditorWindow(model, NodeEditorExtensions.GetRenderers(), this).ShowDialog();
         }
-        catch (Exception ex) { InteractionError?.Invoke(this, $"无法打开属性编辑窗口：{ex.Message}"); }
-        finally { if (model != null) await model.DisposeAsync(); }
+        catch (Exception exception) when (exception is InvalidOperationException or ArgumentException or KeyNotFoundException)
+        {
+            InteractionError?.Invoke(this, $"无法打开属性编辑窗口：{exception.Message}");
+        }
+        finally
+        {
+            if (model is not null) await model.DisposeAsync();
+        }
     }
 
-    /// <summary>处理“Designer Node Edit Requested”事件。</summary>
-    /// <param name="sender">事件发送者。</param>
-    /// <param name="node">目标画布节点。</param>
-    private void OnDesignerNodeEditRequested(object? sender, IWorkflowNodeModel node)
+    private void OnBindingOperationFailed(object? sender, string message)
     {
-        if (Session is null || string.IsNullOrWhiteSpace(EntryNodeId)) return;
-        try
-        {
-            var model = new WorkflowNodeEditorModel(
-                Session, EntryNodeId, node.Id, NodeEditorExtensions.GetPageProviders(),
-                Properties.ChoiceProvider, Properties.AdditionalProperties);
-            var dialog = new WorkflowNodeEditorWindow(model, NodeEditorExtensions.GetRenderers())
-            {
-                Owner = Window.GetWindow(this)
-            };
-            _ = dialog.ShowDialog();
-            NodeEditRequested?.Invoke(this, node);
-        }
-        catch (InvalidOperationException exception)
-        {
-            InteractionError?.Invoke(this, $"无法打开节点工作台：{exception.Message}");
-        }
+        if (Dispatcher.CheckAccess()) InteractionError?.Invoke(this, message);
+        else Dispatcher.BeginInvoke(new Action(() => InteractionError?.Invoke(this, message)));
     }
 
-    /// <summary>应用Navigator。</summary>
     private void OnNavigatorChanged(object? sender, EventArgs e) => ApplyNavigator();
 
-    /// <summary>应用Navigator。</summary>
     private void ApplyNavigator()
     {
-        if (Navigator is null)
-            return;
+        if (Navigator is null) return;
         Session = Navigator.CurrentSession;
         EntryNodeId = Navigator.CurrentEntryNodeId;
-        if (_runtimeBinding is not null
-            && _runtimeBinding.State is not (E_WorkflowExecutionState.Running or E_WorkflowExecutionState.Paused))
-        {
-            _runtimeBinding.RunTarget = Navigator.Depth > 0
-                ? WorkflowStudioRunTarget.CurrentCanvas
-                : WorkflowStudioRunTarget.RootWorkflow;
-        }
+        if (_runtimeBinding is not null && _runtimeBinding.State is not (E_WorkflowExecutionState.Running or E_WorkflowExecutionState.Paused))
+            _runtimeBinding.RunTarget = Navigator.Depth > 0 ? WorkflowStudioRunTarget.CurrentCanvas : WorkflowStudioRunTarget.RootWorkflow;
         UpdateNavigation();
     }
 
-    /// <summary>更新路径文字和运行按钮（导航到子画布时运行当前子流程）。</summary>
     private void UpdateNavigation()
     {
-        var path = Navigator is null
-            ? "Root"
-            : string.Join("  /  ", Navigator.Breadcrumbs.Select(item => item.Title));
-        _canvasWorkspace.BreadcrumbText = Workspace?.IsDirty == true ? path + " *" : path;
+        _canvas.BreadcrumbText = Navigator is null ? null : string.Join("  /  ", Navigator.Breadcrumbs.Select(item => item.Title));
+        _canvas.DocumentState = Workspace?.IsDirty == true ? "已修改" : null;
+        _save.IsEnabled = Workspace is not null;
         _runCommands?.Refresh();
     }
 
-    /// <summary>创建并冻结指定 RGB 颜色的 WPF 画刷。</summary>
-    private static SolidColorBrush Brush(byte red, byte green, byte blue)
+    private sealed class RelayCommand : ICommand
     {
-        var brush = new SolidColorBrush(Color.FromRgb(red, green, blue));
-        brush.Freeze();
-        return brush;
+        private readonly Action _execute;
+
+        public RelayCommand(Action execute) => _execute = execute;
+
+        public event EventHandler? CanExecuteChanged
+        {
+            add { }
+            remove { }
+        }
+
+        public bool CanExecute(object? parameter) => true;
+
+        public void Execute(object? parameter) => _execute();
     }
 }

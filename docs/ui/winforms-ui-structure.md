@@ -76,11 +76,7 @@ WorkflowStudioControl
 │
 └─ toolboxAndEditor 左右 ModernSplitter（固定左侧宽度）
    ├─ 左侧：WorkflowToolboxControl
-   └─ 右侧：canvasAndDiagnostics 上下 ModernSplitter（固定底部高度）
-      ├─ 上方：WorkflowDesignerControl
-      └─ 下方：ModernTabControl
-         ├─ 诊断：WorkflowDiagnosticsControl
-         └─ 运行监视：WorkflowRuntimeMonitorControl
+   └─ 右侧：WorkflowDesignerControl（诊断直接画在画布上，没有底部页签）
 ```
 
 示意图：
@@ -93,8 +89,6 @@ WorkflowStudioControl
 │ 工具箱       │              工作流画布                     │
 │              │                                             │
 │ 分类树       │                                             │
-│              ├─────────────────────────────────────────────┤
-│              │ 诊断 | 运行监视                             │
 │              │                                             │
 └──────────────┴─────────────────────────────────────────────┘
 ```
@@ -211,86 +205,13 @@ Designer 文件负责：
 
 ---
 
-## 5. 诊断区域
+## 5. 诊断
 
-文件：
+文件：`src/Workflow/Studio/DP.WorkFlow.UI.WinForms/Diagnostics/WorkflowCanvasDiagnostics.cs`（不是控件）。
 
-```text
-src/Workflow/Studio/DP.WorkFlow.UI.WinForms/Diagnostics/
-├─ WorkflowDiagnosticsControl.cs
-├─ WorkflowDiagnosticsControl.Designer.cs
-└─ WorkflowDiagnosticsControl.resx
-```
-
-结构：
-
-```text
-WorkflowDiagnosticsControl
-└─ ListView
-   ├─ 级别
-   ├─ 代码
-   ├─ 节点
-   └─ 消息
-```
-
-职责：
-
-- 显示编译和设计期诊断。
-- 区分错误和警告颜色。
-- 双击诊断定位节点。
-- 通过 `WorkflowDiagnosticsModel` 读取 UI 无关诊断结果。
-
----
-
-## 6. 运行监视区域
-
-文件：
-
-```text
-src/Workflow/Studio/DP.WorkFlow.UI.WinForms/Runtime/
-├─ WorkflowRuntimeMonitorControl.cs
-├─ WorkflowRuntimeMonitorControl.Designer.cs
-└─ WorkflowRuntimeMonitorControl.resx
-```
-
-当前结构：
-
-```text
-WorkflowRuntimeMonitorControl
-└─ TabControl
-   ├─ Tokens
-   ├─ Parallel
-   ├─ Children
-   ├─ Trace
-   │  ├─ 筛选框
-   │  ├─ 暂停滚动
-   │  └─ Trace ListView
-   ├─ 输出
-   └─ Timing
-```
-
-每张表格右键菜单提供“导出 CSV”（轨迹表按完整轨迹字段导出，Ctrl+Shift+E 同样导出轨迹）。
-领域工具（如“插件与算法”）通过 `AddToolWindow` 挂到“文件”菜单，点击后在弹出窗口中打开。
-
-Designer 文件负责：
-
-- 页签。
-- ListView。
-- 固定列。
-- Trace 工具栏。
-- 筛选框和按钮布局。
-
-普通 `.cs` 负责：
-
-- 绑定 `WorkflowStudioRuntimeBinding`。
-- 接收运行快照。
-- 刷新 Token。
-- 刷新 ParallelScope。
-- 刷新子流程。
-- 刷新 Trace。
-- 刷新输出。
-- 刷新耗时趋势。
-- CSV 导出。
+- 通过 `WorkflowDiagnosticsModel` 读取 UI 无关诊断结果，编辑时持续检查。
+- 结果交给 `WorkflowDesignerControl.Diagnostics` 画在画布上：有错误的节点标红、左上角红色“!”角标，悬停看原因；不属于本画布节点的问题在画布左上角胶囊里。
+- 运行前由画布工作区刷新并按 `CanRun` 拦截。设计页没有底部诊断列表，也没有运行监视；运行明细看运行日志页。
 
 ---
 
@@ -313,7 +234,7 @@ WorkflowNodeEditorDialog
 │  ├─ 左侧：ModernTabControl 分页（只有一页时直接显示）
 │  │  ├─ 参数：WorkflowPropertyPanel（标题、节点标识在“基本信息”分类中）
 │  │  ├─ 渲染器附加列表页：如视觉节点的“ROI列表”
-│  │  └─ 运行结果：所有节点都有的只读结果页（最近一次运行状态与输出）
+│  │  └─ 输出：所有节点都有（多输出节点的输出端口开关、最近一次运行状态与输出）
 │  └─ 右侧：主体页面（子流程 / 脚本 / 图像画布等），按页面 Order 纵向排列，不放入分页
 └─ 底部命令栏
    ├─ 应用
@@ -323,7 +244,7 @@ WorkflowNodeEditorDialog
 
 ```text
 ┌──────────────────────────┬─────────────────────────┐
-│ [参数] [ROI列表] [运行结果] │ 图像与测量范围            │
+│ [参数] [ROI列表] [输出] │ 图像与测量范围            │
 ├──────────────────────────┤                         │
 │ 当前分页内容               │  工具栏 + 图像画布         │
 │                          │                         │
@@ -335,14 +256,14 @@ WorkflowNodeEditorDialog
 左侧默认选中“参数”。“ROI列表”由实现 `IWorkflowWinFormsNodeEditorSidePanelRenderer`
 （WPF 为 `IWorkflowWpfNodeEditorSidePanelRenderer`）的渲染器提供，只在节点有可编辑测量范围时出现；
 列表与右侧画布共用同一个 `RoiEditor`（`VisionRoiListModel`），两边的选择、删除和用途修改实时同步。
-“运行结果”页由 UI.Shared 的 `WorkflowNodeResultPageProvider` 为每个节点提供，数据来自原始设计会话的运行快照；
+“输出”页由 UI.Shared 的 `WorkflowNodeResultPageProvider` 为每个节点提供，数据来自原始设计会话的运行快照；
 输出值通过 `WorkflowStudioRuntimeBinding` 设置的 `NodeOutputProvider` 读取，并按快照 RunId 过滤。
 
 所有 Vision 节点的“图像与测量范围”画布共用同一个工具栏（WinForms/WPF 各一份渲染，显隐规则在 `VisionFrameEditorPageModel`）：
 
 | 组 | 内容 | 显示条件 |
 |---|---|---|
-| 运行 | 用编辑中的参数执行本节点一次：输入帧取手动图像或上游最近一次运行的图像，其他绑定取最近一次运行的输出；结果只在本窗口“结果图像”中显示，不写入流程，下一次流程运行后让位给运行结果 | 宿主为扩展设置了 `NodeRunner`（`WorkflowNodeTrialRunner`），且为分析类节点；采集节点不在编辑器里触发设备 |
+| 运行 | 用编辑中的参数执行本节点一次：输入帧取手动图像或上游最近一次运行的图像，其他绑定取最近一次运行的输出；结果只在本窗口“结果图像”中显示，不写入流程，下一次流程运行后让位给流程运行的结果 | 宿主为扩展设置了 `NodeRunner`（`WorkflowNodeTrialRunner`），且为分析类节点；采集节点不在编辑器里触发设备 |
 | 加载 | 上游图像 / 打开图像文件… / 打开文件夹…（按文件名排序，上一张/下一张循环切换） | 宿主设置了 `FileReader` |
 | 图展示 | 输入图像、结果图像、模板图像，模板节点另有测试图像、制作样图、试匹配 | 总是 |
 | ROI | 区域类型、包含/排除、笔刷半径 | 节点能编辑面积或矩形范围，或正在制作模板区域 |
@@ -367,7 +288,7 @@ Designer 文件当前能调整：
 - 脚本页面工具栏。
 - 脚本诊断列表。
 - 通用图像页面。
-- 运行结果页。
+- 输出页。
 - 自定义 Renderer 页面。
 
 这一部分是下一步最值得继续拆分的区域。
@@ -473,10 +394,13 @@ src/Workflow/Studio/DP.WorkFlow.UI.WinForms/Editors/WorkflowSubflowInterfaceCont
 src/Workflow/Studio/DP.WorkFlow.UI.Shared/Editors/WorkflowSubflowInterfacePageModel.cs
 ```
 
-子流程块、循环块的节点窗口左侧分页为“参数 | 输入输出 | 运行结果”。“输入输出”页包含两张表：
+子流程块、循环块的节点窗口左侧分页为“参数 | 输入输出 | 输出”。“输入输出”页分输入、输出两组。左栏较窄，放不下多列表格，所以每一项是可展开收起的一行，项与项之间一条分隔线，整页竖向滚动：
 
-- 输入：名称、来源（选择父画布中的节点输出，或使用手动值）、类型（绑定时跟随来源、只读；手动值时选择整数/小数/布尔/文本）、值、删除。
-- 输出：名称、来源（选择子画布中的节点输出）、类型（跟随来源）、删除。
+- 收起时只有标题行：▸ 名称 + 灰色摘要（输入：“来源 · 类型”或“整数 = 0”；输出：“来源 · 类型”或“未选择来源”），右边“删除”。点标题行展开 / 收起。新加的一项自动展开。
+- 输入展开后：名称（输入框）；来源（点开：选择父画布中的节点输出，或使用手动值）；类型（绑定时显示“跟随来源”、不能改；手动值时点开选整数/小数/布尔/文本）；值（只有手动值才有）。
+- 输出展开后：名称；来源（选择子画布中的节点输出）；类型（跟随来源）。
+
+名称、值在回车或离开输入框时提交。修改后不重建控件：按位置复用已有的行、只更新变了的文字，增删项只加减末尾的行（双缓冲），所以不闪，也不打断正在编辑的输入框。
 
 修改写入节点窗口的编辑副本，随“应用/确定”一并提交，取消则丢弃。子画布页下方的诊断随之刷新。
 
@@ -489,7 +413,7 @@ src/Workflow/Studio/DP.WorkFlow.UI.Shared/Editors/WorkflowSubflowInterfacePageMo
 - 只有直接放在运行画布上的子流程、循环块可以单独运行；嵌套在其他子画布中的从外层运行。
 - 点工作台的“运行”照旧从头完整运行一遍。
 
-子画布同样跟随该复合节点的子运行实时显示：正在执行的节点、各节点执行序号和耗时；循环块每圈刷新。从子画布打开的内部节点窗口，其“运行结果”页同样实时读取该子运行的状态和输出。复合节点自身的“运行结果”页在状态行显示当前圈、正在执行的内部节点和本圈耗时。运行监控的“子流程”页在状态列显示圈序号和当前节点，“轨迹”页合并子运行的节点记录，节点列带所属复合节点和圈序号。
+子画布同样跟随该复合节点的子运行实时显示：正在执行的节点、各节点执行序号和耗时；循环块每圈刷新。从子画布打开的内部节点窗口，其“输出”页同样实时读取该子运行的状态和输出。复合节点自身的“输出”页在状态行显示当前圈、正在执行的内部节点和本圈耗时。运行监控的“子流程”页在状态列显示圈序号和当前节点，“轨迹”页合并子运行的节点记录，节点列带所属复合节点和圈序号。
 
 ## 11. C# using 管理窗口
 

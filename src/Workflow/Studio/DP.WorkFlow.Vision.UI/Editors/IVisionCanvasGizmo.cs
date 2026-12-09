@@ -35,4 +35,44 @@ public interface IVisionCanvasGizmo
     bool Drag(PointD point);
     /// <summary>结束拖动。</summary><returns>本次拖动是否修改了参数。</returns>
     bool EndDrag();
+    /// <summary>“卡尺”下拉可选的布局；空表示不显示下拉。</summary>
+    IReadOnlyList<VisionCaliperLayoutChoice> Layouts { get; }
+    /// <summary>当前布局。</summary>
+    VisionCaliperLayoutChoice? Layout { get; }
+    /// <summary>能否在下拉中切换布局。</summary>
+    bool CanSwitchLayout { get; }
+    /// <summary>切换布局并保持在图上的位置。</summary>
+    /// <param name="layout">目标布局。</param><returns>参数发生变化时返回真。</returns>
+    bool SetLayout(EVisionCaliperLayout layout);
+}
+
+/// <summary>
+/// 节点 → 图上编辑器的注册表。通用图像页只向这里要编辑器，不认识具体节点；
+/// 新节点需要专用图上编辑器时注册一个工厂即可（宿主启动时调用 <see cref="Register"/>）。
+/// </summary>
+public static class VisionCanvasGizmos
+{
+    private static readonly object s_gate = new();
+    private static Func<IWorkflowNodeModel, IVisionCanvasGizmo?>[] s_factories =
+    [
+        node => node is MeasureVisionCaliperNodeModel caliper ? new VisionCaliperGizmo(caliper) : null,
+        node => node is FindVisionShapeNodeModel find ? new VisionFindShapeGizmo(find) : null,
+    ];
+
+    /// <summary>注册工厂；后注册的优先。工厂对不认识的节点返回空。</summary>
+    /// <param name="factory">为节点创建编辑器的工厂。</param>
+    public static void Register(Func<IWorkflowNodeModel, IVisionCanvasGizmo?> factory)
+    {
+        if (factory is null) throw new ArgumentNullException(nameof(factory));
+        lock (s_gate) s_factories = [factory, .. s_factories];
+    }
+
+    /// <summary>为节点创建图上编辑器；没有注册的节点返回空。</summary>
+    /// <param name="node">节点（编辑副本）。</param>
+    public static IVisionCanvasGizmo? Create(IWorkflowNodeModel node)
+    {
+        foreach (var factory in Volatile.Read(ref s_factories))
+            if (factory(node) is { } gizmo) return gizmo;
+        return null;
+    }
 }

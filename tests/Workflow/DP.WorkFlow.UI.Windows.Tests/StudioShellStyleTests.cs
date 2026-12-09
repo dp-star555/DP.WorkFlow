@@ -14,11 +14,16 @@ public sealed class StudioShellStyleTests
             using var studio = new DP.WorkFlow.UI.WinForms.WorkflowStudioControl();
             var controls = Descendants(studio).ToArray();
 
-            Assert.Equal(2, controls.OfType<ModernSplitter>().Count());
+            // 所有分栏都用主题分隔条（数量随布局演进，不在这里固定）。
+            Assert.NotEmpty(controls.OfType<ModernSplitter>());
+            Assert.All(controls.OfType<SplitContainer>(), split => Assert.IsType<ModernSplitter>(split));
             Assert.DoesNotContain(controls, control => control is TabControl or TreeView && control.GetType().Namespace != typeof(ModernTheme).Namespace
                 && control.Parent?.GetType().Namespace != typeof(ModernTheme).Namespace);
-            Assert.All(controls.OfType<ModernListView>(), list => Assert.Same(ModernTheme.Dark, list.Theme));
-            Assert.Same(ModernTheme.Dark, Assert.Single(controls.OfType<ModernTreeView>()).Theme);
+            // 列表和树跟随工作台当前主题（调色板可切换，不固定为深色）；卡片里的控件以卡片色为底。
+            var modern = DP.WorkFlow.UI.WinForms.WorkflowWinFormsTheme.Modern;
+            void Themed(ModernTheme theme) => Assert.Contains(theme, new[] { modern, modern with { Background = modern.Container } });
+            Assert.All(controls.OfType<ModernListView>(), list => Themed(list.Theme));
+            Themed(Assert.Single(controls.OfType<ModernTreeView>()).Theme);
         });
     }
 
@@ -31,13 +36,19 @@ public sealed class StudioShellStyleTests
             var toolbar = Descendants(studio).OfType<ModernToolStrip>().Single();
             var buttons = toolbar.Items.OfType<ToolStripButton>().ToDictionary(item => item.Name ?? string.Empty);
 
-            foreach (var name in new[] { "_undoButton", "_redoButton", "_runButton", "_pauseButton", "_resumeButton", "_stopButton" })
+            foreach (var name in new[] { "_saveButton", "_undoButton", "_redoButton" })
             {
                 Assert.Equal(ToolStripItemDisplayStyle.Image, buttons[name].DisplayStyle);
                 Assert.NotNull(buttons[name].Image);
                 Assert.False(string.IsNullOrWhiteSpace(buttons[name].ToolTipText));
             }
             Assert.DoesNotContain("_upButton", buttons.Keys);
+            // 右边的命令按钮带文字（设计稿：适合画布、自动布局、对齐、校验、调试运行）。
+            var commands = Descendants(studio).OfType<ModernButton>()
+                .Where(button => !string.IsNullOrEmpty(button.Name)).ToDictionary(button => button.Name);
+            foreach (var name in new[] { "fitButton", "autoLayoutButton", "alignButton", "validateButton", "_runButton" })
+                Assert.False(string.IsNullOrWhiteSpace(commands[name].Text));
+            Assert.Equal(ModernButtonType.Primary, commands["_runButton"].ButtonType);
             Assert.All(toolbar.Items.OfType<ToolStripDropDownButton>().SelectMany(menu => menu.DropDownItems.Cast<ToolStripItem>()),
                 item => Assert.NotNull(item.Image));
         });

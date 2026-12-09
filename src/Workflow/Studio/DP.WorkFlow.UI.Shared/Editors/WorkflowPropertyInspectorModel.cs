@@ -56,6 +56,7 @@ public sealed class WorkflowPropertyEntry
 {
     private readonly object _owner;
     private readonly PropertyInfo _property;
+    internal PropertyInfo Property => _property;
     private Func<object?>? _read;
     private Action<object?>? _write;
     private Func<Task>? _action;
@@ -174,6 +175,15 @@ public sealed class WorkflowPropertyEntry
     /// <summary>获取适合属性面板显示的名称。</summary>
     public string DisplayName { get; private set; }
 
+    /// <summary>是否为高级参数（见 <see cref="WorkflowPropertyAttribute.Advanced"/>）；参数页默认隐藏。</summary>
+    public bool IsAdvanced { get; internal set; }
+
+    /// <summary>分组排序值，越小越靠前（见 <see cref="WorkflowPropertyInspectorModel.CategoryRank"/>）；领域追加的属性默认排在节点自身参数之后、判定与输出之前。</summary>
+    public int CategoryOrder { get; internal set; } = 500;
+
+    /// <summary>组内排序值（声明顺序）。</summary>
+    public int Order { get; internal set; }
+
     /// <summary>获取属性面板分组名称。</summary>
     public string Category { get; private set; }
 
@@ -286,6 +296,40 @@ public sealed class WorkflowPropertyEntry
     public IReadOnlyList<WorkflowPropertyChoice> Choices { get; }
 
     public bool IsReadOnly => EditorKind is WorkflowPropertyEditorKind.ReadOnly or WorkflowPropertyEditorKind.Action;
+
+    private bool _hasDefault;
+    private object? _defaultStored;
+
+    internal void WithDefault(object? stored) { _hasDefault = true; _defaultStored = stored; }
+
+    /// <summary>有新建节点时的取值可比较（数值、开关、枚举、候选和文本参数）。</summary>
+    public bool HasDefault => _hasDefault;
+
+    /// <summary>新建节点时的取值（面板显示单位）；没有时为空。</summary>
+    public object? DefaultValue => _hasDefault ? AngleValue(_defaultStored, false) : null;
+
+    /// <summary>当前值与新建节点时不同。</summary>
+    public bool IsModified => _hasDefault && !Equals(ReadStoredValue(), _defaultStored);
+
+    /// <summary>默认值的显示文字（候选显示其标签）。</summary>
+    public string DefaultText
+    {
+        get
+        {
+            if (!_hasDefault) return "";
+            var value = DefaultValue;
+            if (Choices.FirstOrDefault(c => Equals(c.Value, value)) is { } choice) return choice.Label;
+            return value switch
+            {
+                null => "（空）",
+                bool b => b ? "是" : "否",
+                double d => d.ToString("0.######", CultureInfo.CurrentCulture),
+                float f => f.ToString("0.######", CultureInfo.CurrentCulture),
+                string text when text.Length == 0 => "（空）",
+                _ => Convert.ToString(value, CultureInfo.CurrentCulture) ?? ""
+            };
+        }
+    }
 
     /// <summary>获取面板显示单位下的当前值；WorkflowInput通过GetInputLiteral投影固定值。</summary>
     public object? Value => EditorKind == WorkflowPropertyEditorKind.WorkflowInput ? ReadStoredValue() : AngleValue(ReadStoredValue(), false);
@@ -447,12 +491,20 @@ public sealed class WorkflowPropertyInspectorModel : IDisposable
         _choiceProvider = choiceProvider;
         _additionalProperties = additionalProperties;
         _session.Changed += OnSessionChanged;
-        _session.PublicDataCatalog.Changed += OnPublicDataChanged;
         Refresh();
     }
 
     /// <summary>获取或设置当前工作流的开始节点标识。</summary>
     public string EntryNodeId { get; set; }
+
+    private IServiceProvider? _services;
+
+    /// <summary>宿主交给流程的服务表；节点通过 <see cref="IWorkflowPropertyChoices"/> 用它提供下拉候选。设置后刷新属性。</summary>
+    public IServiceProvider? Services
+    {
+        get => _services;
+        set { if (ReferenceEquals(_services, value)) return; _services = value; Refresh(); }
+    }
 
     /// <summary>获取当前检查器选中的节点。</summary>
     public IWorkflowNodeModel? SelectedNode { get; private set; }
@@ -522,17 +574,22 @@ public sealed class WorkflowPropertyInspectorModel : IDisposable
             return Array.Empty<WorkflowBindingCandidate>();
         var analysis = new WorkflowBindingAnalyzer(_session.Catalog).Analyze(_session.Document);
         var nodeCandidates = analysis.GetCandidates(SelectedNode.Id, entry.WorkflowInputType);
-        var globalCandidates = _session.PublicDataCatalog.Items
-            .SelectMany(item => WorkflowBindingAnalyzer.EnumerateBindableMembers(item.ValueType)
-                .Where(member => WorkflowBindingAnalyzer.IsTypeCompatible(member.Type, entry.WorkflowInputType))
-                .Select(member => new WorkflowBindingCandidate(
-                    item.Key,
-                    member.Path,
-                    member.Type,
-                    $"{item.Category}/{item.DisplayName}/{member.Path}",
-                    WorkflowBindingCandidateSourceKind.PublicData,
-                    item.DisplayName,
-                    item.Category)))
+        // 公共数据来源只取流程清单中的登记项（R2-d）：bool 信号、数值、队列快照。
+        var globalCandidates = _session.PublicData
+            .SelectMany(item =>
+            {
+                var displayName = string.IsNullOrWhiteSpace(item.DisplayName) ? item.Key : item.DisplayName!;
+                return WorkflowBindingAnalyzer.EnumerateBindableMembers(item.GetClrType())
+                    .Where(member => WorkflowBindingAnalyzer.IsTypeCompatible(member.Type, entry.WorkflowInputType))
+                    .Select(member => new WorkflowBindingCandidate(
+                        item.Key,
+                        member.Path,
+                        member.Type,
+                        $"公共数据/{displayName}/{member.Path}",
+                        WorkflowBindingCandidateSourceKind.PublicData,
+                        displayName,
+                        "公共数据"));
+            })
             .ToArray();
         return nodeCandidates.Concat(globalCandidates)
             .DistinctBy(candidate => candidate.ToBindingKey())
@@ -543,11 +600,7 @@ public sealed class WorkflowPropertyInspectorModel : IDisposable
     public void Dispose()
     {
         _session.Changed -= OnSessionChanged;
-        _session.PublicDataCatalog.Changed -= OnPublicDataChanged;
     }
-
-    /// <summary>处理公共数据声明变化并通知属性面板刷新。</summary>
-    private void OnPublicDataChanged(object? sender, EventArgs e) => Changed?.Invoke(this, EventArgs.Empty);
 
     /// <summary>处理设计会话变更，并同步刷新派生模型。</summary>
     private void OnSessionChanged(object? sender, WorkflowDesignerChangedEventArgs e)
@@ -560,9 +613,9 @@ public sealed class WorkflowPropertyInspectorModel : IDisposable
     private void Refresh()
     {
         SelectedNode = _session.SelectedNodeId is { } selectedId
-            ? _session.Canvas.Nodes.FirstOrDefault(item => item.Node.Id == selectedId)?.Node
+            ? _session.Document.Nodes.FirstOrDefault(item => item.Node.Id == selectedId)?.Node
             : null;
-        _entries = SelectedNode is null ? Array.Empty<WorkflowPropertyEntry>() : BuildEntries(SelectedNode, _choiceProvider, _session.Canvas.Nodes.Select(item => item.Node).ToArray())
+        _entries = SelectedNode is null ? Array.Empty<WorkflowPropertyEntry>() : BuildEntries(SelectedNode, _choiceProvider, new WorkflowPropertyChoiceContext(_session.Document.Nodes.Select(item => item.Node).ToArray(), _services), _session.PublicData)
             .Concat(_additionalProperties?.Invoke(SelectedNode) ?? Array.Empty<WorkflowPropertyEntry>()).ToArray();
         Changed?.Invoke(this, EventArgs.Empty);
     }
@@ -574,15 +627,16 @@ public sealed class WorkflowPropertyInspectorModel : IDisposable
     public static IReadOnlyList<WorkflowPropertyEntry> CreateEntries(IWorkflowNodeModel node, WorkflowPropertyChoiceProvider? choiceProvider = null)
     {
         Guard.NotNull(node);
-        return BuildEntries(node, choiceProvider, Array.Empty<IWorkflowNodeModel>());
+        return BuildEntries(node, choiceProvider, new WorkflowPropertyChoiceContext(Array.Empty<IWorkflowNodeModel>(), null));
     }
 
     /// <summary>通过反射为节点构建可编辑属性条目。</summary>
     /// <param name="node">目标画布节点或节点模型。</param>
     /// <param name="choiceProvider">可选候选提供者。</param>
-    /// <param name="documentNodes">同文档节点，供节点自己提供的文档候选使用。</param>
+    /// <param name="choiceContext">同文档节点和服务表，供节点自己提供候选。</param>
+    /// <param name="publicData">根流程的公共数据清单，供公共数据键的候选使用。</param>
     private static IReadOnlyList<WorkflowPropertyEntry> BuildEntries(IWorkflowNodeModel node, WorkflowPropertyChoiceProvider? choiceProvider,
-        IReadOnlyList<IWorkflowNodeModel> documentNodes)
+        WorkflowPropertyChoiceContext choiceContext, IReadOnlyList<WorkflowPublicDataDeclaration>? publicData = null)
     {
         var entries = new List<WorkflowPropertyEntry>();
         foreach (var property in node.GetType().GetProperties(BindingFlags.Instance | BindingFlags.Public)
@@ -594,9 +648,11 @@ public sealed class WorkflowPropertyInspectorModel : IDisposable
                 continue;
             var propertyType = property.PropertyType;
             var propertyEditor = property.GetCustomAttribute<WorkflowPropertyEditorAttribute>();
-            var candidates = propertyEditor?.EditorKey == WorkflowPropertyEditorKeys.DocumentChoice
-                ? ResolveDocumentChoices(node, property.Name, documentNodes)
-                : ResolveChoices(propertyEditor, property.Name, choiceProvider);
+            var candidates = propertyEditor?.EditorKey == WorkflowPropertyEditorKeys.NodeChoice
+                ? ResolveNodeChoices(node, property.Name, choiceContext)
+                : PublicDataKind(propertyEditor) is { } publicDataKind
+                    ? ResolvePublicDataChoices(publicDataKind, property.GetValue(node) as string, publicData)
+                    : ResolveChoices(propertyEditor, property.Name, choiceProvider);
             Type? inputType = null;
             WorkflowPropertyEditorKind kind;
             if (propertyEditor?.IsAction == true)
@@ -661,18 +717,75 @@ public sealed class WorkflowPropertyInspectorModel : IDisposable
                 propertyEditor,
                 candidates);
             if (workflowMetadata?.DisplayRadiansAsDegrees == true) entry.WithRadiansAsDegrees();
+            if (kind is WorkflowPropertyEditorKind.Number or WorkflowPropertyEditorKind.Boolean or WorkflowPropertyEditorKind.Enum
+                    or WorkflowPropertyEditorKind.Choice or WorkflowPropertyEditorKind.Text
+                && property.Name != nameof(IWorkflowNodeModel.Title) && Prototype(node.GetType()) is { } prototype)
+            {
+                try { entry.WithDefault(property.GetValue(prototype)); }
+                catch (Exception error) when (error is TargetInvocationException or InvalidOperationException or NotSupportedException) { }
+            }
+            entry.IsAdvanced = workflowMetadata?.Advanced == true;
             entries.Add(entry);
         }
-        return entries.OrderBy(entry => entry.Category, StringComparer.Ordinal)
-            .ThenBy(entry => entry.DisplayName, StringComparer.Ordinal)
-            .ToArray();
+        return Arrange(entries);
+    }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, object?> Prototypes = new();
+
+    // 新建节点的样本（与设计器添加节点一致，含推荐默认值）：有无参构造的节点类型才有默认值；构造失败时不比较。
+    private static object? Prototype(Type type) => Prototypes.GetOrAdd(type, t =>
+    {
+        if (t.IsAbstract || t.GetConstructor(Type.EmptyTypes) is null) return null;
+        try
+        {
+            var prototype = Activator.CreateInstance(t);
+            (prototype as IWorkflowNewNodeDefaults)?.ApplyNewNodeDefaults();
+            return prototype;
+        }
+        catch (Exception error) when (error is TargetInvocationException or MemberAccessException or InvalidOperationException or NotSupportedException) { return null; }
+    });
+
+    // 通用分组顺序：输入、范围、坐标系在前；筛选、判定、验证、结果、输出、保存、格式在后；其余按声明顺序（基类在前）。
+    private static readonly string[] LeadingCategories = { "输入", "范围", "坐标系" };
+    private static readonly string[] TrailingCategories = { "筛选", "判定", "验证", "结果", "输出", "保存", "格式" };
+
+    /// <summary>
+    /// 排列属性：分组按通用顺序，组内按声明顺序（基类在前、同一类型按源码顺序），不按名称排序，
+    /// 使“最小值/最大值”“起点/终点”等成对参数保持作者写的顺序。结果写入 <see cref="WorkflowPropertyEntry.CategoryOrder"/> 与 <see cref="WorkflowPropertyEntry.Order"/>。
+    /// </summary>
+    private static WorkflowPropertyEntry[] Arrange(IReadOnlyList<WorkflowPropertyEntry> entries)
+    {
+        static int Depth(Type? type) { int depth = 0; for (; type is not null; type = type.BaseType) depth++; return depth; }
+        var declared = entries.Select((entry, index) => (Entry: entry, Depth: Depth(entry.Property.DeclaringType),
+                Token: entry.Property.MetadataToken, Index: index))
+            .OrderBy(e => e.Depth).ThenBy(e => e.Token).ThenBy(e => e.Index).Select(e => e.Entry).ToArray();
+        var first = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var entry in declared) if (!first.ContainsKey(entry.Category)) first[entry.Category] = first.Count;
+        var arranged = declared.OrderBy(entry => CategoryRank(entry.Category, first[entry.Category])).ToArray();
+        for (int i = 0; i < arranged.Length; i++)
+        {
+            arranged[i].CategoryOrder = CategoryRank(arranged[i].Category, first[arranged[i].Category]);
+            arranged[i].Order = i;
+        }
+        return arranged;
+    }
+
+    /// <summary>分组的通用排序值：前置组 0–9，其余 100 起按首次出现，后置组 900 起。</summary>
+    /// <param name="category">分组名。</param><param name="firstAppearance">按声明顺序首次出现的序号。</param>
+    public static int CategoryRank(string category, int firstAppearance)
+    {
+        int leading = Array.IndexOf(LeadingCategories, category);
+        if (leading >= 0) return leading;
+        int trailing = Array.IndexOf(TrailingCategories, category);
+        return trailing >= 0 ? 900 + trailing : 100 + firstAppearance;
     }
 
     /// <summary>判断属性是否声明了候选编辑器；该键允许作用在非字符串的取值对象上。</summary>
     private static bool IsChoiceEditor(WorkflowPropertyEditorAttribute? propertyEditor) =>
-        propertyEditor?.EditorKey is WorkflowPropertyEditorKeys.VisionAreaSource
+        PublicDataKind(propertyEditor) is not null
+        || propertyEditor?.EditorKey is WorkflowPropertyEditorKeys.VisionAreaSource
             or WorkflowPropertyEditorKeys.VisionLineScanSource
-            or WorkflowPropertyEditorKeys.DocumentChoice
+            or WorkflowPropertyEditorKeys.NodeChoice
         || propertyEditor?.EditorKey.StartsWith(WorkflowPropertyEditorKeys.VisionAlgorithmPrefix, StringComparison.Ordinal) == true;
 
     /// <summary>
@@ -696,12 +809,38 @@ public sealed class WorkflowPropertyInspectorModel : IDisposable
         }
     }
 
-    /// <summary>由节点按同文档内容提供候选；节点未实现或出错时退回无候选。</summary>
-    private static IReadOnlyList<WorkflowPropertyChoice> ResolveDocumentChoices(IWorkflowNodeModel node, string propertyName,
-        IReadOnlyList<IWorkflowNodeModel> documentNodes)
+    private static WorkflowPublicDataKind? PublicDataKind(WorkflowPropertyEditorAttribute? propertyEditor) => propertyEditor?.EditorKey switch
     {
-        if (node is not IWorkflowDocumentPropertyChoices source) return Array.Empty<WorkflowPropertyChoice>();
-        try { return source.GetPropertyChoices(propertyName, documentNodes).Select(item => new WorkflowPropertyChoice(item.Key, item.Value)).ToArray(); }
+        WorkflowPropertyEditorKeys.PublicDataSignal => WorkflowPublicDataKind.Signal,
+        WorkflowPropertyEditorKeys.PublicDataValue => WorkflowPublicDataKind.Value,
+        WorkflowPropertyEditorKeys.PublicDataQueue => WorkflowPublicDataKind.Queue,
+        _ => null
+    };
+
+    /// <summary>
+    /// 公共数据键的候选：流程清单中同形态的登记项（R2-d，先登记后使用）。当前值不在清单中时作为"未登记"项保留，
+    /// 不会因为打开属性面板而被清掉；清单中没有该形态时退回文本输入。
+    /// </summary>
+    private static IReadOnlyList<WorkflowPropertyChoice> ResolvePublicDataChoices(WorkflowPublicDataKind kind, string? current,
+        IReadOnlyList<WorkflowPublicDataDeclaration>? publicData)
+    {
+        var choices = (publicData ?? Array.Empty<WorkflowPublicDataDeclaration>())
+            .Where(item => item.Kind == kind)
+            .Select(item => new WorkflowPropertyChoice(
+                string.IsNullOrWhiteSpace(item.DisplayName) ? $"{item.Key}（{item.Describe()}）" : $"{item.DisplayName}：{item.Key}（{item.Describe()}）",
+                item.Key))
+            .ToList();
+        if (choices.Count > 0 && !string.IsNullOrWhiteSpace(current) && choices.All(choice => !Equals(choice.Value, current)))
+            choices.Insert(0, new WorkflowPropertyChoice($"{current}（未登记）", current));
+        return choices;
+    }
+
+    /// <summary>由节点自己提供候选；节点未实现或出错时退回无候选（文本输入）。</summary>
+    private static IReadOnlyList<WorkflowPropertyChoice> ResolveNodeChoices(IWorkflowNodeModel node, string propertyName,
+        WorkflowPropertyChoiceContext context)
+    {
+        if (node is not IWorkflowPropertyChoices source) return Array.Empty<WorkflowPropertyChoice>();
+        try { return (source.GetPropertyChoices(propertyName, context) ?? []).Select(item => new WorkflowPropertyChoice(item.Key, item.Value)).ToArray(); }
         catch (Exception) { return Array.Empty<WorkflowPropertyChoice>(); }
     }
 

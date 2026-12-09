@@ -1,627 +1,468 @@
 using System.Globalization;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
-using DP.WorkFlow.UI;
+using ModernUI.Wpf;
 
 namespace DP.WorkFlow.UI.Wpf;
 
-/// <summary>基于 WPF DrawingContext 的工作流画布，使用共享设计会话。</summary>
+/// <summary>
+/// WPF 工作流画布：节点、端口、连线、展开的子流程、诊断与提示角标、概览图都用 <see cref="DrawingContext"/> 自绘，
+/// 颜色取当前主题推导出的 <see cref="WorkflowCanvasPalette"/>，换主题立即重画。
+/// 交互：拖动节点、框选、平移（中键 / 右键）、滚轮缩放、拖出连线、换端口边、拖拐点和线段、拖动连线标签、
+/// 工具箱拖入（落在连线上时插入）、复制粘贴、撤销重做；只读时只能浏览和选中。
+/// </summary>
 public sealed class WorkflowDesignerControl : FrameworkElement
 {
-    private static Brush CanvasBrush => Brush(WorkflowDesignerPalette.Canvas);
-    /// <summary>标识 Session 依赖属性。</summary>
-    public static readonly DependencyProperty SessionProperty = DependencyProperty.Register(
-        nameof(Session),
-        typeof(WorkflowDesignerSession),
-        typeof(WorkflowDesignerControl),
-        new FrameworkPropertyMetadata(null, OnSessionPropertyChanged));
-
+    // _root 是宿主给的画布会话；_session 是当前操作的会话：点进某个展开区后就是那个展开区的子会话，绘制时临时切换到各层。
+    private WorkflowDesignerSession? _root;
     private WorkflowDesignerSession? _session;
+    private WorkflowDesignerSession? _hoverSession;
+    private string _diagnosticPath = "$";
+    private WorkflowDesignerSession? _paintActive;
     private WorkflowNodeDragOperation? _nodeDrag;
     private WorkflowConnectionModel? _dragConnection;
     private WorkflowConnectionModel? _dragLabelConnection;
     private double _dragLabelOrigin;
     private int _dragWaypointIndex = -1;
     private WorkflowPoint _dragWaypointOrigin;
+    private WorkflowPoint[] _segmentOriginalWaypoints = Array.Empty<WorkflowPoint>();
+    private WorkflowPoint[] _segmentWorkingWaypoints = Array.Empty<WorkflowPoint>();
+    private int _segmentFirstWaypointIndex = -1;
+    private int _segmentSecondWaypointIndex = -1;
+    private bool _segmentIsHorizontal;
+    private WorkflowConnectionModel? _segmentConnection;
+    private WorkflowPoint _dragStartCanvas;
     private Point _marqueeStart;
     private Point _marqueeCurrent;
     private bool _marqueeAdditive;
     private Point _panStart;
     private WorkflowPoint _panOrigin;
+    private bool _panMoved;
+    private MouseButton _panButton;
     private WorkflowPortHit? _connectionStart;
     private WorkflowPortSide? _portDropSide;
     private Point _pointer;
     private string? _hoverNodeId;
-    private (WorkflowCanvasNode Node, WorkflowOutputMember Member, WorkflowPoint Point)? _dataLinkStart;
+    private long _shownNoticeVersion = -1;
+    private Rect? _canvasNoticeBounds;
+    private IReadOnlyList<WorkflowDiagnosticItem> _diagnostics = Array.Empty<WorkflowDiagnosticItem>();
+    private Dictionary<string, List<WorkflowDiagnosticItem>> _nodeDiagnostics = new(StringComparer.Ordinal);
+    private List<WorkflowDiagnosticItem> _canvasDiagnostics = new();
+    private Rect? _canvasDiagnosticBounds;
+    private readonly ToolTip _diagnosticTip = new() { Placement = PlacementMode.Relative, MaxWidth = 520 };
+    private string? _diagnosticTipText;
     private InteractionMode _mode;
-    private readonly System.Windows.Threading.DispatcherTimer _runtimeTimer;
+    private WorkflowDesignerRect? _overviewAnchorViewport;
+    private double _overviewAnchorZoom;
+    private Size _overviewAnchorSize;
+    private Typeface _typeface = new("Microsoft YaHei UI");
+    private Typeface _boldTypeface = new(new FontFamily("Microsoft YaHei UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+    private Popup? _noticePopup;
 
-    /// <summary>初始化工作流设计画布并配置绘制、拖放和运行状态刷新。</summary>
+    /// <summary>创建画布。</summary>
     public WorkflowDesignerControl()
     {
         Focusable = true;
+        FocusVisualStyle = null;
         ClipToBounds = true;
-        _runtimeTimer = new System.Windows.Threading.DispatcherTimer(
-            TimeSpan.FromMilliseconds(100),
-            System.Windows.Threading.DispatcherPriority.Background,
-            (_, _) =>
-            {
-                if (_session?.RuntimeSnapshot?.ExecutionState is E_WorkflowExecutionState.Running)
-                    InvalidateVisual();
-            },
-            Dispatcher);
-        _runtimeTimer.Start();
         AllowDrop = true;
-        DragEnter += OnToolboxDrag;
-        DragOver += OnToolboxDrag;
-        Drop += OnToolboxDrop;
-        Unloaded += (_, _) =>
+        SnapsToDevicePixels = false;
+        _diagnosticTip.PlacementTarget = this;
+        WorkflowRefreshClock.Subscribe(this, () =>
         {
-            _runtimeTimer.Stop();
-            if (_session is not null)
-                _session.Changed -= OnDesignerSessionChanged;
-        };
-        Loaded += (_, _) =>
-        {
-            _runtimeTimer.Start();
-            if (_session is not null)
-            {
-                _session.Changed -= OnDesignerSessionChanged;
-                _session.Changed += OnDesignerSessionChanged;
-            }
-        };
+            if (_root?.RuntimeSnapshot?.ExecutionState is E_WorkflowExecutionState.Running
+                || (_root is not null && _root.NoticeVersion != _shownNoticeVersion))
+                InvalidateVisual();
+        });
+        Loaded += (_, _) => { WorkflowWpfTheme.Changed += OnThemeChanged; UpdateTypeface(); };
+        Unloaded += (_, _) => WorkflowWpfTheme.Changed -= OnThemeChanged;
     }
 
-    /// <summary>获取或设置共享设计会话。</summary>
+    private static WorkflowCanvasPalette Colors => WorkflowWpfTheme.Canvas;
+
+    /// <summary>获取或设置画布会话。</summary>
     public WorkflowDesignerSession? Session
     {
-        get => (WorkflowDesignerSession?)GetValue(SessionProperty);
-        set => SetValue(SessionProperty, value);
-    }
-
-    /// <summary>双击节点时发生。</summary>
-    public event EventHandler<IWorkflowNodeModel>? NodeEditRequested;
-
-    /// <summary>交互连接失败时发生。</summary>
-    public event EventHandler<string>? InteractionError;
-
-    /// <summary>绘制画布背景、网格、连接、节点和当前交互提示。</summary>
-    /// <param name="drawingContext">WPF 绘图上下文。</param>
-    protected override void OnRender(DrawingContext drawingContext)
-    {
-        base.OnRender(drawingContext);
-        drawingContext.DrawRectangle(CanvasBrush, null, new Rect(RenderSize));
-        DrawGrid(drawingContext);
-        if (_session is null)
-            return;
-        DrawConnections(drawingContext);
-        DrawDataLinks(drawingContext);
-        foreach (var node in _session.Canvas.Nodes)
-            DrawNode(drawingContext, node);
-        if (_mode == InteractionMode.DataLink && _dataLinkStart is { } dataLink)
-            DrawDataCurve(drawingContext, new Pen(DataPortBrush, 2) { DashStyle = DashStyles.Dash }, dataLink.Point, new WorkflowPoint(_pointer.X, _pointer.Y));
-        if (_connectionStart.HasValue)
+        get => _root;
+        set
         {
-            DrawOrthogonalPath(
-                drawingContext,
-                new Pen(Freeze(new SolidColorBrush(Color.FromRgb(56, 189, 248))), 2),
-                WorkflowDesignerInteraction.BuildOrthogonalPath(
-                    _connectionStart.Value.Point,
-                    new WorkflowPoint(_pointer.X, _pointer.Y),
-                    Array.Empty<WorkflowPoint>()));
-        }
-        DrawMarquee(drawingContext);
-    }
-
-    /// <summary>验证拖入数据是否为工作流工具箱项目。</summary>
-    private static void OnToolboxDrag(object sender, DragEventArgs e)
-    {
-        e.Effects = e.Data.GetDataPresent(typeof(WorkflowToolboxItem))
-            ? DragDropEffects.Copy
-            : DragDropEffects.None;
-        e.Handled = true;
-    }
-
-    /// <summary>处理工具箱项目放置，在空白处或连接线上创建节点。</summary>
-    private void OnToolboxDrop(object sender, DragEventArgs e)
-    {
-        if (_session is null || e.Data.GetData(typeof(WorkflowToolboxItem)) is not WorkflowToolboxItem item)
-            return;
-        var point = e.GetPosition(this);
-        var canvas = WorkflowDesignerGeometry.ScreenToCanvas(_session, point.X, point.Y);
-        var insertion = WorkflowDesignerInteraction.HitConnectionInsertion(_session, point.X, point.Y, 14);
-        if (insertion is null
-            || _session.AddNodeOnConnection(
-                item.NodeType,
-                canvas.X - 90,
-                canvas.Y - 30,
-                insertion.Value.Connection,
-                insertion.Value.InputSide,
-                insertion.Value.OutputSide) is null)
-        {
-            _session.AddNode(item.NodeType, canvas.X - 90, canvas.Y - 30);
-        }
-        e.Handled = true;
-    }
-
-    /// <summary>处理鼠标按下并启动选择、拖动、平移、连接或框选交互。</summary>
-    protected override void OnMouseDown(MouseButtonEventArgs e)
-    {
-        base.OnMouseDown(e);
-        Focus();
-        if (_session is null)
-            return;
-        _pointer = e.GetPosition(this);
-        if (e.ChangedButton == MouseButton.Right)
-        {
-            var contextConnection = HitConnectionLabel(_pointer.X, _pointer.Y) ?? WorkflowDesignerInteraction.HitConnection(_session, _pointer.X, _pointer.Y);
-            if (contextConnection is not null)
+            if (ReferenceEquals(_root, value)) return;
+            if (_root is not null) _root.Changed -= OnSessionChanged;
+            CancelInteraction();
+            _overviewAnchorViewport = null;
+            var activeChanged = !ReferenceEquals(_session, value);
+            _root = _session = value;
+            _hoverSession = null;
+            if (_root is not null)
             {
-                _session.SelectConnection(contextConnection);
-                ShowConnectionMenu(contextConnection);
-                e.Handled = true;
-                return;
+                _root.EnableExpansion();
+                _root.ResetExpansionCache();
+                _root.Changed += OnSessionChanged;
             }
-        }
-        if (e.ChangedButton is MouseButton.Middle or MouseButton.Right)
-        {
-            _mode = InteractionMode.Pan;
-            _panStart = _pointer;
-            _panOrigin = new WorkflowPoint(_session.PanX, _session.PanY);
-            CaptureMouse();
-            Cursor = Cursors.Hand;
-            return;
-        }
-        if (e.ChangedButton != MouseButton.Left)
-            return;
-        var waypoint = WorkflowDesignerInteraction.HitWaypoint(_session, _pointer.X, _pointer.Y);
-        if (waypoint.HasValue)
-        {
-            if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))
-            {
-                _session.RemoveConnectionWaypoint(waypoint.Value.Connection, waypoint.Value.Index);
-                return;
-            }
-            _dragConnection = waypoint.Value.Connection;
-            _dragWaypointIndex = waypoint.Value.Index;
-            _dragWaypointOrigin = waypoint.Value.Connection.Waypoints[waypoint.Value.Index];
-            _mode = InteractionMode.MoveWaypoint;
-            CaptureMouse();
-            return;
-        }
-        var labelConnection = HitConnectionLabel(_pointer.X, _pointer.Y);
-        if (labelConnection is not null)
-        {
-            _session.SelectConnection(labelConnection);
-            _dragLabelConnection = labelConnection;
-            _dragLabelOrigin = labelConnection.LabelPosition;
-            _mode = InteractionMode.MoveConnectionLabel;
-            CaptureMouse();
-            return;
-        }
-        if (WorkflowDesignerInteraction.HitDataPort(_session, _pointer.X, _pointer.Y) is { } dataPort)
-        {
-            _session.SelectNode(dataPort.Node.Node.Id);
-            _dataLinkStart = dataPort;
-            _mode = InteractionMode.DataLink;
-            Cursor = Cursors.Cross;
-            CaptureMouse();
+            GroupDiagnostics();
             InvalidateVisual();
-            return;
-        }
-        var portHit = WorkflowDesignerInteraction.HitSingleOutputSideTarget(_session, _pointer.X, _pointer.Y)
-            ?? HitPort(_pointer.X, _pointer.Y, WorkflowPortDirection.Output)
-            ?? HitPort(_pointer.X, _pointer.Y, WorkflowPortDirection.Input);
-        if (portHit.HasValue)
-        {
-            _session.SelectNode(portHit.Value.Node.Node.Id);
-            _connectionStart = portHit;
-            _portDropSide = portHit.Value.Side;
-            _mode = InteractionMode.MovePort;
-            CaptureMouse();
-            InvalidateVisual();
-            return;
-        }
-        var node = WorkflowDesignerInteraction.HitNode(_session, _pointer.X, _pointer.Y);
-        if (node is null)
-        {
-            var connection = WorkflowDesignerInteraction.HitConnection(_session, _pointer.X, _pointer.Y);
-            if (connection is not null)
-                _session.SelectConnection(connection);
-            else
-            {
-                _marqueeStart = _pointer;
-                _marqueeCurrent = _pointer;
-                _marqueeAdditive = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
-                if (!_marqueeAdditive)
-                    _session.SelectNodes(Array.Empty<string>());
-                _mode = InteractionMode.Marquee;
-                CaptureMouse();
-            }
-        }
-        else
-        {
-            var additive = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
-            if (additive || !_session.SelectedNodeIds.Contains(node.Node.Id))
-                _session.SelectNode(node.Node.Id, additive);
-            if (!_session.SelectedNodeIds.Contains(node.Node.Id))
-                return;
-            _nodeDrag = new WorkflowNodeDragOperation(
-                _session, WorkflowDesignerGeometry.ScreenToCanvas(_session, _pointer.X, _pointer.Y));
-            _mode = InteractionMode.MoveNode;
-            CaptureMouse();
-        }
-    }
-
-    /// <summary>处理指针移动并实时更新当前交互状态。</summary>
-    protected override void OnMouseMove(MouseEventArgs e)
-    {
-        base.OnMouseMove(e);
-        _pointer = e.GetPosition(this);
-        if (_session is null)
-            return;
-        if (_mode == InteractionMode.Pan)
-        {
-            _session.SetViewport(
-                _session.Zoom,
-                _panOrigin.X + _pointer.X - _panStart.X,
-                _panOrigin.Y + _pointer.Y - _panStart.Y);
-        }
-        else if (_mode == InteractionMode.MoveNode && _nodeDrag is not null)
-        {
-            _nodeDrag.Update(WorkflowDesignerGeometry.ScreenToCanvas(_session, _pointer.X, _pointer.Y));
-            InvalidateVisual();
-        }
-        else if (_mode == InteractionMode.MoveWaypoint && _dragConnection is not null && _dragWaypointIndex >= 0)
-        {
-            _dragConnection.Waypoints[_dragWaypointIndex] = _session.SnapPoint(
-                WorkflowDesignerGeometry.ScreenToCanvas(_session, _pointer.X, _pointer.Y));
-            InvalidateVisual();
-        }
-        else if (_mode == InteractionMode.MoveConnectionLabel && _dragLabelConnection is not null)
-        {
-            _dragLabelConnection.LabelPosition = WorkflowDesignerInteraction.ProjectPathPosition(
-                WorkflowDesignerInteraction.GetConnectionPath(_session, _dragLabelConnection), _pointer.X, _pointer.Y);
-            InvalidateVisual();
-        }
-        else if (_mode == InteractionMode.MovePort && _connectionStart.HasValue)
-        {
-            var rect = WorkflowDesignerGeometry.GetNodeScreenRect(_session, _connectionStart.Value.Node);
-            _portDropSide = WorkflowDesignerInteraction.NearestSide(rect, _pointer.X, _pointer.Y);
-            if (_connectionStart.Value.Port.Direction == WorkflowPortDirection.Output
-                && !WorkflowDesignerInteraction.IsNearRect(rect, _pointer.X, _pointer.Y, 42))
-            {
-                _mode = InteractionMode.Connect;
-                _portDropSide = null;
-            }
-            Cursor = _mode == InteractionMode.MovePort ? Cursors.SizeAll : Cursors.Cross;
-            InvalidateVisual();
-        }
-        else if (_mode is InteractionMode.Connect or InteractionMode.DataLink)
-        {
-            InvalidateVisual();
-        }
-        else if (_mode == InteractionMode.Marquee)
-        {
-            _marqueeCurrent = _pointer;
-            InvalidateVisual();
-        }
-        else if (_mode == InteractionMode.None)
-        {
-            SetHoverNode(WorkflowDesignerInteraction.HitHoverNode(_session, _pointer.X, _pointer.Y)?.Node.Id);
-        }
-    }
-
-    /// <inheritdoc />
-    protected override void OnMouseLeave(MouseEventArgs e)
-    {
-        base.OnMouseLeave(e);
-        SetHoverNode(null);
-    }
-
-    /// <summary>记录鼠标所在节点；悬停节点的端口放大显示，便于拖线。</summary>
-    private void SetHoverNode(string? nodeId)
-    {
-        if (string.Equals(_hoverNodeId, nodeId, StringComparison.Ordinal)) return;
-        _hoverNodeId = nodeId;
-        InvalidateVisual();
-    }
-
-    /// <summary>完成当前鼠标交互并将最终结果提交到设计会话。</summary>
-    protected override void OnMouseUp(MouseButtonEventArgs e)
-    {
-        base.OnMouseUp(e);
-        if (_session is null)
-            return;
-        var position = e.GetPosition(this);
-        if (_mode == InteractionMode.MoveNode && _nodeDrag is not null)
-        {
-            _nodeDrag.Commit();
-        }
-        else if (_mode == InteractionMode.MoveWaypoint && _dragConnection is not null && _dragWaypointIndex >= 0)
-        {
-            var finalPoint = _dragConnection.Waypoints[_dragWaypointIndex];
-            _dragConnection.Waypoints[_dragWaypointIndex] = _dragWaypointOrigin;
-            _session.MoveConnectionWaypoint(_dragConnection, _dragWaypointIndex, finalPoint);
-        }
-        else if (_mode == InteractionMode.Marquee)
-        {
-            var marquee = NormalizeRectangle(_marqueeStart, _marqueeCurrent);
-            _session.SelectNodes(
-                WorkflowDesignerInteraction.GetNodeIdsInScreenRect(
-                    _session, new WorkflowDesignerRect(marquee.X, marquee.Y, marquee.Width, marquee.Height)),
-                _marqueeAdditive);
-        }
-        else if (_mode == InteractionMode.MoveConnectionLabel && _dragLabelConnection is not null)
-        {
-            var labelPosition = _dragLabelConnection.LabelPosition;
-            _dragLabelConnection.LabelPosition = _dragLabelOrigin;
-            _session.SetConnectionLabelPosition(_dragLabelConnection, labelPosition);
-        }
-        else if (_mode == InteractionMode.MovePort && _connectionStart.HasValue && _portDropSide.HasValue)
-        {
-            _session.SetPortSide(
-                _connectionStart.Value.Node.Node.Id,
-                _connectionStart.Value.Port.Direction,
-                _connectionStart.Value.Port.Key,
-                _portDropSide.Value);
-        }
-        else if (_mode == InteractionMode.Connect && _connectionStart.HasValue)
-        {
-            var target = HitPort(position.X, position.Y, WorkflowPortDirection.Input);
-            if (target.HasValue)
-            {
-                try
-                {
-                    _session.Connect(
-                        _connectionStart.Value.Node.Node.Id,
-                        _connectionStart.Value.Port.Key,
-                        target.Value.Node.Node.Id,
-                        target.Value.Port.Key,
-                        _connectionStart.Value.Side,
-                        target.Value.Side);
-                }
-                catch (InvalidOperationException exception)
-                {
-                    InteractionError?.Invoke(this, exception.Message);
-                }
-            }
-        }
-        else if (_mode == InteractionMode.DataLink && _dataLinkStart is { } dataLink)
-        {
-            CompleteDataLink(dataLink.Node, dataLink.Member, position);
-        }
-        _dataLinkStart = null;
-        _nodeDrag = null;
-        _dragConnection = null;
-        _dragLabelConnection = null;
-        _dragWaypointIndex = -1;
-        _connectionStart = null;
-        _portDropSide = null;
-        _mode = InteractionMode.None;
-        ReleaseMouseCapture();
-        Cursor = Cursors.Arrow;
-        InvalidateVisual();
-    }
-
-    /// <summary>以指针位置为中心缩放工作流画布。</summary>
-    protected override void OnMouseWheel(MouseWheelEventArgs e)
-    {
-        base.OnMouseWheel(e);
-        if (_session is null)
-            return;
-        var position = e.GetPosition(this);
-        var canvasPoint = WorkflowDesignerGeometry.ScreenToCanvas(_session, position.X, position.Y);
-        var zoom = Polyfill.Clamp(_session.Zoom * (e.Delta > 0 ? 1.1 : 1 / 1.1), 0.25, 2.5);
-        _session.SetViewport(zoom, position.X - canvasPoint.X * zoom, position.Y - canvasPoint.Y * zoom);
-    }
-
-    /// <summary>处理 WPF 左键双击节点或连接。</summary>
-    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
-    {
-        if (e.ClickCount == 2)
-        {
-            var position = e.GetPosition(this);
-            var node = _session is null ? null : WorkflowDesignerInteraction.HitNode(_session, position.X, position.Y);
-            if (node is not null)
-            {
-                NodeEditRequested?.Invoke(this, node.Node);
-                e.Handled = true;
-                return;
-            }
-            // 双击标签编辑备注；双击连线其它位置仍是添加拐点。
-            if (_session is not null && HitConnectionLabel(position.X, position.Y) is { } labelled)
-            {
-                _session.SelectConnection(labelled);
-                EditConnectionNote(labelled);
-                e.Handled = true;
-                return;
-            }
-            if (_session is not null && WorkflowDesignerInteraction.HitConnection(_session, position.X, position.Y) is { } connection)
-            {
-                _session.SelectConnection(connection);
-                _session.AddConnectionWaypoint(
-                    connection,
-                    WorkflowDesignerGeometry.ScreenToCanvas(_session, position.X, position.Y));
-                e.Handled = true;
-                return;
-            }
-        }
-        base.OnMouseLeftButtonDown(e);
-    }
-
-    /// <summary>处理设计器复制、粘贴、删除和撤销重做快捷键。</summary>
-    protected override void OnKeyDown(KeyEventArgs e)
-    {
-        base.OnKeyDown(e);
-        if (_session is null)
-            return;
-        if (e.Key == Key.A && Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
-        {
-            _session.SelectNodes(_session.Canvas.Nodes.Select(node => node.Node.Id));
-            e.Handled = true;
-        }
-        else if (e.Key == Key.C && Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
-            e.Handled = _session.CopySelection();
-        else if (e.Key == Key.V && Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
-            e.Handled = _session.PasteSelection().Count > 0;
-        else if (e.Key == Key.Delete && _session.SelectedNodeIds.Count > 0)
-            e.Handled = _session.RemoveSelectedNodes();
-        else if (e.Key == Key.Delete && _session.SelectedConnection is { } connection)
-            e.Handled = _session.RemoveConnection(connection);
-        else if (e.Key == Key.Z && Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
-            e.Handled = _session.Undo();
-        else if (e.Key == Key.Y && Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
-            e.Handled = _session.Redo();
-    }
-
-    /// <summary>绘制随缩放和平移变化的淡细线栅格：每格一条细线、每 5 格一条主线；缩小后先隐藏细线，再按 2 的幂合并主线。</summary>
-    /// <param name="context">绘图上下文或当前编辑上下文。</param>
-    private void DrawGrid(DrawingContext context)
-    {
-        if (_session is null)
-            return;
-        var (minor, major) = WorkflowDesignerGeometry.GridLineSpacing(_session.Zoom);
-        if (minor > 0)
-            DrawGridLines(context, WorkflowDesignerPalette.GridMinor, minor);
-        DrawGridLines(context, WorkflowDesignerPalette.GridMajor, major);
-    }
-
-    /// <summary>按像素对齐绘制一组等距栅格线（线宽 1 时落在像素中心），栅格原点跟随画布平移。</summary>
-    private void DrawGridLines(DrawingContext context, WorkflowColor color, double spacing)
-    {
-        var pen = Freeze(new Pen(Brush(color), 1));
-        for (var x = PositiveModulo(_session!.PanX, spacing); x < ActualWidth; x += spacing)
-            context.DrawLine(pen, new Point(Math.Round(x) + 0.5, 0), new Point(Math.Round(x) + 0.5, ActualHeight));
-        for (var y = PositiveModulo(_session.PanY, spacing); y < ActualHeight; y += spacing)
-            context.DrawLine(pen, new Point(0, Math.Round(y) + 0.5), new Point(ActualWidth, Math.Round(y) + 0.5));
-    }
-
-    private static double PositiveModulo(double value, double modulus) => (value % modulus + modulus) % modulus;
-
-    /// <summary>绘制画布中的全部正交连接。</summary>
-    /// <param name="context">绘图上下文或当前编辑上下文。</param>
-    private void DrawConnections(DrawingContext context)
-    {
-        if (_session is null)
-            return;
-        foreach (var connection in _session.Canvas.Connections)
-        {
-            var source = WorkflowDesignerInteraction.FindPortPoint(
-                _session, connection.FromNodeId, connection.FromPort, WorkflowPortDirection.Output, connection.FromSide);
-            var target = WorkflowDesignerInteraction.FindPortPoint(
-                _session, connection.ToNodeId, connection.ToPort, WorkflowPortDirection.Input, connection.ToSide);
-            if (source.HasValue && target.HasValue)
-            {
-                var selected = ReferenceEquals(_session.SelectedConnection, connection);
-                // 停用的并行分支：暗灰虚线，线和下游节点保留，随时可以重新启用。
-                var pen = new Pen(
-                    Brush(selected ? WorkflowDesignerPalette.Selected
-                        : connection.Enabled ? WorkflowDesignerPalette.Connection : WorkflowDesignerPalette.DisabledConnection),
-                    selected ? 2.5 : 1.5) { DashStyle = connection.Enabled ? DashStyles.Solid : DashStyles.Dash };
-                DrawConnectionPath(context, pen, connection, source.Value, target.Value);
-                DrawConnectionLabel(context, connection, source.Value);
-                if (selected)
-                    DrawWaypointHandles(context, connection);
-            }
+            if (activeChanged) ActiveSessionChanged?.Invoke(this, EventArgs.Empty);
         }
     }
 
     /// <summary>
-    /// 绘制节点：标题行（状态点 · 图标 · 标题 · 执行序号 · 耗时）和按内容逐行排列的正文（端口名称、外置数据成员）。
-    /// 边框按方案 A 着色：运行绿、暂停/停止黄、异常红、选中蓝，其余为中性色。
+    /// 只读：只能平移、缩放、选中、展开和看提示，不能拖动、连线、删除、粘贴、拖入节点，双击也不打开节点编辑。运行页的画布用它。
     /// </summary>
-    /// <param name="context">绘图上下文或当前编辑上下文。</param>
-    /// <param name="item">目标数据项。</param>
+    public bool ReadOnly { get; set; }
+
+    /// <summary>
+    /// 当前画布的诊断结果：有错误的节点边框标红并在左上角带红色角标（只有警告时为警告色），
+    /// 悬停节点显示原因；不属于本画布节点的问题显示在画布左上角的胶囊里。
+    /// </summary>
+    public IReadOnlyList<WorkflowDiagnosticItem> Diagnostics
+    {
+        get => _diagnostics;
+        set
+        {
+            _diagnostics = value ?? Array.Empty<WorkflowDiagnosticItem>();
+            GroupDiagnostics();
+            _diagnosticTipText = null;
+            InvalidateVisual();
+        }
+    }
+
+    /// <summary>当前是否因节点超出可视区域而显示右上角概览图。</summary>
+    public bool IsOverviewMapVisible => TryCreateOverviewMapLayout(out _);
+
+    /// <summary>
+    /// 当前操作的会话：点在展开区里时是那个展开区的子会话，否则是 <see cref="Session"/>。
+    /// 检查器、节点编辑窗口跟着它走，这样展开区里的节点也能直接看和改。
+    /// </summary>
+    public WorkflowDesignerSession? ActiveSession => _session;
+
+    /// <summary>当前操作会话所在流程的入口节点：展开区为子文档的入口；根画布为空（由宿主决定）。</summary>
+    public string? ActiveEntryNodeId => _session is { Owner: not null } child ? EntryOf(child.Document) : null;
+
+    /// <summary>双击节点时发生，由宿主打开节点编辑。</summary>
+    public event EventHandler<IWorkflowNodeModel>? NodeEditRequested;
+
+    /// <summary>交互失败（例如不能建立的连线）时发生。</summary>
+    public event EventHandler<string>? InteractionError;
+
+    /// <summary><see cref="ActiveSession"/> 变化时发生。</summary>
+    public event EventHandler? ActiveSessionChanged;
+
+    /// <summary>把视口移到让节点居中（保持缩放）；节点在展开区里时按所在层定位。</summary>
+    /// <param name="session">节点所在会话。</param>
+    /// <param name="nodeId">节点标识。</param>
+    public void RevealNode(WorkflowDesignerSession session, string nodeId)
+    {
+        Guard.NotNull(session);
+        if (_root is null || session.Document.Nodes.FirstOrDefault(node => node.Node.Id == nodeId) is not { } node) return;
+        var rect = WorkflowDesignerGeometry.GetNodeScreenRect(session, node);
+        _root.SetViewport(_root.Zoom, _root.PanX + ActualWidth / 2 - (rect.X + rect.Width / 2), _root.PanY + ActualHeight / 2 - (rect.Y + rect.Height / 2));
+        Activate(session);
+        session.SelectNode(nodeId);
+    }
+
+    private static string? EntryOf(WorkflowDocument document) =>
+        !string.IsNullOrWhiteSpace(document.EntryNodeId) ? document.EntryNodeId
+        : document.Nodes.Where(node => node.Node.NodeType == "Start").Select(node => node.Node.Id).FirstOrDefault();
+
+    private void GroupDiagnostics()
+    {
+        var ids = new HashSet<string>(_root?.Document.Nodes.Select(node => node.Node.Id) ?? Enumerable.Empty<string>(), StringComparer.Ordinal);
+        _nodeDiagnostics = new Dictionary<string, List<WorkflowDiagnosticItem>>(StringComparer.Ordinal);
+        _canvasDiagnostics = new List<WorkflowDiagnosticItem>();
+        foreach (var item in _diagnostics)
+        {
+            if (item.NodeId is { } id)
+            {
+                var key = DiagnosticKey(item.PlanPath, id);
+                if (!_nodeDiagnostics.TryGetValue(key, out var list)) _nodeDiagnostics[key] = list = new List<WorkflowDiagnosticItem>();
+                list.Add(item);
+            }
+            if (item.PlanPath != "$" || item.NodeId is null || !ids.Contains(item.NodeId)) _canvasDiagnostics.Add(item);
+        }
+    }
+
+    private static string DiagnosticKey(string path, string nodeId) => path + "\n" + nodeId;
+
+    private List<WorkflowDiagnosticItem>? NodeDiagnostics(string nodeId) =>
+        _nodeDiagnostics.TryGetValue(DiagnosticKey(_diagnosticPath, nodeId), out var list) ? list : null;
+
+    private bool HasDiagnosticError(string nodeId) =>
+        NodeDiagnostics(nodeId)?.Any(item => item.Severity == WorkflowValidationSeverity.Error) == true;
+
+    private void Activate(WorkflowDesignerSession session)
+    {
+        if (ReferenceEquals(_session, session)) return;
+        foreach (var other in _root!.SelfAndExpandedSessions())
+            if (!ReferenceEquals(other, session) && (other.SelectedNodeIds.Count > 0 || other.SelectedConnection is not null))
+                other.SelectNodes(Array.Empty<string>());
+        _session = session;
+        InvalidateVisual();
+        ActiveSessionChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private WorkflowDesignerSession SessionAt(double x, double y)
+    {
+        var session = _root!;
+        while (true)
+        {
+            WorkflowDesignerSession? inner = null;
+            for (var i = session.Document.Nodes.Count - 1; i >= 0 && inner is null; i--)
+            {
+                var id = session.Document.Nodes[i].Node.Id;
+                if (session.GetExpandedContentRect(id) is { } content && ScreenRect(session, content).Contains(x, y))
+                    inner = session.GetExpandedSession(id);
+            }
+            if (inner is null) return session;
+            session = inner;
+        }
+    }
+
+    private static WorkflowDesignerRect ScreenRect(WorkflowDesignerSession session, WorkflowDesignerRect canvas) => new(
+        canvas.X * session.Zoom + session.PanX, canvas.Y * session.Zoom + session.PanY, canvas.Width * session.Zoom, canvas.Height * session.Zoom);
+
+    private string DiagnosticPathOf(WorkflowDesignerSession session) =>
+        ReferenceEquals(session, _root) || session.Owner is null || session.OwnerNodeId is null
+            ? "$"
+            : DiagnosticPathOf(session.Owner) + "/" + Uri.EscapeDataString(session.OwnerNodeId);
+
+    private void OnThemeChanged(object? sender, EventArgs e)
+    {
+        UpdateTypeface();
+        InvalidateVisual();
+    }
+
+    private void UpdateTypeface()
+    {
+        var family = TryFindResource(ModernKeys.FontFamily) as FontFamily ?? new FontFamily("Microsoft YaHei UI");
+        _typeface = new Typeface(family, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
+        _boldTypeface = new Typeface(family, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+    }
+
+    // ===== 绘制 =====
+
+    /// <inheritdoc />
+    protected override void OnRender(DrawingContext context)
+    {
+        DrawGrid(context);
+        if (_root is null) return;
+        var active = _session;
+        _paintActive = active;
+        try
+        {
+            _session = _root;
+            _diagnosticPath = "$";
+            DrawCanvasContent(context);
+            _shownNoticeVersion = _root.NoticeVersion;
+            _session = active;
+            DrawPendingConnection(context);
+            DrawMarquee(context);
+            _session = _root;
+            DrawOverviewMap(context);
+            DrawCanvasNotices(context);
+            DrawCanvasDiagnostics(context);
+        }
+        finally
+        {
+            _session = active;
+            _diagnosticPath = "$";
+        }
+    }
+
+    private void DrawCanvasContent(DrawingContext context)
+    {
+        DrawConnections(context);
+        foreach (var node in _session!.Document.Nodes)
+            DrawNode(context, node);
+        DrawExpandToggles(context);
+        DrawNoticeBadges(context);
+        DrawDiagnosticBadges(context);
+    }
+
+    private void DrawExpandedContent(DrawingContext context, WorkflowCanvasNode node, Rect frame)
+    {
+        var parent = _session!;
+        if (parent.GetExpandedSession(node.Node.Id) is not { } child) return;
+        var path = _diagnosticPath;
+        var inner = frame;
+        inner.Inflate(-1, -1);
+        if (inner.IsEmpty) return;
+        context.PushClip(new RectangleGeometry(inner));
+        try
+        {
+            _session = child;
+            _diagnosticPath = path + "/" + Uri.EscapeDataString(node.Node.Id);
+            DrawCanvasContent(context);
+        }
+        finally
+        {
+            _session = parent;
+            _diagnosticPath = path;
+            context.Pop();
+        }
+    }
+
+    private void DrawExpandToggles(DrawingContext context)
+    {
+        var session = _session!;
+        foreach (var node in session.Document.Nodes)
+        {
+            if (!WorkflowDesignerSession.CanExpand(node)) continue;
+            var bounds = ToRect(WorkflowDesignerGeometry.ExpandToggleBounds(
+                WorkflowDesignerGeometry.GetNodeScreenRect(session, node), node.Height * session.Zoom, session.Zoom));
+            var expanded = session.IsExpanded(node.Node.Id);
+            var center = new Point(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2);
+            context.DrawEllipse(Brush(expanded ? Colors.Selected : Colors.NodeBody),
+                Pen(expanded ? Colors.Canvas : Colors.NodeBorder, Math.Max(1, 1.5 * session.Zoom)), center, bounds.Width / 2, bounds.Height / 2);
+            var color = expanded ? Colors.Selected.ReadableOn() : Colors.Icon;
+            var w = bounds.Width * 0.22;
+            var h = bounds.Height * 0.12 * (expanded ? -1 : 1);
+            context.DrawGeometry(null, RoundPen(color, Math.Max(1.2, 1.8 * session.Zoom)),
+                Polyline(new Point(center.X - w, center.Y - h), new Point(center.X, center.Y + h), new Point(center.X + w, center.Y - h)));
+        }
+    }
+
+    private void DrawGrid(DrawingContext context)
+    {
+        var size = new Rect(0, 0, ActualWidth, ActualHeight);
+        context.DrawRectangle(Brush(Colors.Canvas), null, size);
+        if (_root is null) return;
+        var (minor, major) = WorkflowDesignerGeometry.GridLineSpacing(_root.Zoom);
+        var spacing = minor > 0 ? minor : major;
+        if (spacing < 2) return;
+        // 点阵用平铺画刷：一个格子一个点，随平移偏移；缩小时按 2 的幂合并（由几何给出间距），点不会挤成一片。
+        var radius = Math.Max(0.75, Math.Min(1.25, _root.Zoom));
+        var tile = new DrawingGroup();
+        using (var tileContext = tile.Open())
+        {
+            tileContext.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, spacing, spacing));
+            tileContext.DrawEllipse(Brush(Colors.GridMajor), null, new Point(0, 0), radius, radius);
+            tileContext.DrawEllipse(Brush(Colors.GridMajor), null, new Point(spacing, 0), radius, radius);
+            tileContext.DrawEllipse(Brush(Colors.GridMajor), null, new Point(0, spacing), radius, radius);
+            tileContext.DrawEllipse(Brush(Colors.GridMajor), null, new Point(spacing, spacing), radius, radius);
+        }
+        var brush = new DrawingBrush(tile)
+        {
+            TileMode = TileMode.Tile,
+            Viewport = new Rect(PositiveModulo(_root.PanX, spacing), PositiveModulo(_root.PanY, spacing), spacing, spacing),
+            ViewportUnits = BrushMappingMode.Absolute,
+            Viewbox = new Rect(0, 0, spacing, spacing),
+            ViewboxUnits = BrushMappingMode.Absolute,
+            Stretch = Stretch.None
+        };
+        brush.Freeze();
+        context.DrawRectangle(brush, null, size);
+    }
+
+    private static double PositiveModulo(double value, double modulus) => (value % modulus + modulus) % modulus;
+
+    private void DrawConnections(DrawingContext context)
+    {
+        var session = _session!;
+        foreach (var connection in session.Document.Connections)
+        {
+            var source = WorkflowDesignerInteraction.FindPortPoint(session, connection.FromNodeId, connection.FromPort, WorkflowPortDirection.Output, connection.FromSide);
+            var target = WorkflowDesignerInteraction.FindPortPoint(session, connection.ToNodeId, connection.ToPort, WorkflowPortDirection.Input, connection.ToSide);
+            if (!source.HasValue || !target.HasValue) continue;
+            var selected = ReferenceEquals(session.SelectedConnection, connection);
+            var color = selected ? Colors.Selected : connection.Enabled ? Colors.Connection : Colors.DisabledConnection;
+            var pen = new Pen(Brush(color), selected ? 2.5 : 1.5) { LineJoin = PenLineJoin.Round };
+            if (!connection.Enabled) pen.DashStyle = DashStyles.Dash;
+            pen.Freeze();
+            var points = WorkflowDesignerInteraction.GetConnectionPath(session, connection, source.Value, target.Value)
+                .Select(point => new Point(point.X, point.Y)).ToArray();
+            context.DrawGeometry(null, pen, Polyline(points));
+            DrawInsetArrow(context, Brush(color), points, session.Zoom);
+            DrawConnectionLabel(context, connection);
+            if (selected) DrawWaypointHandles(context, connection);
+        }
+    }
+
     private void DrawNode(DrawingContext context, WorkflowCanvasNode item)
     {
-        if (_session is null)
-            return;
-        var zoom = _session.Zoom;
-        var rect = WorkflowDesignerGeometry.GetNodeScreenRect(_session, item);
-        var bounds = new Rect(rect.X, rect.Y, rect.Width, rect.Height);
-        var selected = _session.SelectedNodeIds.Contains(item.Node.Id);
-        var style = WorkflowDesignerPalette.GetNodeStyle(_session.GetNodeVisualState(item.Node.Id), selected);
-        var corner = WorkflowDesignerGeometry.NodeCornerRadius(zoom);
+        var session = _session!;
+        var zoom = session.Zoom;
+        var rect = WorkflowDesignerGeometry.GetNodeScreenRect(session, item);
+        var selected = session.SelectedNodeIds.Contains(item.Node.Id);
+        var expanded = session.IsExpanded(item.Node.Id);
+        var frame = ToRect(rect);
+        var radius = WorkflowDesignerGeometry.NodeCornerRadius(zoom);
+        if (expanded)
+        {
+            var dash = new Pen(Brush(selected ? Colors.Selected : Colors.NodeBorder), Math.Max(1, 1.5 * Math.Min(1.5, zoom))) { DashStyle = DashStyles.Dash };
+            dash.Freeze();
+            context.DrawRoundedRectangle(Brush(Colors.NodeHeader.WithAlpha(70)), dash, frame, radius, radius);
+            rect = rect with { Height = Math.Min(rect.Height, item.Height * zoom) };
+        }
+        var bounds = ToRect(rect);
+        var state = session.GetNodeVisualState(item.Node.Id);
+        if (state is not (WorkflowNodeVisualState.Running or WorkflowNodeVisualState.Paused) && HasDiagnosticError(item.Node.Id))
+            state = WorkflowNodeVisualState.Failed;
+        var style = Colors.GetNodeStyle(state, selected);
         if (style.Glow.A > 0)
         {
             var glow = Math.Max(1, WorkflowDesignerPalette.GlowWidth * zoom);
-            var outer = bounds;
-            outer.Inflate(glow / 2, glow / 2);
-            context.DrawRoundedRectangle(null, new Pen(Brush(style.Glow), glow), outer, corner + glow / 2, corner + glow / 2);
+            var glowRect = bounds;
+            glowRect.Inflate(glow / 2, glow / 2);
+            context.DrawRoundedRectangle(null, Pen(style.Glow, glow), glowRect, radius + glow / 2, radius + glow / 2);
         }
-        context.DrawRoundedRectangle(Brush(WorkflowDesignerPalette.NodeBody), null, bounds, corner, corner);
-        var rows = WorkflowDesignerGeometry.GetNodeRows(_session, item);
+        var outline = new RectangleGeometry(bounds, radius, radius);
+        context.DrawGeometry(Brush(Colors.NodeBody), null, outline);
+        var rows = WorkflowDesignerGeometry.GetNodeRows(session, item);
         var headerHeight = Math.Min(rect.Height, WorkflowDesignerGeometry.HeaderHeight * zoom);
-        context.PushClip(new RectangleGeometry(bounds, corner, corner));
-        context.DrawRectangle(Brush(WorkflowDesignerPalette.NodeHeader), null, new Rect(rect.X, rect.Y, Math.Max(0, rect.Width), Math.Max(0, headerHeight)));
+        context.PushClip(outline);
+        context.DrawRectangle(Brush(Colors.NodeHeader), null, new Rect(bounds.X, bounds.Y, bounds.Width, headerHeight));
         context.Pop();
-        DrawRowSeparators(context, rect, rows, zoom);
-        context.DrawRoundedRectangle(
-            null,
-            new Pen(Brush(style.Border), WorkflowDesignerGeometry.NodeBorderWidth(zoom, style.BorderWidth)),
-            bounds,
-            corner,
-            corner);
+        if (rows.Count > 0)
+        {
+            var headerBottom = rect.Y + WorkflowDesignerGeometry.HeaderHeight * zoom;
+            context.DrawLine(Pen(Colors.RowSeparator, 1), new Point(rect.X + 1, headerBottom), new Point(rect.X + rect.Width - 1, headerBottom));
+        }
+        context.DrawGeometry(null, Pen(style.Border, WorkflowDesignerGeometry.NodeBorderWidth(zoom, style.BorderWidth)), outline);
 
-        var orderText = WorkflowDesignerInteraction.GetRuntimeOrderText(_session, item);
-        var durationText = WorkflowDesignerInteraction.GetRuntimeDurationText(_session, item);
+        var orderText = WorkflowDesignerInteraction.GetRuntimeOrderText(session, item);
+        var durationText = WorkflowDesignerInteraction.GetRuntimeDurationText(session, item);
+        var verdictText = WorkflowDesignerInteraction.GetRuntimeVerdictText(session, item);
         var detailSize = Math.Max(3, WorkflowDesignerGeometry.DetailFontPixels * zoom);
         var layout = WorkflowDesignerGeometry.CalculateNodeHeaderLayout(
-            rect,
-            zoom,
-            string.IsNullOrEmpty(orderText) ? 0 : MeasureTextWidth(orderText!, detailSize, FontWeights.Normal),
-            string.IsNullOrEmpty(durationText) ? 0 : MeasureTextWidth(durationText!, detailSize, FontWeights.Normal));
-        var indicator = layout.IndicatorBounds;
-        context.DrawEllipse(Brush(style.Indicator), null, new Point(indicator.X + indicator.Width / 2, indicator.Y + indicator.Height / 2),
-            indicator.Width / 2, indicator.Height / 2);
-        DrawIcon(context, _session.GetNodeIcon(item.Node), layout.IconBounds, WorkflowDesignerPalette.Icon);
-        DrawTextClipped(
-            context,
-            item.Node.Title,
-            layout.TitleBounds.X,
-            layout.TitleBounds.Y,
-            layout.TitleBounds.Width,
-            layout.TitleBounds.Height,
-            layout.TitleFontSize,
-            FontWeights.Normal,
-            Brush(WorkflowDesignerPalette.Title));
-        DrawRuntimeInfo(context, layout, style, orderText, durationText);
+            rect, zoom, MeasureWidth(orderText, detailSize), MeasureWidth(WorkflowDesignerInteraction.GetRuntimeDetailText(session, item), detailSize), session.RuntimeSnapshot is not null);
+        var indicator = ToRect(layout.IndicatorBounds);
+        context.DrawEllipse(Brush(style.Indicator), null, new Point(indicator.X + indicator.Width / 2, indicator.Y + indicator.Height / 2), indicator.Width / 2, indicator.Height / 2);
+        DrawIcon(context, session.GetNodeIcon(item.Node), layout.IconBounds, Colors.Icon);
+        DrawTextIn(context, item.Node.Title, ToRect(layout.TitleBounds), layout.TitleFontSize, Colors.Title, TextAlignment.Left);
+        if (!string.IsNullOrEmpty(orderText) && layout.OrderBounds.Width > 0)
+        {
+            var badge = ToRect(layout.OrderBounds);
+            context.DrawRoundedRectangle(Brush(style.BadgeBackground), null, badge, badge.Height / 2, badge.Height / 2);
+            DrawTextIn(context, orderText!, badge, detailSize, style.BadgeText, TextAlignment.Center);
+        }
+        if (!string.IsNullOrEmpty(durationText) && layout.DurationBounds.Width > 0)
+            DrawTextIn(context, durationText!, ToRect(layout.DurationBounds), detailSize, Colors.Duration, TextAlignment.Right);
+        // 判定（OK 绿 / NG 红）画在耗时左边，同一块区域左对齐。
+        if (verdictText is not null && layout.DurationBounds.Width > 0)
+            DrawTextIn(context, verdictText, ToRect(layout.DurationBounds), detailSize, WorkflowDesignerInteraction.VerdictColor(verdictText), TextAlignment.Left, bold: true);
 
-        var emphasized = _hoverNodeId == item.Node.Id || _mode is InteractionMode.Connect or InteractionMode.MovePort;
+        var emphasized = _hoverNodeId == item.Node.Id && ReferenceEquals(_hoverSession, session)
+            || _mode is InteractionMode.Connect or InteractionMode.MovePort && ReferenceEquals(_paintActive, session);
         DrawPorts(context, item, WorkflowPortDirection.Input, emphasized);
         DrawPorts(context, item, WorkflowPortDirection.Output, emphasized);
-        DrawDataPorts(context, item, rect);
-        DrawConnectionOverrideEndpoints(context, item);
+        DrawConnectionOverrideEndpoints(context, item, WorkflowPortDirection.Input);
+        DrawConnectionOverrideEndpoints(context, item, WorkflowPortDirection.Output);
         DrawConnectionInputTargets(context, item);
-        if (selected)
-            DrawPortSideTargets(context, item, bounds);
-    }
-
-    /// <summary>标题行与正文之间、侧边端口行与外置数据行之间的分隔线。</summary>
-    private static void DrawRowSeparators(DrawingContext context, WorkflowDesignerRect rect, WorkflowNodeRows rows, double zoom)
-    {
-        if (rows.Count == 0) return;
-        var pen = Freeze(new Pen(Brush(WorkflowDesignerPalette.RowSeparator), 1));
-        var headerBottom = rect.Y + WorkflowDesignerGeometry.HeaderHeight * zoom;
-        context.DrawLine(pen, new Point(rect.X + 1, headerBottom), new Point(rect.X + rect.Width - 1, headerBottom));
-        if (rows.DataRows > 0 && rows.TopLabelRows + rows.SideRows > 0)
-        {
-            var (top, _) = WorkflowDesignerGeometry.GetDataBand(rect, zoom, rows);
-            var inset = 8 * zoom;
-            context.DrawLine(pen, new Point(rect.X + inset, top), new Point(rect.X + rect.Width - inset, top));
-        }
+        if (selected) DrawPortSideTargets(context, item, frame);
+        if (expanded) DrawExpandedContent(context, item, frame);
     }
 
     /// <summary>以线框描边绘制 24×24 视图框的矢量图标，缩放到目标区域。</summary>
-    private static void DrawIcon(DrawingContext context, WorkflowNodeIcon icon, WorkflowDesignerRect bounds, WorkflowColor color)
+    internal static void DrawIcon(DrawingContext context, WorkflowNodeIcon icon, WorkflowDesignerRect bounds, WorkflowColor color)
     {
         if (bounds.Width < 4) return;
         context.DrawGeometry(null, IconPen(color, bounds.Width), IconGeometry(icon, bounds));
     }
 
-    /// <summary>把图标子路径转换为 WPF 几何，缩放到目标区域。</summary>
+    /// <summary>把节点图标转成 WPF 几何，缩放到目标区域。</summary>
     internal static Geometry IconGeometry(WorkflowNodeIcon icon, WorkflowDesignerRect bounds)
     {
         var scale = bounds.Width / WorkflowNodeIcon.ViewBox;
@@ -645,384 +486,195 @@ public sealed class WorkflowDesignerControl : FrameworkElement
     }
 
     /// <summary>图标描边画笔：圆头圆角，线宽随图标尺寸等比。</summary>
-    internal static Pen IconPen(WorkflowColor color, double size) => Freeze(new Pen(Brush(color), Math.Max(1, WorkflowNodeIcon.StrokeWidth * size / WorkflowNodeIcon.ViewBox))
-    {
-        StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round
-    });
+    internal static Pen IconPen(WorkflowColor color, double size) =>
+        RoundPen(color, Math.Max(1, WorkflowNodeIcon.StrokeWidth * size / WorkflowNodeIcon.ViewBox));
 
-    /// <summary>
-    /// 在节点右边缘对应行绘制外置数据成员：成员名称右对齐，端口为淡紫空心菱形。
-    /// </summary>
-    private void DrawDataPorts(DrawingContext context, WorkflowCanvasNode node, WorkflowDesignerRect rect)
+    private void DrawNoticeBadges(DrawingContext context)
     {
-        if (_session is null || node.ExposedOutputMembers.Count == 0) return;
-        var ports = WorkflowDesignerGeometry.GetDataPortPoints(_session, node);
-        if (ports.Count == 0) return;
-        var zoom = _session.Zoom;
-        var size = Math.Max(2.5, 4.5 * zoom);
-        var rowHeight = WorkflowDesignerGeometry.RowHeight * zoom;
-        var border = Freeze(new Pen(Brush(WorkflowDesignerPalette.DataPort), Math.Max(1, 1.5 * Math.Min(1, zoom))));
-        var fill = Brush(WorkflowDesignerPalette.NodeBody);
-        var text = Brush(WorkflowDesignerPalette.DataLabel);
-        foreach (var (member, point) in ports)
+        var session = _session!;
+        if (session.Notices is null) return;
+        foreach (var node in session.Document.Nodes)
         {
-            var left = rect.X + 10 * zoom;
-            DrawTextClipped(context, member.DisplayName, left, point.Y - rowHeight / 2,
-                Math.Max(0, point.X - left - size - 6 * zoom), rowHeight,
-                Math.Max(3, WorkflowDesignerGeometry.DetailFontPixels * zoom), FontWeights.Normal, text, TextAlignment.Right);
-            var geometry = new StreamGeometry();
-            using (var figure = geometry.Open())
-            {
-                figure.BeginFigure(new Point(point.X, point.Y - size), true, true);
-                figure.PolyLineTo(new[] { new Point(point.X + size, point.Y), new Point(point.X, point.Y + size), new Point(point.X - size, point.Y) }, true, true);
-            }
-            geometry.Freeze();
-            context.DrawGeometry(fill, border, geometry);
+            var count = session.GetNodeNotices(node.Node.Id).Count;
+            if (count == 0) continue;
+            var bounds = ToRect(WorkflowDesignerGeometry.NoticeBadgeBounds(WorkflowDesignerGeometry.GetNodeScreenRect(session, node), session.Zoom, count));
+            context.DrawRoundedRectangle(Brush(Colors.Notice), Pen(Colors.Canvas, Math.Max(1.5, 2 * session.Zoom)), bounds, bounds.Height / 2, bounds.Height / 2);
+            DrawTextIn(context, WorkflowDesignerGeometry.NoticeBadgeText(count), bounds, Math.Max(9, 11 * session.Zoom), Colors.NoticeText, TextAlignment.Center, bold: true);
         }
     }
 
-    private static Brush DataPortBrush => Brush(WorkflowDesignerPalette.DataPort);
-
-    /// <summary>绘制数据端口到下游节点的虚线数据连线，表示该参数绑定到了这个输出成员。</summary>
-    private void DrawDataLinks(DrawingContext context)
+    private void DrawDiagnosticBadges(DrawingContext context)
     {
-        if (_session is null) return;
-        var links = _session.GetDataLinks();
-        if (links.Count == 0) return;
-        var nodes = _session.Canvas.Nodes.ToDictionary(node => node.Node.Id, StringComparer.Ordinal);
-        var pen = new Pen(Brush(WorkflowDesignerPalette.DataPort.WithAlpha(170)), 1.5) { DashStyle = DashStyles.Dash };
-        foreach (var link in links.DistinctBy(link => (link.SourceNodeId, link.Member, link.ConsumerNodeId)))
+        var session = _session!;
+        if (_nodeDiagnostics.Count == 0) return;
+        foreach (var node in session.Document.Nodes)
         {
-            if (!nodes.TryGetValue(link.SourceNodeId, out var source) || !nodes.TryGetValue(link.ConsumerNodeId, out var consumer)) continue;
-            var from = WorkflowDesignerGeometry.GetDataPortPoints(_session, source).FirstOrDefault(port => port.Member.Name == link.Member);
-            if (from.Member is null) continue;
-            var to = WorkflowDesignerInteraction.GetSideCenter(
-                WorkflowDesignerGeometry.GetNodeScreenRect(_session, consumer), WorkflowPortSide.Left, _session.Zoom,
-                WorkflowDesignerGeometry.GetNodeRows(_session, consumer));
-            DrawDataCurve(context, pen, from.Point, to);
-            var radius = Math.Max(2, 3 * _session.Zoom);
-            context.DrawEllipse(DataPortBrush, null, new Point(to.X, to.Y), radius, radius);
+            if (NodeDiagnostics(node.Node.Id) is null) continue;
+            var error = HasDiagnosticError(node.Node.Id);
+            var bounds = ToRect(WorkflowDesignerGeometry.DiagnosticBadgeBounds(WorkflowDesignerGeometry.GetNodeScreenRect(session, node), session.Zoom));
+            var color = error ? Colors.Failed : Colors.Notice;
+            context.DrawEllipse(Brush(color), Pen(Colors.Canvas, Math.Max(1.5, 2 * session.Zoom)),
+                new Point(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2), bounds.Width / 2, bounds.Height / 2);
+            DrawTextIn(context, "!", bounds, Math.Max(9, 12 * session.Zoom), color.ReadableOn(), TextAlignment.Center, bold: true);
         }
     }
 
-    private static void DrawDataCurve(DrawingContext context, Pen pen, WorkflowPoint from, WorkflowPoint to)
+    private Rect DrawChip(DrawingContext context, string text, WorkflowColor accent, double? right, double top)
     {
-        var offset = Math.Max(30, Math.Abs(to.X - from.X) / 2);
-        var geometry = new StreamGeometry();
-        using (var figure = geometry.Open())
-        {
-            figure.BeginFigure(new Point(from.X, from.Y), false, false);
-            figure.BezierTo(new Point(from.X + offset, from.Y), new Point(to.X - offset, to.Y), new Point(to.X, to.Y), true, false);
-        }
-        geometry.Freeze();
-        context.DrawGeometry(null, pen, geometry);
+        var size = 12.5;
+        var textWidth = MeasureWidth(text, size);
+        const double dot = 8;
+        var width = textWidth + dot + 30;
+        const double height = 28;
+        var x = right is { } r ? r - width : 12;
+        var bounds = new Rect(x, top, width, height);
+        context.DrawRoundedRectangle(Brush(Colors.Overlay.WithAlpha(245)), Pen(accent, 1.5), bounds, height / 2, height / 2);
+        context.DrawEllipse(Brush(accent), null, new Point(bounds.X + 12 + dot / 2, bounds.Y + height / 2), dot / 2, dot / 2);
+        DrawTextIn(context, text, new Rect(bounds.X + 12 + dot + 6, bounds.Y, width - dot - 18, height), size, Colors.OverlayText, TextAlignment.Left);
+        return bounds;
     }
 
-    /// <summary>
-    /// 松开数据端口拖线：落在可接收该数据的节点上时建立绑定；目标节点有多个兼容参数时弹出菜单选择。
-    /// </summary>
-    private void CompleteDataLink(WorkflowCanvasNode source, WorkflowOutputMember member, Point location)
+    private void DrawCanvasDiagnostics(DrawingContext context)
     {
-        if (_session is null) return;
-        var target = WorkflowDesignerInteraction.HitNode(_session, location.X, location.Y);
-        if (target is null || ReferenceEquals(target, source)) return;
-        var targets = _session.GetDataPortTargets(source.Node.Id, member.Name, target.Node.Id);
-        void Bind(WorkflowDataPortTarget item)
-        {
-            try { _session.BindDataPort(source.Node.Id, member.Name, item); }
-            catch (Exception exception) when (exception is InvalidOperationException or ArgumentException)
-            {
-                InteractionError?.Invoke(this, exception.Message);
-            }
-        }
-        if (targets.Count == 0)
-        {
-            InteractionError?.Invoke(this,
-                $"“{target.Node.Title}”没有可绑定“{member.DisplayName}”的参数：类型不兼容，或该节点不在“{source.Node.Title}”之后执行。");
-            return;
-        }
-        if (targets.Count == 1)
-        {
-            Bind(targets[0]);
-            return;
-        }
-        var menu = new System.Windows.Controls.ContextMenu { PlacementTarget = this, Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint };
-        menu.Items.Add(new System.Windows.Controls.MenuItem { Header = $"将“{member.DisplayName}”绑定到：", IsEnabled = false });
-        foreach (var item in targets)
-        {
-            var entry = new System.Windows.Controls.MenuItem { Header = item.DisplayName };
-            entry.Click += (_, _) => Bind(item);
-            menu.Items.Add(entry);
-        }
-        menu.IsOpen = true;
+        _canvasDiagnosticBounds = null;
+        if (_canvasDiagnostics.Count == 0) return;
+        var error = _canvasDiagnostics.Any(item => item.Severity == WorkflowValidationSeverity.Error);
+        var text = $"{(error ? "流程错误" : "流程警告")} {WorkflowDesignerGeometry.NoticeBadgeText(_canvasDiagnostics.Count)}";
+        _canvasDiagnosticBounds = DrawChip(context, text, error ? Colors.Failed : Colors.Notice, null, 12);
     }
 
-    // 连线右键菜单：编辑备注、启用/停用并行分支、删除连线。
-    private void ShowConnectionMenu(WorkflowConnectionModel connection)
+    private void DrawCanvasNotices(DrawingContext context)
     {
-        if (_session is null) return;
-        var session = _session;
-        var menu = new System.Windows.Controls.ContextMenu { PlacementTarget = this, Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint };
-        menu.Items.Add(new System.Windows.Controls.MenuItem { Header = WorkflowDesignerInteraction.GetConnectionLabel(session, connection), IsEnabled = false });
-        void Item(string header, Action action)
-        {
-            var item = new System.Windows.Controls.MenuItem { Header = header };
-            item.Click += (_, _) => action();
-            menu.Items.Add(item);
-        }
-        Item("编辑备注…", () => EditConnectionNote(connection));
-        if (WorkflowDesignerInteraction.CanDisableConnection(session, connection))
-            Item(connection.Enabled ? "停用分支" : "启用分支", () => Guard(() => session.SetConnectionEnabled(connection, !connection.Enabled)));
-        menu.Items.Add(new System.Windows.Controls.Separator());
-        Item("删除连线", () => session.RemoveConnection(connection));
-        menu.IsOpen = true;
+        _canvasNoticeBounds = null;
+        if (_root?.Notices is null) return;
+        var notices = _root.GetCanvasNotices();
+        if (notices.Count == 0) return;
+        var top = 12d;
+        if (TryCreateOverviewMapLayout(out var overview)) top = overview.MapBounds.Bottom + 8;
+        _canvasNoticeBounds = DrawChip(context, $"画布提示 {WorkflowDesignerGeometry.NoticeBadgeText(notices.Count)}", Colors.Notice, ActualWidth - 12, top);
     }
 
-    // 备注只用于显示；端口的固定语义不可编辑，留空恢复默认。
-    private void EditConnectionNote(WorkflowConnectionModel connection)
-    {
-        if (_session is null) return;
-        var session = _session;
-        var input = new System.Windows.Controls.TextBox { Text = connection.Note ?? "", MaxLength = 64, Margin = new Thickness(0, 6, 0, 10) };
-        var ok = new System.Windows.Controls.Button { Content = "确定", IsDefault = true, Width = 76, Margin = new Thickness(0, 0, 8, 0) };
-        var cancel = new System.Windows.Controls.Button { Content = "取消", IsCancel = true, Width = 76 };
-        var buttons = new System.Windows.Controls.StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        buttons.Children.Add(ok); buttons.Children.Add(cancel);
-        var body = new System.Windows.Controls.StackPanel { Margin = new Thickness(12) };
-        body.Children.Add(new System.Windows.Controls.TextBlock
-        {
-            Text = $"固定语义：{WorkflowPorts.GetDisplayName(connection.FromPort)}（不可修改）。备注只用于显示，留空恢复默认。",
-            TextWrapping = TextWrapping.Wrap
-        });
-        body.Children.Add(input); body.Children.Add(buttons);
-        var dialog = new Window
-        {
-            Title = "编辑连线备注", Content = body, Width = 400, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner, Owner = Window.GetWindow(this), ShowInTaskbar = false
-        };
-        ok.Click += (_, _) => dialog.DialogResult = true;
-        dialog.Loaded += (_, _) => { input.Focus(); input.SelectAll(); };
-        if (dialog.ShowDialog() == true) Guard(() => session.SetConnectionNote(connection, input.Text));
-    }
-
-    private void Guard(Action action)
-    {
-        try { action(); }
-        catch (Exception exception) when (exception is InvalidOperationException or ArgumentException) { InteractionError?.Invoke(this, exception.Message); }
-    }
-
-    /// <summary>在标题行右侧绘制执行序号徽标（异常时为红底）和中性色耗时。</summary>
-    private static void DrawRuntimeInfo(
-        DrawingContext context,
-        WorkflowNodeHeaderLayout layout,
-        WorkflowNodeVisualStyle style,
-        string? order,
-        string? duration)
-    {
-        if (!string.IsNullOrEmpty(order) && layout.OrderBounds.Width > 0)
-        {
-            var badge = layout.OrderBounds;
-            context.DrawRoundedRectangle(Brush(style.BadgeBackground), null,
-                new Rect(badge.X, badge.Y, badge.Width, badge.Height), badge.Height / 2, badge.Height / 2);
-            DrawTextClipped(context, order!, badge.X, badge.Y, badge.Width, badge.Height,
-                layout.DetailFontSize, FontWeights.Normal, Brush(style.BadgeText), TextAlignment.Center);
-        }
-        if (!string.IsNullOrEmpty(duration) && layout.DurationBounds.Width > 0)
-        {
-            var bounds = layout.DurationBounds;
-            DrawTextClipped(context, duration!, bounds.X, bounds.Y, bounds.Width, bounds.Height,
-                layout.DetailFontSize, FontWeights.Normal, Brush(WorkflowDesignerPalette.Duration), TextAlignment.Right);
-        }
-    }
-
-    /// <summary>连接拖动期间绘制所有可用输入端点。</summary>
-    /// <param name="context">绘图上下文或当前编辑上下文。</param>
-    /// <param name="node">目标画布节点。</param>
     private void DrawConnectionInputTargets(DrawingContext context, WorkflowCanvasNode node)
     {
-        if (_session is null
-            || _mode != InteractionMode.Connect
-            || _connectionStart?.Port.Direction != WorkflowPortDirection.Output
-            || _connectionStart?.Node == node)
-        {
+        var session = _session!;
+        if (_mode != InteractionMode.Connect || _connectionStart?.Port.Direction != WorkflowPortDirection.Output || _connectionStart?.Node == node)
             return;
-        }
-        var ports = _session.GetPorts(node.Node.Id, WorkflowPortDirection.Input);
+        var ports = session.GetPorts(node.Node.Id, WorkflowPortDirection.Input);
         if (ports.Count == 0) return;
-        var fill = Brush(WorkflowDesignerPalette.NodeBody);
-        var border = Freeze(new Pen(Brush(WorkflowDesignerPalette.PortHighlight), 1.5));
-        var radius = WorkflowDesignerGeometry.PortScreenRadius(_session.Zoom, true);
+        var radius = WorkflowDesignerGeometry.PortScreenRadius(session.Zoom, true);
         foreach (var port in ports)
         foreach (var side in Polyfill.GetEnumValues<WorkflowPortSide>())
         {
-            var point = WorkflowDesignerGeometry.GetPortScreenPoint(_session, node, port, ports, side);
-            context.DrawEllipse(fill, border, new Point(point.X, point.Y), radius, radius);
+            var point = WorkflowDesignerGeometry.GetPortScreenPoint(session, node, port, ports, side);
+            context.DrawEllipse(Brush(Colors.NodeBody), Pen(Colors.PortHighlight, 1.5), new Point(point.X, point.Y), radius, radius);
         }
     }
 
-    /// <summary>在选中节点四边绘制端口移动目标。</summary>
-    /// <param name="context">绘图上下文或当前编辑上下文。</param>
-    /// <param name="node">目标画布节点。</param>
-    /// <param name="bounds">绘制或命中边界。</param>
     private void DrawPortSideTargets(DrawingContext context, WorkflowCanvasNode node, Rect bounds)
     {
-        var active = _mode == InteractionMode.MovePort && _connectionStart?.Node == node
-            ? _portDropSide
-            : null;
+        var session = _session!;
+        var active = _mode == InteractionMode.MovePort && _connectionStart?.Node == node ? _portDropSide : null;
         foreach (var side in Polyfill.GetEnumValues<WorkflowPortSide>())
         {
-            if (_session is not null && WorkflowDesignerInteraction.HasConnectedEndpointAtSide(_session, node, side))
-                continue;
+            if (WorkflowDesignerInteraction.HasConnectedEndpointAtSide(session, node, side)) continue;
             var anchor = WorkflowDesignerInteraction.GetSideCenter(
-                new WorkflowDesignerRect(bounds.X, bounds.Y, bounds.Width, bounds.Height), side, _session?.Zoom ?? 1,
-                _session is null ? default : WorkflowDesignerGeometry.GetNodeRows(_session, node));
-            var center = new Point(anchor.X, anchor.Y);
+                new WorkflowDesignerRect(bounds.X, bounds.Y, bounds.Width, bounds.Height), side, session.Zoom, WorkflowDesignerGeometry.GetNodeRows(session, node));
             var highlighted = active == side;
-            // 选中节点四边的换边把手：空闲时为节点底色的小空心圈，拖到某一边时放大并以选中色填充。
-            var radius = Math.Max(3, (highlighted ? 6 : 4.5) * (_session?.Zoom ?? 1));
-            var fill = Brush(highlighted ? WorkflowDesignerPalette.Selected : WorkflowDesignerPalette.NodeBody);
-            var border = new Pen(Brush(highlighted ? WorkflowDesignerPalette.Title : WorkflowDesignerPalette.Port), 1.5);
-            context.DrawEllipse(fill, border, center, radius, radius);
+            var radius = Math.Max(3, (highlighted ? 6 : 4.5) * session.Zoom);
+            context.DrawEllipse(Brush(highlighted ? Colors.Selected : Colors.NodeBody), Pen(highlighted ? Colors.Title : Colors.Port, 1.5),
+                new Point(anchor.X, anchor.Y), radius, radius);
         }
     }
 
-    /// <summary>
-    /// 绘制节点指定方向的端口及名称。已连线端口为直径 6 的小圆点，未连线端口平时不画，悬停节点或拖线时以空心圈放大显示；
-    /// 失败端口为红色。同方向有多个端口时名称写在对应行内，未连线也显示，便于找到出口。
-    /// </summary>
-    /// <param name="context">绘图上下文或当前编辑上下文。</param>
-    /// <param name="node">目标画布节点。</param>
-    /// <param name="direction">端口方向。</param>
-    /// <param name="emphasized">是否放大显示（悬停节点或拖线中）。</param>
     private void DrawPorts(DrawingContext context, WorkflowCanvasNode node, WorkflowPortDirection direction, bool emphasized)
     {
-        if (_session is null)
-            return;
-        var ports = _session.GetPorts(node.Node.Id, direction);
-        var rect = WorkflowDesignerGeometry.GetNodeScreenRect(_session, node);
-        var labeled = WorkflowDesignerInteraction.ShouldDrawPortLabel(_session, node, direction);
+        var session = _session!;
+        var ports = session.GetPorts(node.Node.Id, direction);
+        var rect = WorkflowDesignerGeometry.GetNodeScreenRect(session, node);
+        var labeled = WorkflowDesignerInteraction.ShouldDrawPortLabel(session, node, direction);
+        var size = Math.Max(3, WorkflowDesignerGeometry.DetailFontPixels * session.Zoom);
         foreach (var port in ports)
         {
             var side = node.GetPortSide(port);
-            var point = WorkflowDesignerGeometry.GetPortScreenPoint(_session, node, port, ports);
+            var point = WorkflowDesignerGeometry.GetPortScreenPoint(session, node, port, ports);
             var failed = direction == WorkflowPortDirection.Output && port.Key == WorkflowPorts.Failed;
             if (labeled)
-                DrawPortLabel(context, failed ? WorkflowDesignerPalette.FailedPortLabel : WorkflowDesignerPalette.PortLabel,
-                    rect, side, point, ports.Count(item => node.GetPortSide(item) == side), WorkflowPorts.GetDisplayName(port.Key));
-            var connected = WorkflowDesignerInteraction.IsPortConnectedAtSide(_session, node, port, side);
+            {
+                var (bounds, alignment) = WorkflowDesignerGeometry.GetPortLabelBounds(rect, session.Zoom, side, point, ports.Count(item => node.GetPortSide(item) == side));
+                if (bounds.Width > 0)
+                    DrawTextIn(context, WorkflowPorts.GetDisplayName(port.Key), ToRect(bounds), size, failed ? Colors.FailedPortLabel : Colors.PortLabel,
+                        alignment switch { < 0 => TextAlignment.Left, > 0 => TextAlignment.Right, _ => TextAlignment.Center });
+            }
+            var connected = WorkflowDesignerInteraction.IsPortConnectedAtSide(session, node, port, side);
             if (connected || emphasized)
-                DrawPortDot(context, point, failed ? WorkflowDesignerPalette.FailedPort : WorkflowDesignerPalette.Port, connected, emphasized);
+                DrawPortDot(context, point, failed ? Colors.FailedPort : Colors.Port, connected, emphasized);
         }
     }
 
-    /// <summary>绘制端口圆点：已连线为实心，未连线为空心圈。</summary>
     private void DrawPortDot(DrawingContext context, WorkflowPoint point, WorkflowColor color, bool filled, bool emphasized)
     {
         var radius = WorkflowDesignerGeometry.PortScreenRadius(_session?.Zoom ?? 1, emphasized);
-        context.DrawEllipse(
-            Brush(filled ? color : WorkflowDesignerPalette.NodeBody),
-            new Pen(Brush(filled ? WorkflowDesignerPalette.Canvas : color), filled ? 1 : 1.5),
-            new Point(point.X, point.Y),
-            radius,
-            radius);
+        context.DrawEllipse(Brush(filled ? color : Colors.NodeBody), Pen(filled ? Colors.Canvas : color, filled ? 1 : 1.5), new Point(point.X, point.Y), radius, radius);
     }
 
-    /// <summary>绘制框选区域。</summary>
-    /// <param name="context">绘图上下文或当前编辑上下文。</param>
-    private void DrawMarquee(DrawingContext context)
+    private void DrawConnectionOverrideEndpoints(DrawingContext context, WorkflowCanvasNode node, WorkflowPortDirection direction)
     {
-        if (_mode != InteractionMode.Marquee)
-            return;
-        var rect = NormalizeRectangle(_marqueeStart, _marqueeCurrent);
-        context.DrawRectangle(
-            Freeze(new SolidColorBrush(Color.FromArgb(35, 56, 189, 248))),
-            new Pen(Freeze(new SolidColorBrush(Color.FromRgb(56, 189, 248))), 1)
-            {
-                DashStyle = DashStyles.Dash
-            },
-            rect);
+        var session = _session!;
+        var ports = session.GetPorts(node.Node.Id, direction);
+        foreach (var (port, side) in WorkflowDesignerInteraction.GetSideOverrideEndpoints(session, node, direction))
+        {
+            var target = WorkflowDesignerGeometry.GetPortScreenPoint(session, node, port, ports, side);
+            var failed = direction == WorkflowPortDirection.Output && port.Key == WorkflowPorts.Failed;
+            DrawPortDot(context, target, failed ? Colors.FailedPort : Colors.Port, true, false);
+        }
     }
 
-    /// <summary>返回指定屏幕坐标命中的端口；从输出端口拖出连接时，其他节点输入端口的四边均可命中。</summary>
-    private WorkflowPortHit? HitPort(double x, double y, WorkflowPortDirection direction) =>
-        _session is null
-            ? null
-            : WorkflowDesignerInteraction.HitPort(_session, x, y, direction,
-                _mode == InteractionMode.Connect && _connectionStart?.Port.Direction == WorkflowPortDirection.Output
-                    ? _connectionStart.Value.Node
-                    : null);
-
-    /// <summary>处理 WPF Session 依赖属性变化并切换事件订阅。</summary>
-    private static void OnSessionPropertyChanged(
-        DependencyObject dependencyObject,
-        DependencyPropertyChangedEventArgs eventArgs)
+    private void DrawConnectionLabel(DrawingContext context, WorkflowConnectionModel connection)
     {
-        var control = (WorkflowDesignerControl)dependencyObject;
-        if (control._session is not null)
-            control._session.Changed -= control.OnDesignerSessionChanged;
-        control.CancelInteraction();
-        control._session = (WorkflowDesignerSession?)eventArgs.NewValue;
-        if (control._session is not null)
-            control._session.Changed += control.OnDesignerSessionChanged;
-        control.InvalidateVisual();
+        var session = _session!;
+        if (!WorkflowDesignerInteraction.ShouldDrawConnectionLabel(session, connection)) return;
+        var rect = GetConnectionLabelBounds(session, connection);
+        context.DrawRoundedRectangle(Brush(Colors.LabelBackground), Pen(Colors.LabelBorder, 1), rect, rect.Height / 2, rect.Height / 2);
+        DrawTextIn(context, WorkflowDesignerInteraction.GetConnectionLabelDisplay(session, connection), rect,
+            Math.Max(3, WorkflowDesignerGeometry.DetailFontPixels * session.Zoom),
+            connection.Enabled ? Colors.LabelText : Colors.DisabledLabelText, TextAlignment.Center);
     }
 
-    /// <summary>取消尚未提交的交互并还原临时修改。</summary>
-    private void CancelInteraction()
+    private Rect GetConnectionLabelBounds(WorkflowDesignerSession session, WorkflowConnectionModel connection)
     {
-        if (_dragLabelConnection is not null)
-            _dragLabelConnection.LabelPosition = _dragLabelOrigin;
-        _nodeDrag?.Cancel();
-        _dragLabelConnection = null;
-        _nodeDrag = null;
-        _dragConnection = null;
-        _dragWaypointIndex = -1;
-        _connectionStart = null;
-        _portDropSide = null;
-        _mode = InteractionMode.None;
-        if (IsMouseCaptured)
-            ReleaseMouseCapture();
-        Cursor = Cursors.Arrow;
+        var center = WorkflowDesignerInteraction.PointAlongPath(WorkflowDesignerInteraction.GetConnectionPath(session, connection), connection.LabelPosition);
+        var size = Math.Max(3, WorkflowDesignerGeometry.DetailFontPixels * session.Zoom);
+        var text = Format(WorkflowDesignerInteraction.GetConnectionLabelDisplay(session, connection), size);
+        var padding = Math.Max(3, 6 * session.Zoom);
+        return new Rect(center.X - text.WidthIncludingTrailingWhitespace / 2 - padding, center.Y - text.Height / 2 - 1,
+            text.WidthIncludingTrailingWhitespace + padding * 2, text.Height + 2);
     }
 
-    /// <summary>处理设计会话变化并请求 WPF 画布重绘。</summary>
-    private void OnDesignerSessionChanged(object? sender, WorkflowDesignerChangedEventArgs e)
+    private WorkflowConnectionModel? HitConnectionLabel(double x, double y)
     {
-        if (Dispatcher.CheckAccess())
-            InvalidateVisual();
-        else
-            _ = Dispatcher.BeginInvoke(InvalidateVisual);
+        var session = _session;
+        if (session is null) return null;
+        return session.Document.Connections.Reverse().FirstOrDefault(connection =>
+            WorkflowDesignerInteraction.ShouldDrawConnectionLabel(session, connection)
+            && GetConnectionLabelBounds(session, connection).Contains(x, y));
     }
 
-    /// <summary>绘制单条正交连接及其方向箭头。</summary>
-    /// <param name="context">绘图上下文或当前编辑上下文。</param>
-    /// <param name="pen">绘制使用的画笔。</param>
-    /// <param name="connection">目标连接。</param>
-    /// <param name="start">路径起点。</param>
-    /// <param name="end">路径终点。</param>
-    private void DrawConnectionPath(
-        DrawingContext context,
-        Pen pen,
-        WorkflowConnectionModel connection,
-        WorkflowPoint start,
-        WorkflowPoint end)
+    private void DrawWaypointHandles(DrawingContext context, WorkflowConnectionModel connection)
     {
-        if (_session is null) return;
-        var points = WorkflowDesignerInteraction.GetConnectionPath(_session, connection, start, end);
-        DrawOrthogonalPath(context, pen, points);
-        DrawInsetArrow(context, pen.Brush, points, _session.Zoom);
+        var session = _session!;
+        foreach (var waypoint in connection.Waypoints)
+        {
+            var display = session.ToDisplayPoint(waypoint);
+            var point = WorkflowDesignerGeometry.CanvasToScreen(session, display.X, display.Y);
+            context.DrawRectangle(Brush(Colors.NodeBody), Pen(Colors.Selected, 2), new Rect(point.X - 5, point.Y - 5, 10, 10));
+        }
     }
 
-    /// <summary>在连接终点前绘制方向箭头。</summary>
-    /// <param name="context">绘图上下文或当前编辑上下文。</param>
-    /// <param name="brush">绘制使用的画刷。</param>
-    /// <param name="points">路径点集合。</param>
-    /// <param name="zoom">当前缩放；箭头尺寸随缩放等比。</param>
-    private static void DrawInsetArrow(DrawingContext context, Brush brush, IReadOnlyList<WorkflowPoint> points, double zoom)
+    private static void DrawInsetArrow(DrawingContext context, Brush brush, IReadOnlyList<Point> points, double zoom)
     {
         if (points.Count < 2) return;
-        var end = points[^1];
-        var previous = points[^2];
+        var end = points[points.Count - 1];
+        var previous = points[points.Count - 2];
         var dx = end.X - previous.X;
         var dy = end.Y - previous.Y;
         var length = Math.Sqrt(dx * dx + dy * dy);
@@ -1032,268 +684,842 @@ public sealed class WorkflowDesignerControl : FrameworkElement
         var uy = dy / length;
         var tip = new Point(end.X - ux * arrow.Inset, end.Y - uy * arrow.Inset);
         var center = new Point(tip.X - ux * arrow.Length, tip.Y - uy * arrow.Length);
+        var px = -uy * arrow.HalfWidth;
+        var py = ux * arrow.HalfWidth;
         var geometry = new StreamGeometry();
-        using (var drawing = geometry.Open())
+        using (var figure = geometry.Open())
         {
-            drawing.BeginFigure(tip, true, true);
-            drawing.LineTo(new Point(center.X - uy * arrow.HalfWidth, center.Y + ux * arrow.HalfWidth), true, false);
-            drawing.LineTo(new Point(center.X + uy * arrow.HalfWidth, center.Y - ux * arrow.HalfWidth), true, false);
+            figure.BeginFigure(tip, true, true);
+            figure.LineTo(new Point(center.X + px, center.Y + py), false, false);
+            figure.LineTo(new Point(center.X - px, center.Y - py), false, false);
         }
         geometry.Freeze();
         context.DrawGeometry(brush, null, geometry);
     }
 
-    /// <summary>返回指定屏幕坐标命中的连接标签。</summary>
-    /// <param name="x">屏幕横坐标。</param>
-    /// <param name="y">屏幕纵坐标。</param>
-    private WorkflowConnectionModel? HitConnectionLabel(double x, double y) =>
-        _session?.Canvas.Connections.Reverse().FirstOrDefault(connection =>
-            WorkflowDesignerInteraction.ShouldDrawConnectionLabel(_session, connection)
-            && GetConnectionLabelBounds(connection).Contains(x, y));
-
-    /// <summary>在端口所在行内绘制端口名称，区域与对齐方式见 <see cref="WorkflowDesignerGeometry.GetPortLabelBounds"/>。</summary>
-    private void DrawPortLabel(
-        DrawingContext context,
-        WorkflowColor color,
-        WorkflowDesignerRect nodeRect,
-        WorkflowPortSide side,
-        WorkflowPoint point,
-        int sameSideCount,
-        string text)
+    private void DrawMarquee(DrawingContext context)
     {
-        var zoom = _session?.Zoom ?? 1;
-        var (bounds, alignment) = WorkflowDesignerGeometry.GetPortLabelBounds(nodeRect, zoom, side, point, sameSideCount);
-        DrawTextClipped(context, text, bounds.X, bounds.Y, bounds.Width, bounds.Height,
-            Math.Max(3, WorkflowDesignerGeometry.DetailFontPixels * zoom), FontWeights.Normal, Brush(color),
-            alignment switch { < 0 => TextAlignment.Left, > 0 => TextAlignment.Right, _ => TextAlignment.Center });
+        if (_mode != InteractionMode.Marquee) return;
+        var dash = new Pen(Brush(Colors.Selected), 1) { DashStyle = DashStyles.Dash };
+        dash.Freeze();
+        context.DrawRectangle(Brush(Colors.Selected.WithAlpha(35)), dash, new Rect(_marqueeStart, _marqueeCurrent));
     }
 
-    /// <summary>绘制具有单连接边覆盖的额外端点。</summary>
-    /// <param name="context">绘图上下文或当前编辑上下文。</param>
-    /// <param name="node">目标画布节点。</param>
-    private void DrawConnectionOverrideEndpoints(DrawingContext context, WorkflowCanvasNode node)
+    private void DrawPendingConnection(DrawingContext context)
     {
-        if (_session is null) return;
-        DrawConnectionOverrideEndpoints(context, node, WorkflowPortDirection.Input);
-        DrawConnectionOverrideEndpoints(context, node, WorkflowPortDirection.Output);
+        if (!_connectionStart.HasValue || _mode != InteractionMode.Connect) return;
+        var pen = new Pen(Brush(Colors.Selected), 2) { DashStyle = DashStyles.Dash };
+        pen.Freeze();
+        var points = WorkflowDesignerInteraction.BuildOrthogonalPath(_connectionStart.Value.Point, new WorkflowPoint(_pointer.X, _pointer.Y), Array.Empty<WorkflowPoint>());
+        context.DrawGeometry(null, pen, Polyline(points.Select(point => new Point(point.X, point.Y)).ToArray()));
     }
 
-    /// <summary>绘制具有单连接边覆盖的额外端点。</summary>
-    /// <param name="context">绘图上下文或当前编辑上下文。</param>
-    /// <param name="node">目标画布节点。</param>
-    /// <param name="direction">端口方向。</param>
-    private void DrawConnectionOverrideEndpoints(
-        DrawingContext context,
-        WorkflowCanvasNode node,
-        WorkflowPortDirection direction)
+    // ===== 概览图 =====
+
+    private void DrawOverviewMap(DrawingContext context)
     {
-        if (_session is null) return;
-        var ports = _session.GetPorts(node.Node.Id, direction);
-        foreach (var (port, side) in WorkflowDesignerInteraction.GetSideOverrideEndpoints(_session, node, direction))
+        if (!TryCreateOverviewMapLayout(out var layout) || _root is null) return;
+        context.DrawRoundedRectangle(Brush(Colors.Overlay.WithAlpha(240)), Pen(Colors.OverlayBorder, 1), layout.MapBounds, 6, 6);
+        DrawTextIn(context, "概览", new Rect(layout.MapBounds.X + 8, layout.MapBounds.Y + 3, 80, 18), WorkflowDesignerGeometry.DetailFontPixels, Colors.OverlayText, TextAlignment.Left);
+        context.PushClip(new RectangleGeometry(layout.ContentBounds));
+        var connectionPen = Pen(Colors.Connection, 1);
+        foreach (var connection in _root.Document.Connections)
         {
-            // 换边端点只画圆点：端口语义由线上的标签表达。
-            var target = WorkflowDesignerGeometry.GetPortScreenPoint(_session, node, port, ports, side);
-            var failed = direction == WorkflowPortDirection.Output && port.Key == WorkflowPorts.Failed;
-            DrawPortDot(context, target, failed ? WorkflowDesignerPalette.FailedPort : WorkflowDesignerPalette.Port, true, false);
+            var path = WorkflowDesignerInteraction.GetConnectionPath(_root, connection);
+            if (path.Count < 2) continue;
+            context.DrawGeometry(null, connectionPen, Polyline(path.Select(point =>
+            {
+                var canvas = WorkflowDesignerGeometry.ScreenToCanvas(_root, point.X, point.Y);
+                return OverviewPoint(layout, canvas.X, canvas.Y);
+            }).ToArray()));
         }
-    }
-
-    /// <summary>绘制连接输出语义标签。</summary>
-    /// <param name="context">绘图上下文或当前编辑上下文。</param>
-    /// <param name="connection">目标连接。</param>
-    /// <param name="source">源路径点集合。</param>
-    private void DrawConnectionLabel(
-        DrawingContext context,
-        WorkflowConnectionModel connection,
-        WorkflowPoint source)
-    {
-        if (_session is null || !WorkflowDesignerInteraction.ShouldDrawConnectionLabel(_session, connection)) return;
-        var rect = GetConnectionLabelBounds(connection);
-        // 线上的小胶囊：深底细描边，可沿线拖动。
-        context.DrawRoundedRectangle(Brush(WorkflowDesignerPalette.LabelBackground),
-            new Pen(Brush(WorkflowDesignerPalette.LabelBorder), 1), rect, rect.Height / 2, rect.Height / 2);
-        DrawTextClipped(
-            context,
-            WorkflowDesignerInteraction.GetConnectionLabelDisplay(_session, connection),
-            rect.X,
-            rect.Y,
-            rect.Width,
-            rect.Height,
-            Math.Max(3, WorkflowDesignerGeometry.DetailFontPixels * _session.Zoom),
-            FontWeights.Normal,
-            Brush(connection.Enabled ? WorkflowDesignerPalette.LabelText : WorkflowDesignerPalette.DisabledLabelText),
-            TextAlignment.Center);
-    }
-
-    /// <summary>计算连接标签的屏幕边界。</summary>
-    /// <param name="connection">目标连接。</param>
-    private Rect GetConnectionLabelBounds(WorkflowConnectionModel connection)
-    {
-        var zoom = _session?.Zoom ?? 1;
-        var center = _session is null
-            ? default
-            : WorkflowDesignerInteraction.PointAlongPath(
-                WorkflowDesignerInteraction.GetConnectionPath(_session, connection), connection.LabelPosition);
-        var size = Math.Max(3, WorkflowDesignerGeometry.DetailFontPixels * zoom);
-        var padding = Math.Max(3, 6 * zoom);
-        var width = MeasureTextWidth(_session is null ? "" : WorkflowDesignerInteraction.GetConnectionLabelDisplay(_session, connection), size, FontWeights.Normal) + padding * 2;
-        var height = size * 1.35 + 2;
-        return new Rect(center.X - width / 2, center.Y - height / 2, width, height);
-    }
-
-    /// <summary>使用平台绘图 API 绘制正交折线路径。</summary>
-    /// <param name="context">绘图上下文或当前编辑上下文。</param>
-    /// <param name="pen">绘制使用的画笔。</param>
-    /// <param name="points">路径点集合。</param>
-    private static void DrawOrthogonalPath(
-        DrawingContext context,
-        Pen pen,
-        IReadOnlyList<WorkflowPoint> points)
-    {
-        if (points.Count < 2) return;
-        var geometry = new StreamGeometry();
-        using (var drawing = geometry.Open())
+        foreach (var node in _root.Document.Nodes)
         {
-            drawing.BeginFigure(new Point(points[0].X, points[0].Y), false, false);
-            foreach (var point in points.Skip(1))
-                drawing.LineTo(new Point(point.X, point.Y), true, false);
+            var display = _root.GetNodeDisplayRect(node);
+            var topLeft = OverviewPoint(layout, display.X, display.Y);
+            context.DrawRectangle(Brush(_root.SelectedNodeIds.Contains(node.Node.Id) ? Colors.Selected : Colors.NodeBorder), null,
+                new Rect(topLeft.X, topLeft.Y, Math.Max(3, display.Width * layout.Scale), Math.Max(2, display.Height * layout.Scale)));
         }
-        geometry.Freeze();
-        context.DrawGeometry(null, pen, geometry);
+        context.Pop();
+        var viewport = CurrentViewportCanvasRect();
+        var viewportTopLeft = OverviewPoint(layout, viewport.X, viewport.Y);
+        var rectangle = new Rect(viewportTopLeft.X, viewportTopLeft.Y, Math.Max(2, viewport.Width * layout.Scale), Math.Max(2, viewport.Height * layout.Scale));
+        rectangle.Intersect(layout.ContentBounds);
+        if (!rectangle.IsEmpty && rectangle.Width > 0 && rectangle.Height > 0)
+            context.DrawRectangle(Brush(Colors.Selected.WithAlpha(30)), Pen(Colors.Selected, 1.5), rectangle);
     }
 
-    /// <summary>绘制选中连接的手工拐点控制柄。</summary>
-    /// <param name="context">绘图上下文或当前编辑上下文。</param>
-    /// <param name="connection">目标连接。</param>
-    private void DrawWaypointHandles(DrawingContext context, WorkflowConnectionModel connection)
+    private bool TryNavigateOverview(Point location)
     {
-        if (_session is null)
+        if (_root is null || !TryCreateOverviewMapLayout(out var layout) || !layout.MapBounds.Contains(location)) return false;
+        var x = Polyfill.Clamp(location.X, layout.ContentBounds.Left, layout.ContentBounds.Right);
+        var y = Polyfill.Clamp(location.Y, layout.ContentBounds.Top, layout.ContentBounds.Bottom);
+        var canvasX = layout.WorldBounds.X + (x - layout.ContentBounds.X) / layout.Scale;
+        var canvasY = layout.WorldBounds.Y + (y - layout.ContentBounds.Y) / layout.Scale;
+        var viewport = CurrentViewportCanvasRect();
+        canvasX = Polyfill.Clamp(canvasX, layout.WorldBounds.X + viewport.Width / 2d, layout.WorldBounds.X + layout.WorldBounds.Width - viewport.Width / 2d);
+        canvasY = Polyfill.Clamp(canvasY, layout.WorldBounds.Y + viewport.Height / 2d, layout.WorldBounds.Y + layout.WorldBounds.Height - viewport.Height / 2d);
+        _root.SetViewport(_root.Zoom, ActualWidth / 2d - canvasX * _root.Zoom, ActualHeight / 2d - canvasY * _root.Zoom);
+        return true;
+    }
+
+    private bool TryCreateOverviewMapLayout(out OverviewMapLayout layout)
+    {
+        layout = default;
+        var client = new Size(ActualWidth, ActualHeight);
+        if (_root is null || _root.Document.Nodes.Count == 0 || client.Width < 240 || client.Height < 180) return false;
+        var overflowing = _root.Document.Nodes.Any(node =>
+        {
+            var rect = WorkflowDesignerGeometry.GetNodeScreenRect(_root, node);
+            return rect.X < 0 || rect.Y < 0 || rect.X + rect.Width > client.Width || rect.Y + rect.Height > client.Height;
+        });
+        if (!overflowing)
+        {
+            _overviewAnchorViewport = null;
+            return false;
+        }
+        var viewport = CurrentViewportCanvasRect();
+        if (!_overviewAnchorViewport.HasValue || !_overviewAnchorZoom.Equals(_root.Zoom) || _overviewAnchorSize != client)
+        {
+            _overviewAnchorViewport = viewport;
+            _overviewAnchorZoom = _root.Zoom;
+            _overviewAnchorSize = client;
+        }
+        var anchor = _overviewAnchorViewport.Value;
+        var bounds = _root.GetDisplayBounds()!.Value;
+        var minX = Math.Min(anchor.X, bounds.X);
+        var minY = Math.Min(anchor.Y, bounds.Y);
+        var maxX = Math.Max(anchor.X + anchor.Width, bounds.X + bounds.Width);
+        var maxY = Math.Max(anchor.Y + anchor.Height, bounds.Y + bounds.Height);
+        var padding = Math.Max(24d, Math.Max(maxX - minX, maxY - minY) * 0.035d);
+        var horizontal = padding + viewport.Width / 2d;
+        var vertical = padding + viewport.Height / 2d;
+        var world = new WorkflowDesignerRect(minX - horizontal, minY - vertical,
+            Math.Max(1, maxX - minX + horizontal * 2), Math.Max(1, maxY - minY + vertical * 2));
+        const double margin = 12;
+        var mapWidth = Math.Min(220, Math.Max(170, client.Width / 4));
+        var mapHeight = Math.Min(155, Math.Max(120, client.Height / 4));
+        var map = new Rect(client.Width - mapWidth - margin, margin, mapWidth, mapHeight);
+        var inner = new Rect(map.X + 7, map.Y + 23, map.Width - 14, map.Height - 30);
+        var scale = Math.Min(inner.Width / world.Width, inner.Height / world.Height);
+        var contentWidth = world.Width * scale;
+        var contentHeight = world.Height * scale;
+        var content = new Rect(inner.X + (inner.Width - contentWidth) / 2, inner.Y + (inner.Height - contentHeight) / 2, contentWidth, contentHeight);
+        layout = new OverviewMapLayout(map, content, world, scale);
+        return true;
+    }
+
+    private WorkflowDesignerRect CurrentViewportCanvasRect()
+    {
+        var topLeft = WorkflowDesignerGeometry.ScreenToCanvas(_root!, 0, 0);
+        return new WorkflowDesignerRect(topLeft.X, topLeft.Y, ActualWidth / _root!.Zoom, ActualHeight / _root.Zoom);
+    }
+
+    private static Point OverviewPoint(OverviewMapLayout layout, double x, double y) => new(
+        layout.ContentBounds.X + (x - layout.WorldBounds.X) * layout.Scale,
+        layout.ContentBounds.Y + (y - layout.WorldBounds.Y) * layout.Scale);
+
+    private readonly record struct OverviewMapLayout(Rect MapBounds, Rect ContentBounds, WorkflowDesignerRect WorldBounds, double Scale);
+
+    // ===== 交互 =====
+
+    /// <inheritdoc />
+    protected override void OnDragEnter(DragEventArgs e)
+    {
+        base.OnDragEnter(e);
+        e.Effects = ToolboxDragEffect(e);
+        e.Handled = true;
+    }
+
+    /// <inheritdoc />
+    protected override void OnDragOver(DragEventArgs e)
+    {
+        base.OnDragOver(e);
+        e.Effects = ToolboxDragEffect(e);
+        e.Handled = true;
+    }
+
+    private DragDropEffects ToolboxDragEffect(DragEventArgs e) =>
+        !ReadOnly && e.Data?.GetDataPresent(typeof(WorkflowToolboxItem)) == true ? DragDropEffects.Copy : DragDropEffects.None;
+
+    /// <inheritdoc />
+    protected override void OnDrop(DragEventArgs e)
+    {
+        base.OnDrop(e);
+        if (ReadOnly || _root is null || e.Data?.GetData(typeof(WorkflowToolboxItem)) is not WorkflowToolboxItem item) return;
+        e.Handled = true;
+        var client = e.GetPosition(this);
+        Activate(SessionAt(client.X, client.Y));
+        var session = _session!;
+        Ui.Run(this, () =>
+        {
+            var canvas = session.ToStoredPoint(WorkflowDesignerGeometry.ScreenToCanvas(session, client.X, client.Y));
+            var insertion = WorkflowDesignerInteraction.HitConnectionInsertion(session, client.X, client.Y, 14);
+            if (insertion is null
+                || session.AddNodeOnConnection(item.NodeType, canvas.X - 90, canvas.Y - 30, insertion.Value.Connection, insertion.Value.InputSide, insertion.Value.OutputSide) is null)
+                session.AddNode(item.NodeType, canvas.X - 90, canvas.Y - 30);
+        }, message => InteractionError?.Invoke(this, message));
+        Focus();
+    }
+
+    /// <inheritdoc />
+    protected override void OnMouseDown(MouseButtonEventArgs e)
+    {
+        base.OnMouseDown(e);
+        Focus();
+        if (_root is null) return;
+        var position = e.GetPosition(this);
+        _pointer = position;
+        HideDiagnosticTip();
+        if (e.ChangedButton == MouseButton.Left && e.ClickCount == 2)
+        {
+            OnDoubleClick(position);
+            e.Handled = true;
             return;
-        var pen = new Pen(Freeze(new SolidColorBrush(Color.FromRgb(56, 189, 248))), 2);
-        foreach (var waypoint in connection.Waypoints)
+        }
+        if (e.ChangedButton == MouseButton.Left && _canvasNoticeBounds is { } canvasNotice && canvasNotice.Contains(position))
         {
-            var point = WorkflowDesignerGeometry.CanvasToScreen(_session, waypoint.X, waypoint.Y);
-            context.DrawRectangle(CanvasBrush, pen, new Rect(point.X - 5, point.Y - 5, 10, 10));
+            Activate(_root);
+            ShowNoticePopup(_root, null, new Rect(canvasNotice.Left, canvasNotice.Bottom + 4, 0, 0));
+            return;
+        }
+        if (e.ChangedButton == MouseButton.Left && TryNavigateOverview(position))
+        {
+            _mode = InteractionMode.NavigateOverview;
+            CaptureMouse();
+            Cursor = Cursors.Hand;
+            return;
+        }
+        Activate(SessionAt(position.X, position.Y));
+        var session = _session!;
+        if (e.ChangedButton is MouseButton.Middle or MouseButton.Right)
+        {
+            _mode = InteractionMode.Pan;
+            _panStart = position;
+            _panMoved = false;
+            _panButton = e.ChangedButton;
+            _panOrigin = new WorkflowPoint(_root.PanX, _root.PanY);
+            CaptureMouse();
+            return;
+        }
+        if (e.ChangedButton != MouseButton.Left) return;
+        var x = position.X;
+        var y = position.Y;
+        if (WorkflowDesignerGeometry.HitExpandToggle(session, x, y) is { } toggle)
+        {
+            Ui.Run(this, () => session.SetExpanded(toggle.Node.Id, !session.IsExpanded(toggle.Node.Id)), message => InteractionError?.Invoke(this, message));
+            InvalidateVisual();
+            return;
+        }
+        if (WorkflowDesignerGeometry.HitNoticeBadge(session, x, y) is { } noticeNode)
+        {
+            session.SelectNode(noticeNode.Node.Id);
+            var badge = WorkflowDesignerGeometry.NoticeBadgeBounds(
+                WorkflowDesignerGeometry.GetNodeScreenRect(session, noticeNode), session.Zoom, session.GetNodeNotices(noticeNode.Node.Id).Count);
+            ShowNoticePopup(session, noticeNode, new Rect(badge.X, badge.Y + badge.Height + 4, 0, 0));
+            return;
+        }
+        if (ReadOnly)
+        {
+            SelectReadOnly(x, y);
+            return;
+        }
+        var shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+        var control = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
+        if (WorkflowDesignerInteraction.HitWaypoint(session, x, y) is { } waypoint)
+        {
+            if (shift)
+            {
+                session.RemoveConnectionWaypoint(waypoint.Connection, waypoint.Index);
+                return;
+            }
+            _dragConnection = waypoint.Connection;
+            _dragWaypointIndex = waypoint.Index;
+            _dragWaypointOrigin = waypoint.Connection.Waypoints[waypoint.Index];
+            _mode = InteractionMode.MoveWaypoint;
+            CaptureMouse();
+            return;
+        }
+        if (HitConnectionLabel(x, y) is { } labelConnection)
+        {
+            session.SelectConnection(labelConnection);
+            _dragLabelConnection = labelConnection;
+            _dragLabelOrigin = labelConnection.LabelPosition;
+            _mode = InteractionMode.MoveConnectionLabel;
+            CaptureMouse();
+            return;
+        }
+        var portHit = WorkflowDesignerInteraction.HitSingleOutputSideTarget(session, x, y)
+            ?? HitPort(x, y, WorkflowPortDirection.Output)
+            ?? HitPort(x, y, WorkflowPortDirection.Input);
+        if (portHit.HasValue)
+        {
+            session.SelectNode(portHit.Value.Node.Node.Id);
+            _connectionStart = portHit;
+            _portDropSide = portHit.Value.Side;
+            _mode = InteractionMode.MovePort;
+            CaptureMouse();
+            InvalidateVisual();
+            return;
+        }
+        var node = WorkflowDesignerInteraction.HitNode(session, x, y);
+        if (node is null)
+        {
+            if (TryBeginSegmentDrag(x, y)) return;
+            if (WorkflowDesignerInteraction.HitConnection(session, x, y) is { } connection)
+                session.SelectConnection(connection);
+            else
+            {
+                _marqueeStart = position;
+                _marqueeCurrent = position;
+                _marqueeAdditive = control;
+                if (!_marqueeAdditive) session.SelectNodes(Array.Empty<string>());
+                _mode = InteractionMode.Marquee;
+                CaptureMouse();
+            }
+            return;
+        }
+        if (control || !session.SelectedNodeIds.Contains(node.Node.Id))
+            session.SelectNode(node.Node.Id, control);
+        if (!session.SelectedNodeIds.Contains(node.Node.Id)) return;
+        _nodeDrag = new WorkflowNodeDragOperation(session, WorkflowDesignerGeometry.ScreenToCanvas(session, x, y));
+        _mode = InteractionMode.MoveNode;
+        CaptureMouse();
+    }
+
+    /// <inheritdoc />
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        var position = e.GetPosition(this);
+        _pointer = position;
+        var session = _session;
+        if (session is null || _root is null) return;
+        var x = position.X;
+        var y = position.Y;
+        switch (_mode)
+        {
+            case InteractionMode.Pan:
+                if (Math.Abs(x - _panStart.X) + Math.Abs(y - _panStart.Y) > 3)
+                {
+                    _panMoved = true;
+                    Cursor = Cursors.SizeAll;
+                }
+                _root.SetViewport(_root.Zoom, _panOrigin.X + x - _panStart.X, _panOrigin.Y + y - _panStart.Y);
+                break;
+            case InteractionMode.NavigateOverview:
+                TryNavigateOverview(position);
+                break;
+            case InteractionMode.MoveNode when _nodeDrag is not null:
+                _nodeDrag.Update(WorkflowDesignerGeometry.ScreenToCanvas(session, x, y));
+                InvalidateVisual();
+                break;
+            case InteractionMode.MoveWaypoint when _dragConnection is not null && _dragWaypointIndex >= 0:
+                _dragConnection.Waypoints[_dragWaypointIndex] = session.ToStoredPoint(session.SnapPoint(WorkflowDesignerGeometry.ScreenToCanvas(session, x, y)));
+                InvalidateVisual();
+                break;
+            case InteractionMode.MoveConnectionLabel when _dragLabelConnection is not null:
+                _dragLabelConnection.LabelPosition = WorkflowDesignerInteraction.ProjectPathPosition(
+                    WorkflowDesignerInteraction.GetConnectionPath(session, _dragLabelConnection), x, y);
+                InvalidateVisual();
+                break;
+            case InteractionMode.MoveSegment when _segmentConnection is not null:
+            {
+                var current = session.SnapPoint(WorkflowDesignerGeometry.ScreenToCanvas(session, x, y));
+                var delta = _segmentIsHorizontal ? new WorkflowPoint(0, current.Y - _dragStartCanvas.Y) : new WorkflowPoint(current.X - _dragStartCanvas.X, 0);
+                var updated = _segmentWorkingWaypoints.ToArray();
+                updated[_segmentFirstWaypointIndex] = new WorkflowPoint(updated[_segmentFirstWaypointIndex].X + delta.X, updated[_segmentFirstWaypointIndex].Y + delta.Y);
+                updated[_segmentSecondWaypointIndex] = new WorkflowPoint(updated[_segmentSecondWaypointIndex].X + delta.X, updated[_segmentSecondWaypointIndex].Y + delta.Y);
+                WorkflowDesignerInteraction.SetLiveWaypoints(_segmentConnection, updated);
+                InvalidateVisual();
+                break;
+            }
+            case InteractionMode.MovePort when _connectionStart.HasValue:
+            {
+                var rect = WorkflowDesignerGeometry.GetNodeScreenRect(session, _connectionStart.Value.Node);
+                _portDropSide = WorkflowDesignerInteraction.NearestSide(rect, x, y);
+                if (_connectionStart.Value.Port.Direction == WorkflowPortDirection.Output && !WorkflowDesignerInteraction.IsNearRect(rect, x, y, 42))
+                {
+                    _mode = InteractionMode.Connect;
+                    _portDropSide = null;
+                }
+                Cursor = _mode == InteractionMode.MovePort ? Cursors.SizeAll : Cursors.Cross;
+                InvalidateVisual();
+                break;
+            }
+            case InteractionMode.Connect:
+                InvalidateVisual();
+                break;
+            case InteractionMode.Marquee:
+                _marqueeCurrent = position;
+                InvalidateVisual();
+                break;
+            case InteractionMode.None:
+            {
+                var hover = SessionAt(x, y);
+                SetHoverNode(hover, WorkflowDesignerInteraction.HitHoverNode(hover, x, y)?.Node.Id);
+                UpdateDiagnosticTip(hover, position);
+                UpdateHoverCursor(hover, position);
+                break;
+            }
         }
     }
 
-    private static Rect NormalizeRectangle(Point first, Point second) => new(
-        Math.Min(first.X, second.X),
-        Math.Min(first.Y, second.Y),
-        Math.Abs(first.X - second.X),
-        Math.Abs(first.Y - second.Y));
-
-    /// <summary>测量指定文本的显示宽度。</summary>
-    /// <param name="text">要显示或处理的文本。</param>
-    /// <param name="size">字体大小。</param>
-    /// <param name="weight">字体粗细。</param>
-    private static double MeasureTextWidth(string text, double size, FontWeight weight) =>
-        CreateFormattedText(text, size, weight, Brushes.White).WidthIncludingTrailingWhitespace;
-
-    /// <summary>在给定边界内绘制裁剪文本。</summary>
-    /// <param name="context">绘图上下文或当前编辑上下文。</param>
-    /// <param name="text">要显示或处理的文本。</param>
-    /// <param name="x">屏幕横坐标。</param>
-    /// <param name="y">屏幕纵坐标。</param>
-    /// <param name="width">“width”参数。</param>
-    /// <param name="height">“height”参数。</param>
-    /// <param name="size">字体大小。</param>
-    /// <param name="weight">字体粗细。</param>
-    /// <param name="brush">绘制使用的画刷。</param>
-    /// <param name="alignment">区域内文本对齐方式。</param>
-    private static void DrawTextClipped(
-        DrawingContext context,
-        string text,
-        double x,
-        double y,
-        double width,
-        double height,
-        double size,
-        FontWeight weight,
-        Brush brush,
-        TextAlignment alignment = TextAlignment.Left)
+    private void UpdateHoverCursor(WorkflowDesignerSession session, Point position)
     {
-        if (width <= 0 || height <= 0) return;
-        var formatted = CreateFormattedText(text, size, weight, brush);
-        formatted.MaxTextWidth = width;
-        formatted.MaxTextHeight = Math.Max(size, height);
+        if (ReadOnly)
+        {
+            Cursor = WorkflowDesignerGeometry.HitExpandToggle(session, position.X, position.Y) is not null
+                || WorkflowDesignerGeometry.HitNoticeBadge(session, position.X, position.Y) is not null
+                || _canvasNoticeBounds?.Contains(position) == true
+                || (TryCreateOverviewMapLayout(out var map) && map.MapBounds.Contains(position))
+                    ? Cursors.Hand : null;
+            return;
+        }
+        if (WorkflowDesignerGeometry.HitExpandToggle(session, position.X, position.Y) is not null
+            || WorkflowDesignerGeometry.HitNoticeBadge(session, position.X, position.Y) is not null
+            || _canvasNoticeBounds?.Contains(position) == true
+            || (TryCreateOverviewMapLayout(out var layout) && layout.MapBounds.Contains(position)))
+            Cursor = Cursors.Hand;
+        else if (WorkflowDesignerInteraction.HitWaypoint(session, position.X, position.Y) is not null)
+            Cursor = Cursors.SizeAll;
+        else if (WorkflowDesignerInteraction.HitPort(session, position.X, position.Y, WorkflowPortDirection.Output, null) is not null)
+            Cursor = Cursors.Cross;
+        else
+            Cursor = null;
+    }
+
+    /// <inheritdoc />
+    protected override void OnMouseLeave(MouseEventArgs e)
+    {
+        base.OnMouseLeave(e);
+        SetHoverNode(null, null);
+        HideDiagnosticTip();
+    }
+
+    private void SetHoverNode(WorkflowDesignerSession? session, string? nodeId)
+    {
+        if (string.Equals(_hoverNodeId, nodeId, StringComparison.Ordinal) && ReferenceEquals(_hoverSession, session)) return;
+        _hoverNodeId = nodeId;
+        _hoverSession = nodeId is null ? null : session;
+        InvalidateVisual();
+    }
+
+    /// <inheritdoc />
+    protected override void OnMouseUp(MouseButtonEventArgs e)
+    {
+        base.OnMouseUp(e);
+        var session = _session;
+        if (session is null) return;
+        var position = e.GetPosition(this);
+        if (_mode == InteractionMode.Pan && _panButton == MouseButton.Right && e.ChangedButton == MouseButton.Right && !_panMoved && !ReadOnly)
+        {
+            // 右键没拖动：在连线上弹出连线菜单，在节点上弹出节点菜单，空白处弹出画布菜单。
+            ResetInteraction();
+            ShowContextMenu(session, position);
+            e.Handled = true;
+            return;
+        }
+        Ui.Run(this, () => CommitInteraction(session, position), message => InteractionError?.Invoke(this, message));
+        ResetInteraction();
+    }
+
+    private void CommitInteraction(WorkflowDesignerSession session, Point position)
+    {
+        switch (_mode)
+        {
+            case InteractionMode.MoveNode when _nodeDrag is not null:
+                _nodeDrag.Commit();
+                break;
+            case InteractionMode.MoveWaypoint when _dragConnection is not null && _dragWaypointIndex >= 0:
+            {
+                var finalPoint = _dragConnection.Waypoints[_dragWaypointIndex];
+                _dragConnection.Waypoints[_dragWaypointIndex] = _dragWaypointOrigin;
+                session.MoveConnectionWaypoint(_dragConnection, _dragWaypointIndex, finalPoint);
+                break;
+            }
+            case InteractionMode.MoveConnectionLabel when _dragLabelConnection is not null:
+            {
+                var labelPosition = _dragLabelConnection.LabelPosition;
+                _dragLabelConnection.LabelPosition = _dragLabelOrigin;
+                session.SetConnectionLabelPosition(_dragLabelConnection, labelPosition);
+                break;
+            }
+            case InteractionMode.MoveSegment when _segmentConnection is not null:
+            {
+                var final = _segmentConnection.Waypoints.ToArray();
+                WorkflowDesignerInteraction.SetLiveWaypoints(_segmentConnection, _segmentOriginalWaypoints);
+                session.ReplaceConnectionWaypoints(_segmentConnection, final);
+                break;
+            }
+            case InteractionMode.Marquee:
+            {
+                var marquee = new Rect(_marqueeStart, _marqueeCurrent);
+                session.SelectNodes(WorkflowDesignerInteraction.GetNodeIdsInScreenRect(session,
+                    new WorkflowDesignerRect(marquee.X, marquee.Y, marquee.Width, marquee.Height)), _marqueeAdditive);
+                break;
+            }
+            case InteractionMode.MovePort when _connectionStart.HasValue && _portDropSide.HasValue:
+                session.SetPortSide(_connectionStart.Value.Node.Node.Id, _connectionStart.Value.Port.Direction, _connectionStart.Value.Port.Key, _portDropSide.Value);
+                break;
+            case InteractionMode.Connect when _connectionStart.HasValue:
+                if (HitPort(position.X, position.Y, WorkflowPortDirection.Input) is { } target)
+                    session.Connect(_connectionStart.Value.Node.Node.Id, _connectionStart.Value.Port.Key, target.Node.Node.Id, target.Port.Key,
+                        _connectionStart.Value.Side, target.Side);
+                break;
+        }
+    }
+
+    private void ResetInteraction()
+    {
+        _nodeDrag = null;
+        _dragConnection = null;
+        _dragLabelConnection = null;
+        _dragWaypointIndex = -1;
+        _segmentConnection = null;
+        _segmentOriginalWaypoints = Array.Empty<WorkflowPoint>();
+        _segmentWorkingWaypoints = Array.Empty<WorkflowPoint>();
+        _segmentFirstWaypointIndex = -1;
+        _segmentSecondWaypointIndex = -1;
+        _connectionStart = null;
+        _portDropSide = null;
+        _mode = InteractionMode.None;
+        if (IsMouseCaptured) ReleaseMouseCapture();
+        Cursor = null;
+        InvalidateVisual();
+    }
+
+    /// <inheritdoc />
+    protected override void OnLostMouseCapture(MouseEventArgs e)
+    {
+        base.OnLostMouseCapture(e);
+        if (_mode is InteractionMode.None or InteractionMode.Pan or InteractionMode.NavigateOverview) return;
+        // 拖动中失去捕获（切换窗口等）：撤回未提交的修改。
+        CancelInteraction();
+        InvalidateVisual();
+    }
+
+    /// <inheritdoc />
+    protected override void OnMouseWheel(MouseWheelEventArgs e)
+    {
+        base.OnMouseWheel(e);
+        if (_root is null) return;
+        var position = e.GetPosition(this);
+        var canvasPoint = WorkflowDesignerGeometry.ScreenToCanvas(_root, position.X, position.Y);
+        var zoom = Polyfill.Clamp(_root.Zoom * (e.Delta > 0 ? 1.1 : 1 / 1.1), 0.25, 2.5);
+        _root.SetViewport(zoom, position.X - canvasPoint.X * zoom, position.Y - canvasPoint.Y * zoom);
+        e.Handled = true;
+    }
+
+    private void SelectReadOnly(double x, double y)
+    {
+        var session = _session!;
+        if (WorkflowDesignerInteraction.HitNode(session, x, y) is { } node) session.SelectNode(node.Node.Id);
+        else if (WorkflowDesignerInteraction.HitConnection(session, x, y) is { } connection) session.SelectConnection(connection);
+        else session.SelectNodes(Array.Empty<string>());
+    }
+
+    private void OnDoubleClick(Point position)
+    {
+        if (_root is null || ReadOnly) return;
+        Activate(SessionAt(position.X, position.Y));
+        var session = _session!;
+        if (WorkflowDesignerGeometry.HitExpandToggle(session, position.X, position.Y) is not null) return;
+        if (WorkflowDesignerInteraction.HitNode(session, position.X, position.Y) is { } node)
+        {
+            session.SelectNode(node.Node.Id);
+            NodeEditRequested?.Invoke(this, node.Node);
+            return;
+        }
+        if (HitConnectionLabel(position.X, position.Y) is { } labelled)
+        {
+            session.SelectConnection(labelled);
+            EditConnectionNote(session, labelled);
+            return;
+        }
+        if (WorkflowDesignerInteraction.HitConnection(session, position.X, position.Y) is { } connection)
+        {
+            session.SelectConnection(connection);
+            session.AddConnectionWaypoint(connection, session.ToStoredPoint(WorkflowDesignerGeometry.ScreenToCanvas(session, position.X, position.Y)));
+        }
+    }
+
+    /// <inheritdoc />
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        var session = _session;
+        if (session is null || e.Handled) return;
+        var control = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (key == Key.Escape && _mode != InteractionMode.None)
+        {
+            CancelInteraction();
+            InvalidateVisual();
+            e.Handled = true;
+            return;
+        }
+        if (control && key == Key.A) { session.SelectNodes(session.Document.Nodes.Select(node => node.Node.Id)); e.Handled = true; return; }
+        if (control && key == Key.C) { e.Handled = session.CopySelection(); return; }
+        if (ReadOnly) return;
+        Ui.Run(this, () =>
+        {
+            if (control && key == Key.V) e.Handled = session.PasteSelection().Count > 0;
+            else if (control && key == Key.Z) e.Handled = session.Undo();
+            else if (control && key == Key.Y) e.Handled = session.Redo();
+            else if (key == Key.Delete && session.SelectedNodeIds.Count > 0) e.Handled = session.RemoveSelectedNodes();
+            else if (key == Key.Delete && session.SelectedConnection is { } connection) e.Handled = session.RemoveConnection(connection);
+            else if (key is Key.Left or Key.Right or Key.Up or Key.Down && session.SelectedNodeIds.Count > 0 && Keyboard.Modifiers == ModifierKeys.None)
+                e.Handled = NudgeSelection(session, key);
+        }, message => InteractionError?.Invoke(this, message));
+    }
+
+    // 方向键微调选中节点（按网格步进一次，一次撤销记录）。
+    private static bool NudgeSelection(WorkflowDesignerSession session, Key key)
+    {
+        var start = new WorkflowPoint(0, 0);
+        const double step = 10;
+        var drag = new WorkflowNodeDragOperation(session, start);
+        drag.Update(key switch
+        {
+            Key.Left => new WorkflowPoint(-step, 0),
+            Key.Right => new WorkflowPoint(step, 0),
+            Key.Up => new WorkflowPoint(0, -step),
+            _ => new WorkflowPoint(0, step)
+        });
+        drag.Commit();
+        return true;
+    }
+
+    private bool TryBeginSegmentDrag(double x, double y)
+    {
+        var session = _session!;
+        foreach (var connection in session.Document.Connections.Reverse())
+        {
+            var points = WorkflowDesignerInteraction.GetConnectionPath(session, connection);
+            for (var index = 1; index < points.Count - 2; index++)
+            {
+                if (WorkflowDesignerInteraction.DistanceToSegment(x, y, points[index], points[index + 1]) > 7) continue;
+                session.SelectConnection(connection);
+                _segmentConnection = connection;
+                _segmentOriginalWaypoints = connection.Waypoints.ToArray();
+                _segmentWorkingWaypoints = points.Skip(1).Take(points.Count - 2)
+                    .Select(point => session.ToStoredPoint(WorkflowDesignerGeometry.ScreenToCanvas(session, point.X, point.Y))).ToArray();
+                _segmentFirstWaypointIndex = index - 1;
+                _segmentSecondWaypointIndex = index;
+                _segmentIsHorizontal = Math.Abs(points[index].Y - points[index + 1].Y) < 0.1;
+                _dragStartCanvas = WorkflowDesignerGeometry.ScreenToCanvas(session, x, y);
+                WorkflowDesignerInteraction.SetLiveWaypoints(connection, _segmentWorkingWaypoints);
+                _mode = InteractionMode.MoveSegment;
+                CaptureMouse();
+                Cursor = _segmentIsHorizontal ? Cursors.SizeNS : Cursors.SizeWE;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void CancelInteraction()
+    {
+        if (_dragLabelConnection is not null) _dragLabelConnection.LabelPosition = _dragLabelOrigin;
+        if (_dragConnection is not null && _dragWaypointIndex >= 0 && _dragWaypointIndex < _dragConnection.Waypoints.Count)
+            _dragConnection.Waypoints[_dragWaypointIndex] = _dragWaypointOrigin;
+        if (_segmentConnection is not null) WorkflowDesignerInteraction.SetLiveWaypoints(_segmentConnection, _segmentOriginalWaypoints);
+        _nodeDrag?.Cancel();
+        _mode = InteractionMode.None;
+        ResetInteraction();
+    }
+
+    private WorkflowPortHit? HitPort(double x, double y, WorkflowPortDirection direction) =>
+        _session is null
+            ? null
+            : WorkflowDesignerInteraction.HitPort(_session, x, y, direction,
+                _mode == InteractionMode.Connect && _connectionStart?.Port.Direction == WorkflowPortDirection.Output ? _connectionStart.Value.Node : null);
+
+    private void OnSessionChanged(object? sender, WorkflowDesignerChangedEventArgs e)
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(new Action(() => OnSessionChanged(sender, e)));
+            return;
+        }
+        if (e.Kind == WorkflowDesignerChangeKind.Document)
+        {
+            _overviewAnchorViewport = null;
+            GroupDiagnostics();
+        }
+        if (e.Kind is WorkflowDesignerChangeKind.Document or WorkflowDesignerChangeKind.Viewport
+            && _root is not null && !ReferenceEquals(_session, _root) && _mode == InteractionMode.None
+            && !_root.SelfAndExpandedSessions().Any(session => ReferenceEquals(session, _session)))
+            Activate(_root);
+        InvalidateVisual();
+    }
+
+    // ===== 菜单、弹层、提示 =====
+
+    private void ShowContextMenu(WorkflowDesignerSession session, Point position)
+    {
+        var menu = new ContextMenu { PlacementTarget = this, Placement = PlacementMode.RelativePoint, HorizontalOffset = position.X, VerticalOffset = position.Y };
+        void Do(Action action) => Ui.Run(this, action, message => InteractionError?.Invoke(this, message));
+        var connection = HitConnectionLabel(position.X, position.Y) ?? WorkflowDesignerInteraction.HitConnection(session, position.X, position.Y);
+        if (connection is not null)
+        {
+            session.SelectConnection(connection);
+            menu.Items.Add(new MenuItem { Header = WorkflowDesignerInteraction.GetConnectionLabel(session, connection), IsEnabled = false });
+            menu.Items.Add(Ui.MenuItem("编辑备注…", () => EditConnectionNote(session, connection), "edit"));
+            if (WorkflowDesignerInteraction.CanDisableConnection(session, connection))
+                menu.Items.Add(Ui.MenuItem(connection.Enabled ? "停用分支" : "启用分支", () => Do(() => session.SetConnectionEnabled(connection, !connection.Enabled))));
+            if (connection.Waypoints.Count > 0)
+                menu.Items.Add(Ui.MenuItem("清除拐点", () => Do(() => session.ReplaceConnectionWaypoints(connection, Array.Empty<WorkflowPoint>()))));
+            menu.Items.Add(new Separator());
+            menu.Items.Add(Ui.MenuItem("删除连线", () => Do(() => session.RemoveConnection(connection)), "delete"));
+        }
+        else if (WorkflowDesignerInteraction.HitNode(session, position.X, position.Y) is { } node)
+        {
+            if (!session.SelectedNodeIds.Contains(node.Node.Id)) session.SelectNode(node.Node.Id);
+            menu.Items.Add(new MenuItem { Header = node.Node.Title, IsEnabled = false });
+            menu.Items.Add(Ui.MenuItem("打开节点编辑", () => NodeEditRequested?.Invoke(this, node.Node), "edit"));
+            if (WorkflowDesignerSession.CanExpand(node))
+                menu.Items.Add(Ui.MenuItem(session.IsExpanded(node.Node.Id) ? "收起子流程" : "在画布上展开子流程",
+                    () => Do(() => session.SetExpanded(node.Node.Id, !session.IsExpanded(node.Node.Id)))));
+            menu.Items.Add(new Separator());
+            menu.Items.Add(Ui.MenuItem("复制", () => session.CopySelection(), "copy"));
+            menu.Items.Add(Ui.MenuItem("删除", () => Do(() => session.RemoveSelectedNodes()), "delete"));
+        }
+        else
+        {
+            menu.Items.Add(Ui.MenuItem("粘贴", () => Do(() => session.PasteSelection()), null));
+            menu.Items.Add(Ui.MenuItem("全选", () => session.SelectNodes(session.Document.Nodes.Select(item => item.Node.Id))));
+            menu.Items.Add(new Separator());
+            menu.Items.Add(Ui.MenuItem("撤销", () => Do(() => session.Undo()), "undo"));
+            menu.Items.Add(Ui.MenuItem("重做", () => Do(() => session.Redo()), "redo"));
+        }
+        menu.IsOpen = true;
+    }
+
+    private void EditConnectionNote(WorkflowDesignerSession session, WorkflowConnectionModel connection)
+    {
+        var semantic = WorkflowPorts.GetDisplayName(connection.FromPort);
+        if (WorkflowInputDialog.Ask(this, "编辑连线备注", $"固定语义：{semantic}（不可修改）。备注只用于显示，留空恢复默认。",
+                connection.Note ?? string.Empty, 64, allowEmpty: true) is { } note)
+            Ui.Run(this, () => session.SetConnectionNote(connection, note), message => InteractionError?.Invoke(this, message));
+    }
+
+    private void ShowNoticePopup(WorkflowDesignerSession session, WorkflowCanvasNode? node, Rect anchor)
+    {
+        var notices = node is null ? session.GetCanvasNotices() : session.GetNodeNotices(node.Node.Id);
+        if (notices.Count == 0) return;
+        if (_noticePopup is not null) _noticePopup.IsOpen = false;
+        _noticePopup = WorkflowNoticePopup.Show(this, anchor, node is null ? "画布" : node.Node.Title, notices, () =>
+        {
+            if (node is null) session.AcknowledgeCanvasNotices();
+            else session.AcknowledgeNodeNotices(node.Node.Id);
+            InvalidateVisual();
+        });
+    }
+
+    private void UpdateDiagnosticTip(WorkflowDesignerSession session, Point location)
+    {
+        IReadOnlyList<WorkflowDiagnosticItem>? items = null;
+        if (_canvasDiagnosticBounds is { } chip && chip.Contains(location))
+            items = _canvasDiagnostics;
+        else
+        {
+            var path = DiagnosticPathOf(session);
+            for (var i = session.Document.Nodes.Count - 1; i >= 0 && items is null; i--)
+            {
+                var node = session.Document.Nodes[i];
+                if (!_nodeDiagnostics.TryGetValue(DiagnosticKey(path, node.Node.Id), out var list)) continue;
+                var rect = WorkflowDesignerGeometry.GetNodeScreenRect(session, node);
+                var badge = WorkflowDesignerGeometry.DiagnosticBadgeBounds(rect, session.Zoom);
+                if (ToRect(rect).Contains(location) || ToRect(badge).Contains(location)) items = list;
+            }
+        }
+        if (items is null) { HideDiagnosticTip(); return; }
+        var text = string.Join(Environment.NewLine, items.Take(10).Select(item =>
+            $"{(item.Severity == WorkflowValidationSeverity.Error ? "错误" : "警告")}：{item.Message}"
+            + (string.IsNullOrWhiteSpace(item.Detail) || item.Detail == item.Message ? string.Empty
+                : Environment.NewLine + "    " + item.Detail!.Replace(Environment.NewLine, Environment.NewLine + "    "))));
+        if (items.Count > 10) text += Environment.NewLine + $"……共 {items.Count} 条";
+        if (text == _diagnosticTipText) return;
+        _diagnosticTipText = text;
+        _diagnosticTip.Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap };
+        _diagnosticTip.HorizontalOffset = location.X + 16;
+        _diagnosticTip.VerticalOffset = location.Y + 20;
+        _diagnosticTip.IsOpen = true;
+    }
+
+    private void HideDiagnosticTip()
+    {
+        if (_diagnosticTipText is null) return;
+        _diagnosticTipText = null;
+        _diagnosticTip.IsOpen = false;
+    }
+
+    // ===== 绘图工具 =====
+
+    private FormattedText Format(string text, double size, bool bold = false, WorkflowColor? color = null) =>
+#pragma warning disable CS0618 // net48 没有带 pixelsPerDip 的重载差异；这里统一用 1。
+        new(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, bold ? _boldTypeface : _typeface, Math.Max(1, size),
+            color is { } value ? Brush(value) : Brushes.Black, 1.0);
+#pragma warning restore CS0618
+
+    private double MeasureWidth(string? text, double size) =>
+        string.IsNullOrEmpty(text) ? 0 : Format(text!, size).WidthIncludingTrailingWhitespace;
+
+    private void DrawTextIn(DrawingContext context, string text, Rect bounds, double size, WorkflowColor color, TextAlignment alignment, bool bold = false)
+    {
+        if (bounds.Width <= 1 || bounds.Height <= 1 || string.IsNullOrEmpty(text)) return;
+        var formatted = Format(text, size, bold, color);
+        formatted.MaxTextWidth = bounds.Width;
+        formatted.MaxLineCount = 1;
         formatted.Trimming = TextTrimming.CharacterEllipsis;
         formatted.TextAlignment = alignment;
-        // 单行文字在给定区域内垂直居中，与标题栏指示灯对齐。
-        context.DrawText(formatted, new Point(x, y + Math.Max(0, (height - formatted.Height) / 2)));
+        context.DrawText(formatted, new Point(bounds.X, bounds.Y + (bounds.Height - formatted.Height) / 2));
     }
 
-    /// <summary>按指定字体和位置绘制文本。</summary>
-    /// <param name="context">绘图上下文或当前编辑上下文。</param>
-    /// <param name="text">要显示或处理的文本。</param>
-    /// <param name="x">屏幕横坐标。</param>
-    /// <param name="y">屏幕纵坐标。</param>
-    /// <param name="size">字体大小。</param>
-    /// <param name="weight">字体粗细。</param>
-    /// <param name="brush">绘制使用的画刷。</param>
-    private static void DrawText(
-        DrawingContext context,
-        string text,
-        double x,
-        double y,
-        double size,
-        FontWeight weight,
-        Brush brush)
+    private static Rect ToRect(WorkflowDesignerRect rect) => new(rect.X, rect.Y, Math.Max(0, rect.Width), Math.Max(0, rect.Height));
+
+    private static Brush Brush(WorkflowColor color) => WorkflowWpfTheme.Brush(color);
+
+    private static Pen Pen(WorkflowColor color, double thickness)
     {
-        context.DrawText(CreateFormattedText(text, size, weight, brush), new Point(x, y));
+        var pen = new Pen(Brush(color), thickness);
+        pen.Freeze();
+        return pen;
     }
 
-    /// <summary>创建用于 WPF 测量和绘制的格式化文本。</summary>
-    /// <param name="text">要显示或处理的文本。</param>
-    /// <param name="size">字体大小。</param>
-    /// <param name="weight">字体粗细。</param>
-    /// <param name="brush">绘制使用的画刷。</param>
-    private static FormattedText CreateFormattedText(string text, double size, FontWeight weight, Brush brush) =>
-        new(
-            text,
-            CultureInfo.CurrentUICulture,
-            FlowDirection.LeftToRight,
-            new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, weight, FontStretches.Normal),
-            size,
-            brush,
-            1);
-
-    /// <summary>创建并冻结指定 RGB 颜色的 WPF 画刷。</summary>
-    private static Brush Brush(byte red, byte green, byte blue) =>
-        Freeze(new SolidColorBrush(Color.FromRgb(red, green, blue)));
-
-    /// <summary>创建并冻结共享调色板颜色的 WPF 画刷。</summary>
-    internal static Brush Brush(WorkflowColor color) =>
-        Freeze(new SolidColorBrush(Color.FromArgb(color.A, color.R, color.G, color.B)));
-
-    /// <summary>冻结 WPF Freezable 对象以降低绘制开销。</summary>
-    /// <param name="freezable">需要冻结的 WPF 对象。</param>
-    private static T Freeze<T>(T freezable) where T : Freezable
+    private static Pen RoundPen(WorkflowColor color, double thickness)
     {
-        freezable.Freeze();
-        return freezable;
+        var pen = new Pen(Brush(color), thickness) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
+        pen.Freeze();
+        return pen;
     }
 
-    /// <summary>表示设计画布当前正在执行的鼠标交互。</summary>
+    private static Geometry Polyline(params Point[] points)
+    {
+        var geometry = new StreamGeometry();
+        if (points.Length > 0)
+            using (var figure = geometry.Open())
+            {
+                figure.BeginFigure(points[0], false, false);
+                for (var i = 1; i < points.Length; i++) figure.LineTo(points[i], true, true);
+            }
+        geometry.Freeze();
+        return geometry;
+    }
+
     private enum InteractionMode
     {
-        /// <summary>当前没有进行鼠标交互。</summary>
         None,
-        /// <summary>正在拖动一个或多个选中节点。</summary>
         MoveNode,
-        /// <summary>正在平移画布视口。</summary>
         Pan,
-        /// <summary>正在从输出端口拖动并创建连接。</summary>
         Connect,
-        /// <summary>正在从数据端口拖线，松开时把下游参数绑定到该输出成员。</summary>
-        DataLink,
-        /// <summary>正在调整端口默认所在边。</summary>
         MovePort,
-        /// <summary>正在移动连接的手工拐点。</summary>
         MoveWaypoint,
-        /// <summary>正在调整连接标签在线路上的位置。</summary>
         MoveConnectionLabel,
-        /// <summary>正在拖动矩形框选择节点。</summary>
-        Marquee
+        MoveSegment,
+        Marquee,
+        NavigateOverview
     }
 }

@@ -53,10 +53,10 @@ public sealed class VisionAlgorithmDiagnosticsTests
                 using var forms = new DP.WorkFlow.Vision.UI.WinForms.WorkflowVisionAlgorithmPanel(diagnostics, () => document, () => session);
                 var wpf = new DP.WorkFlow.Vision.UI.Wpf.WorkflowVisionAlgorithmPanel(diagnostics, () => document, () => session);
                 Assert.NotNull(wpf.Content); Assert.Equal(3, forms.Controls.Count);
-                using var formsDiagnostics = new DP.WorkFlow.UI.WinForms.WorkflowDiagnosticsControl { Session = session, EntryNodeId = "start", Provider = diagnostics };
-                var wpfDiagnostics = new DP.WorkFlow.UI.Wpf.WorkflowDiagnosticsControl { Session = session, EntryNodeId = "start", Provider = diagnostics };
-                Assert.True(formsDiagnostics.CanRun); Assert.True(wpfDiagnostics.CanRun);
-                wpfDiagnostics.Provider = null;
+                // 画布诊断是两套界面共用的无界面模型（WinForms / WPF 都直接用它）。
+                using var canvasDiagnostics = new DP.WorkFlow.UI.WorkflowCanvasDiagnostics { Session = session, EntryNodeId = "start", Provider = diagnostics };
+                Assert.True(canvasDiagnostics.CanRun);
+                canvasDiagnostics.Provider = null;
                 diagnostics.Invalidate();
             }
             catch (Exception error) { failure = error; }
@@ -159,5 +159,5 @@ public sealed class VisionAlgorithmDiagnosticsTests
     private sealed class Module(IVisionAlgorithmFactory factory) : IVisionAlgorithmModule
     { public string ExtensionId => "test"; public void Register(IVisionAlgorithmRegistration registrations) => registrations.Add(new("test.color", "Test", "1", factory)); }
     private static WorkflowDocument Document(params IWorkflowNodeModel[] nodes)
-    { var document = new WorkflowDocument { EntryNodeId = nodes[0].Id }; foreach (var node in nodes) document.CanvasProjection.Nodes.Add(new() { Node = node }); return document; }
+    { var document = new WorkflowDocument { EntryNodeId = nodes[0].Id }; foreach (var node in nodes) document.Nodes.Add(new() { Node = node }); return document; }
 }

@@ -51,15 +51,19 @@ public sealed class WorkflowDesignerNavigator
     public bool EnterSubCanvas(string nodeId)
     {
         var parentSession = CurrentSession;
-        var item = parentSession.Canvas.Nodes.FirstOrDefault(node => node.Node.Id == nodeId);
+        var item = parentSession.Document.Nodes.FirstOrDefault(node => node.Node.Id == nodeId);
         if (item?.Node is not IWorkflowSubDocumentNode composite)
             return false;
         var startNodeId = ResolveEntryNodeId(composite);
         if (string.IsNullOrWhiteSpace(startNodeId))
             return false;
         var title = string.IsNullOrWhiteSpace(item.Node.Title) ? item.Node.Id : item.Node.Title;
+        var session = new WorkflowDesignerSession(composite.SubDocument, _catalog, RootSession.PublicData)
+        {
+            ExpansionScope = parentSession.ExpansionScope + "/" + nodeId
+        };
         _frames.Add(new NavigationFrame(
-            new WorkflowDesignerSession(composite.SubDocument, _catalog, RootSession.PublicDataCatalog),
+            session,
             startNodeId,
             title,
             item.Node.Id));

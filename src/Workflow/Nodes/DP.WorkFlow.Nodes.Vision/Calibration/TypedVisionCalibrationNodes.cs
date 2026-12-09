@@ -17,7 +17,8 @@ public sealed class WorkflowCalibrationSample
 }
 
 /// <summary>输出独立DP.Vision标定事实，不写旧变量。</summary>
-[WorkflowNode("Vision.SolveCalibration", DisplayName = "求解仿射标定", Category = WorkflowVisionCategories.Calibration)]
+[WorkflowNode("Vision.SolveCalibration", DisplayName = "求解仿射标定", Category = WorkflowVisionCategories.Calibration, OutputType = typeof(DP.Vision.Algorithms.AffineCalibration))]
+[WorkflowOutputPorts(WorkflowPorts.Success, FailurePort = true)]
 public sealed class SolveVisionCalibrationNodeModel : WorkflowNodeModel, IWorkflowNodeConfigurationValidator
 {
     /// <inheritdoc/>
@@ -39,7 +40,7 @@ public sealed class SolveVisionCalibrationNodeModel : WorkflowNodeModel, IWorkfl
 }
 
 /// <summary>执行独立新版标定。</summary>
-public sealed class SolveVisionCalibrationNodeHandler : WorkflowNodeHandler<SolveVisionCalibrationNodeModel>
+public sealed class SolveVisionCalibrationNodeHandler : WorkflowSideEffectFreeNodeHandler<SolveVisionCalibrationNodeModel>
 {
     /// <inheritdoc/>
     protected override ValueTask<NodeExecutionResult> ExecuteAsync(SolveVisionCalibrationNodeModel node, IWorkflowNodeExecutionContext context, CancellationToken cancellationToken) =>
@@ -47,13 +48,14 @@ public sealed class SolveVisionCalibrationNodeHandler : WorkflowNodeHandler<Solv
 }
 
 /// <summary>强类型标定与数值绑定坐标转换。</summary>
-[WorkflowNode("Vision.MapCoordinate", DisplayName = "映射标定坐标", Category = WorkflowVisionCategories.Calibration)]
+[WorkflowNode("Vision.MapCoordinate", DisplayName = "映射标定坐标", Category = WorkflowVisionCategories.Calibration, OutputType = typeof(DP.Vision.Algorithms.Coordinate2D))]
+[WorkflowOutputPorts(WorkflowPorts.Success, FailurePort = true)]
 public sealed class MapVisionCoordinateNodeModel : WorkflowNodeModel, IWorkflowNodeConfigurationValidator
 {
     /// <inheritdoc/>
     public override string NodeType => "Vision.MapCoordinate";
     /// <summary>标定标准输出绑定。</summary>
-    public WorkflowInput<AffineCalibration> Calibration { get; set; } = WorkflowInput<AffineCalibration>.FromLiteral(null);
+    public WorkflowInput<IPlaneTransform> Calibration { get; set; } = WorkflowInput<IPlaneTransform>.FromLiteral(null);
     /// <summary>输入X，可绑定测量结果成员。</summary>
     public WorkflowInput<double> X { get; set; } = WorkflowInput<double>.FromLiteral(0);
     /// <summary>输入Y。</summary>
@@ -69,14 +71,24 @@ public sealed class MapVisionCoordinateNodeModel : WorkflowNodeModel, IWorkflowN
 }
 
 /// <summary>执行新版显式单位坐标映射。</summary>
-public sealed class MapVisionCoordinateNodeHandler : WorkflowNodeHandler<MapVisionCoordinateNodeModel>
+public sealed class MapVisionCoordinateNodeHandler : WorkflowSideEffectFreeNodeHandler<MapVisionCoordinateNodeModel>
 {
     /// <inheritdoc/>
     protected override ValueTask<NodeExecutionResult> ExecuteAsync(MapVisionCoordinateNodeModel node, IWorkflowNodeExecutionContext context, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var calibration = context.ResolveInput(node.Calibration) ?? throw new InvalidOperationException("标定结果为空。");
-        return Polyfill.FromResult(NodeExecutionResult.Continue(output: calibration.TransformWithRotation(
+        return Polyfill.FromResult(NodeExecutionResult.Continue(output: TransformWithRotation(calibration,
             new Coordinate2D(context.ResolveInput(node.X), context.ResolveInput(node.Y)), node.RotationRadians)));
+    }
+
+    /// <summary>映射后绕目标旋转中心旋转；正角从目标+X转向+Y（与 <see cref="AffineCalibration.TransformWithRotation"/> 一致）。</summary>
+    public static Coordinate2D TransformWithRotation(IPlaneTransform calibration, Coordinate2D point, double angleRadians)
+    {
+        var mapped = calibration.Transform(point);
+        if (angleRadians == 0) return mapped;
+        var center = calibration.RotationCenter ?? throw new InvalidOperationException("非零旋转需要标定结果含旋转中心。");
+        double dx = mapped.X - center.X, dy = mapped.Y - center.Y, cos = Math.Cos(angleRadians), sin = Math.Sin(angleRadians);
+        return new Coordinate2D(center.X + dx * cos - dy * sin, center.Y + dx * sin + dy * cos);
     }
 }

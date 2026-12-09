@@ -51,6 +51,8 @@ public sealed record WorkflowNodeEditorContext(
 {
     /// <summary>宿主为隔离编辑副本提供的候选值。</summary>
     public WorkflowPropertyChoiceProvider? ChoiceProvider { get; init; }
+    /// <summary>宿主交给流程的服务表，供节点自己提供候选。</summary>
+    public IServiceProvider? Services { get; init; }
     /// <summary>宿主提供的领域属性；回调接收编辑副本。</summary>
     public Func<IWorkflowNodeModel, IReadOnlyList<WorkflowPropertyEntry>>? AdditionalProperties { get; init; }
 
@@ -100,6 +102,8 @@ public sealed record WorkflowPropertyEditorPageModel(WorkflowDesignerSession Ses
 {
     /// <summary>属性页候选值来源。</summary>
     public WorkflowPropertyChoiceProvider? ChoiceProvider { get; init; }
+    /// <summary>宿主交给流程的服务表，供节点自己提供候选。</summary>
+    public IServiceProvider? Services { get; init; }
     /// <summary>属性页领域扩展。</summary>
     public Func<IWorkflowNodeModel, IReadOnlyList<WorkflowPropertyEntry>>? AdditionalProperties { get; init; }
 }
@@ -121,7 +125,10 @@ public sealed class WorkflowSubWorkflowEditorPageModel : IDisposable
         Node = node;
         // 子画布启动节点的输入成员来自复合节点的接口，打开前按父画布解析并注入。
         WorkflowSubflowInterfaces.Refresh(parentSession.Document, parentSession.Catalog);
-        Session = new WorkflowDesignerSession(node.SubDocument, parentSession.Catalog, parentSession.PublicDataCatalog);
+        Session = new WorkflowDesignerSession(node.SubDocument, parentSession.Catalog, parentSession.PublicData)
+        {
+            ExpansionScope = parentSession.ExpansionScope + "/" + node.Id
+        };
         Session.Changed += OnChildSessionChanged;
         EntryNodeId = ResolveEntryNodeId();
         RuntimeSession = runtimeSession;
@@ -165,6 +172,7 @@ public sealed class WorkflowSubWorkflowEditorPageModel : IDisposable
         if (RuntimeSession is not { } runtime) return;
         Session.RunNodeOutputProvider = runtime.RunNodeOutputProvider;
         Session.Runtime = runtime.Runtime;
+        Session.Notices = runtime.Notices;
         if (Session.RuntimePath.Count != runtime.RuntimePath.Count + 1 || !Session.RuntimePath.SequenceEqual(runtime.RuntimePath.Append(Node.Id)))
             Session.RuntimePath = runtime.RuntimePath.Append(Node.Id).ToArray();
         Session.SetRuntimeSnapshot(WorkflowDesignerNavigator.FindChildSnapshot(runtime.RuntimeSnapshot, Node.Id));
@@ -323,20 +331,21 @@ public sealed class WorkflowNodeEditorModel : IAsyncDisposable
     /// <summary>创建带宿主属性扩展的隔离节点编辑器，沿用应用、取消及撤销语义。</summary>
     public WorkflowNodeEditorModel(WorkflowDesignerSession session, string startNodeId, string nodeId,
         IEnumerable<IWorkflowNodeEditorPageProvider>? providers, WorkflowPropertyChoiceProvider? choiceProvider,
-        Func<IWorkflowNodeModel, IReadOnlyList<WorkflowPropertyEntry>>? additionalProperties, string? propertyEditorKey = null)
+        Func<IWorkflowNodeModel, IReadOnlyList<WorkflowPropertyEntry>>? additionalProperties, string? propertyEditorKey = null,
+        IServiceProvider? services = null)
     {
         _providers = providers?.ToArray() ?? [];
         _choiceProvider = choiceProvider; _additionalProperties = additionalProperties;
         PropertyEditorKey = propertyEditorKey;
         Session = session ?? throw new ArgumentNullException(nameof(session));
         EntryNodeId = startNodeId ?? throw new ArgumentNullException(nameof(startNodeId));
-        Node = session.Canvas.Nodes.FirstOrDefault(item => item.Node.Id == nodeId)?.Node
+        Node = session.Document.Nodes.FirstOrDefault(item => item.Node.Id == nodeId)?.Node
             ?? throw new InvalidOperationException($"节点 {nodeId} 不存在。");
         session.SelectedNodeId = nodeId;
         (EditingSession, EditingNode) = CreateEditingSession(session, nodeId);
         var context = new WorkflowNodeEditorContext(EditingSession, startNodeId, EditingNode)
         {
-            ChoiceProvider = choiceProvider, AdditionalProperties = additionalProperties,
+            ChoiceProvider = choiceProvider, Services = services, AdditionalProperties = additionalProperties,
             RequestedPropertyEditor = propertyEditorKey, RuntimeSession = session
         };
         var pageCatalog = WorkflowNodeEditorPageCatalog.CreateDefault();
@@ -406,14 +415,12 @@ public sealed class WorkflowNodeEditorModel : IAsyncDisposable
             participant.PrepareCommit();
 
         var editedSnapshot = WorkflowNodeConfigurationSnapshotter.Capture(EditingNode);
-        var sourceCanvasNode = EditingSession.Canvas.Nodes.First(item => item.Node.Id == EditingNode.Id);
+        var sourceCanvasNode = EditingSession.Document.Nodes.First(item => item.Node.Id == EditingNode.Id);
         var newHiddenPorts = sourceCanvasNode.HiddenOutputPorts.ToArray();
-        var newExposedMembers = sourceCanvasNode.ExposedOutputMembers.ToArray();
         Session.ExecuteNodeConfigurationChange(
             Node.Id,
             target => WorkflowNodeConfigurationSnapshotter.Restore(target, editedSnapshot),
-            newHiddenPorts,
-            newExposedMembers);
+            newHiddenPorts);
         _parent?.ApplyChanges();
     }
 
@@ -425,15 +432,15 @@ public sealed class WorkflowNodeEditorModel : IAsyncDisposable
         WorkflowDesignerSession source,
         string nodeId)
     {
-        var sourceNode = source.Canvas.Nodes.First(item => item.Node.Id == nodeId);
+        var sourceNode = source.Document.Nodes.First(item => item.Node.Id == nodeId);
         var editingNode = WorkflowNodeConfigurationSnapshotter.Capture(sourceNode.Node);
         var document = new WorkflowDocument
         {
             Name = source.Document.Name,
             EntryNodeId = source.Document.EntryNodeId
         };
-        var canvas = document.CanvasProjection;
-        foreach (var item in source.Canvas.Nodes)
+        var canvas = document;
+        foreach (var item in source.Document.Nodes)
         {
             var copy = new WorkflowCanvasNode
             {
@@ -442,11 +449,10 @@ public sealed class WorkflowNodeEditorModel : IAsyncDisposable
             };
             foreach (var pair in item.PortSides) copy.PortSides[pair.Key] = pair.Value;
             foreach (var key in item.HiddenOutputPorts) copy.HiddenOutputPorts.Add(key);
-            foreach (var member in item.ExposedOutputMembers) copy.ExposedOutputMembers.Add(member);
             canvas.Nodes.Add(copy);
         }
-        foreach (var connection in source.Canvas.Connections) canvas.Connections.Add(connection);
-        var editingSession = new WorkflowDesignerSession(document, source.Catalog, source.PublicDataCatalog) { SnapToGrid = source.SnapToGrid };
+        foreach (var connection in source.Document.Connections) canvas.Connections.Add(connection);
+        var editingSession = new WorkflowDesignerSession(document, source.Catalog, source.PublicData) { SnapToGrid = source.SnapToGrid };
         editingSession.SelectedNodeId = nodeId;
         return (editingSession, editingNode);
     }

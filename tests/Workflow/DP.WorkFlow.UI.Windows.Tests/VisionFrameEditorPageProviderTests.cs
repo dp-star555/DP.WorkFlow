@@ -10,7 +10,7 @@ public sealed class VisionFrameEditorPageProviderTests
     {
         var node = new MeasureVisionCaliperNodeModel { Id = "caliper" };
         var document = new WorkflowDocument();
-        document.CanvasProjection.Nodes.Add(new WorkflowCanvasNode { Node = node });
+        document.Nodes.Add(new WorkflowCanvasNode { Node = node });
         var session = new WorkflowDesignerSession(document, new WorkflowNodeCatalog().RegisterImageNodes());
         var notifications = 0;
         session.Changed += (_, _) => notifications++;
@@ -22,7 +22,7 @@ public sealed class VisionFrameEditorPageProviderTests
         Assert.Equal("Image", page.PageId);
         Assert.Equal(VisionFrameEditorPageProvider.RendererKey, page.RendererKey);
         Assert.NotNull(model.Caliper);
-        Assert.Null(model.Template);
+        Assert.Null(model.Extension<VisionTemplateExtension>());
         model.NotifyConfigurationChanged();
         Assert.Equal(1, notifications);
     }

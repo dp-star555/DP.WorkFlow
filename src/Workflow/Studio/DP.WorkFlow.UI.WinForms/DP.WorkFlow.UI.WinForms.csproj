@@ -1,9 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
-    <ProjectReference Include="..\..\..\Platform\Localization\ModernUI.Localization\ModernUI.Localization.csproj" />
-    <ProjectReference Include="..\..\..\Platform\Desktop\ModernUI.WinForms\ModernUI.WinForms.csproj" />
+    <!-- 与 DP.Foundation 操作台同一份 ModernUI（同名程序集一个进程只能有一份）。 -->
+    <PackageReference Include="ModernUI.WinForms" />
     <ProjectReference Include="..\DP.WorkFlow.UI.Shared\DP.WorkFlow.UI.Shared.csproj" />
-    <ProjectReference Include="..\..\..\Platform\Scripting\ScriptEngine.WinForms\ScriptEngine.WinForms.csproj" />
+    <!-- 打包后让脚本编辑器的 buildTransitive（复制 Scintilla 原生库）传到最终应用。 -->
+    <ProjectReference Include="..\..\..\Platform\Scripting\ScriptEngine.WinForms\ScriptEngine.WinForms.csproj" PrivateAssets="contentfiles;analyzers" />
   </ItemGroup>
   <!--
     显式声明 WinForms 设计器文件关系，确保 SDK-style 项目在 Visual Studio 中
@@ -12,10 +13,6 @@
   <ItemGroup>
     <Compile Update="Designer\WorkflowDesignerControl.cs"><SubType>Component</SubType></Compile>
     <Compile Update="Designer\WorkflowDesignerControl.Designer.cs"><DependentUpon>WorkflowDesignerControl.cs</DependentUpon></Compile>
-    <Compile Update="Diagnostics\WorkflowDiagnosticsControl.cs"><SubType>UserControl</SubType></Compile>
-    <Compile Update="Diagnostics\WorkflowDiagnosticsControl.Designer.cs"><DependentUpon>WorkflowDiagnosticsControl.cs</DependentUpon></Compile>
-    <Compile Update="Runtime\WorkflowRuntimeMonitorControl.cs"><SubType>UserControl</SubType></Compile>
-    <Compile Update="Runtime\WorkflowRuntimeMonitorControl.Designer.cs"><DependentUpon>WorkflowRuntimeMonitorControl.cs</DependentUpon></Compile>
     <Compile Update="Studio\WorkflowStudioControl.cs"><SubType>UserControl</SubType></Compile>
     <Compile Update="Studio\WorkflowStudioControl.Designer.cs"><DependentUpon>WorkflowStudioControl.cs</DependentUpon></Compile>
     <Compile Update="Toolbox\WorkflowToolboxControl.cs"><SubType>UserControl</SubType></Compile>
