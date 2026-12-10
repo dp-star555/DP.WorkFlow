@@ -94,18 +94,10 @@ public sealed class VisionCaseTests(VisionCaseTests.Bench bench, ITestOutputHelp
     public async Task Case_SurvivesAbnormalParameters(string id)
     {
         var item = VisionCaseLibrary.All.Single(c => c.Id == id);
-        if (item.Prepare is { } prepare) await prepare(bench.Environment, default);
-        var problems = new List<string>();
-        int completed = 0, rejected = 0;
-        foreach (var mutation in VisionCaseProbe.Mutations(item, bench.Environment))
-        {
-            var result = await VisionCaseProbe.RunAsync(item, mutation, bench.Environment);
-            if (result.Outcome == EVisionProbeOutcome.Completed) completed++;
-            else if (result.Outcome == EVisionProbeOutcome.Rejected) rejected++;
-            else problems.Add($"[{result.Outcome}] {mutation}：{result.Detail}");
-        }
-        output.WriteLine($"{item.Id}：完成 {completed}，明确拒绝 {rejected}，问题 {problems.Count}");
-        Assert.True(problems.Count == 0, string.Join("\n", problems));
+        // 与验证平台“异常参数（深度）”方式同一套代码。
+        var result = await VisionCaseModes.RunAsync(item, bench.Environment, EVisionCaseMode.AbnormalParameters);
+        output.WriteLine($"{item.Id}：{result.Message}");
+        Assert.True(result.Verdict == EVisionCaseVerdict.Passed, string.Join("\n", result.Checks.Where(c => !c.Passed).Select(c => c.Description + "：" + c.Actual)));
     }
 
     [Fact]
