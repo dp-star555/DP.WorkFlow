@@ -30,6 +30,7 @@ internal sealed class CaseBenchPanel : Grid
     private readonly TextBox _filter = new() { Margin = new Thickness(0, 0, 0, 6), ToolTip = "按编号、名称、节点类型或节点名筛选" };
     private readonly TextBlock _summary = new() { Foreground = Muted, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6) };
     private readonly Button _run, _stop;
+    private readonly ComboBox _mode = new() { Margin = new Thickness(0, 0, 6, 6), MinWidth = 120, VerticalContentAlignment = VerticalAlignment.Center };
     private readonly ScrollViewer _analysis = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     private readonly ScrollViewer _checks = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     private readonly TabControl _tabs = new();
@@ -66,7 +67,11 @@ internal sealed class CaseBenchPanel : Grid
         _run = Tool("▶ 运行勾选", RunCheckedAsync, "按顺序在后台运行勾选的案例；编辑器里的流程不受影响。");
         _stop = Tool("■ 停止", () => { _cancel?.Cancel(); return Task.CompletedTask; }, "运行完当前案例后停止。");
         _stop.IsEnabled = false;
-        bar.Children.Add(_run); bar.Children.Add(_stop);
+        foreach (var mode in new[] { EVisionCaseMode.Design, EVisionCaseMode.OtherEngines, EVisionCaseMode.AbnormalParameters })
+            _mode.Items.Add(new ComboBoxItem { Content = VisionCaseModes.Name(mode), Tag = mode, ToolTip = ModeTip(mode) });
+        _mode.SelectedIndex = 0;
+        _mode.ToolTip = "验证方式：按设计核对结果；换成其他引擎的实现再核对；或逐个注入异常参数做深度测试。";
+        bar.Children.Add(_mode); bar.Children.Add(_run); bar.Children.Add(_stop);
         bar.Children.Add(Tool("全选", () => Check(_ => true)));
         bar.Children.Add(Tool("全不选", () => Check(_ => false)));
         bar.Children.Add(Tool("只选未通过", () => Check(r => r.Result is { Verdict: not EVisionCaseVerdict.Passed and not EVisionCaseVerdict.Skipped }), "勾选上次未通过或出错的案例。"));
@@ -130,7 +135,17 @@ internal sealed class CaseBenchPanel : Grid
         public TextBlock Time { get; }
         public TreeViewItem Item { get; }
         public VisionCaseResult? Result { get; set; }
+        public EVisionCaseMode Mode { get; set; }
     }
+
+    private EVisionCaseMode SelectedMode => (_mode.SelectedItem as ComboBoxItem)?.Tag is EVisionCaseMode mode ? mode : EVisionCaseMode.Design;
+
+    private static string ModeTip(EVisionCaseMode mode) => mode switch
+    {
+        EVisionCaseMode.OtherEngines => "把节点里的算法换成另一个引擎的同类实现（托管 ↔ OpenCV ↔ ONNX，HALCON 除外）再核对设计结果；没有可换实现的案例跳过。",
+        EVisionCaseMode.AbnormalParameters => "逐个把参数改成 0、负数、极大值、NaN、空值、错误路径，把 ROI 移出图像或改成零尺寸后运行；每种改法都必须正常完成或给出可读的中文错误。每个案例几十到几百种改法，较慢。",
+        _ => "用案例默认的实现运行，逐条核对设计结果。",
+    };
 
     // ---- 运行 ----
 
@@ -139,7 +154,8 @@ internal sealed class CaseBenchPanel : Grid
         var selected = _rows.Where(r => r.Check.IsChecked == true && r.Item.Visibility == Visibility.Visible).ToList();
         if (selected.Count == 0) { MessageBox.Show(Window.GetWindow(this), "没有勾选案例。", "验证", MessageBoxButton.OK, MessageBoxImage.Information); return; }
         _cancel = new CancellationTokenSource();
-        _run.IsEnabled = false; _stop.IsEnabled = true;
+        var mode = SelectedMode;
+        _run.IsEnabled = false; _stop.IsEnabled = true; _mode.IsEnabled = false;
         var watch = Stopwatch.StartNew();
         foreach (var row in selected) Show(row, null, "…", Busy, "等待");
         try
@@ -149,9 +165,12 @@ internal sealed class CaseBenchPanel : Grid
                 if (_cancel.IsCancellationRequested) { Show(row, null, "○", Muted, ""); continue; }
                 Show(row, null, "…", Busy, "运行中");
                 VisionCaseResult result;
-                try { result = await Task.Run(() => VisionCaseRunner.RunAsync(row.Case, _environment, _cancel.Token)); }
+                var current = row;
+                var progress = new Progress<string>(step => current.Time.Text = "运行中 " + step);
+                var token = _cancel.Token;
+                try { result = await Task.Run(() => VisionCaseModes.RunAsync(current.Case, _environment, mode, progress, token)); }
                 catch (OperationCanceledException) { Show(row, null, "○", Muted, "已停止"); continue; }
-                row.Result = result;
+                row.Result = result; row.Mode = mode;
                 var (glyph, brush) = Glyph(result.Verdict);
                 Show(row, result, glyph, brush, result.Verdict == EVisionCaseVerdict.Skipped ? "跳过" : Ms(result.Elapsed));
                 if (ReferenceEquals(row, _selected)) ShowDetails(row);
@@ -160,7 +179,7 @@ internal sealed class CaseBenchPanel : Grid
         }
         finally
         {
-            _run.IsEnabled = true; _stop.IsEnabled = false;
+            _run.IsEnabled = true; _stop.IsEnabled = false; _mode.IsEnabled = true;
             _cancel.Dispose(); _cancel = null;
             UpdateSummary(watch.Elapsed);
             BuildCoverage();
@@ -259,11 +278,12 @@ internal sealed class CaseBenchPanel : Grid
         else
         {
             var (glyph, brush) = Glyph(result.Verdict);
-            checks.Children.Add(new TextBlock { Text = $"{glyph} {Verdict(result.Verdict)}：{result.Message}（{Ms(result.Elapsed)}）", Foreground = brush, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+            checks.Children.Add(new TextBlock { Text = $"[{VisionCaseModes.Name(row.Mode)}] {glyph} {Verdict(result.Verdict)}：{result.Message}（{Ms(result.Elapsed)}）", Foreground = brush, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+            bool runs = item.Runs > 1 && row.Mode == EVisionCaseMode.Design;
             foreach (var outcome in result.Checks)
             {
                 var line = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) };
-                line.Inlines.Add(new Run((outcome.Passed ? "✓ " : "✗ ") + (item.Runs > 1 ? $"[第 {outcome.Run + 1} 次] " : "")) { Foreground = outcome.Passed ? Pass : Fail, FontWeight = FontWeights.Bold });
+                line.Inlines.Add(new Run((outcome.Passed ? "✓ " : "✗ ") + (runs ? $"[第 {outcome.Run + 1} 次] " : "")) { Foreground = outcome.Passed ? Pass : Fail, FontWeight = FontWeights.Bold });
                 line.Inlines.Add(new Run(outcome.Description));
                 line.Inlines.Add(new Run("  → " + outcome.Actual) { Foreground = Muted });
                 checks.Children.Add(line);
@@ -329,7 +349,7 @@ internal sealed class CaseBenchPanel : Grid
 
         stack.Children.Add(Header("案例数据"));
         stack.Children.Add(new TextBlock { Text = _environment.DataRoot, Foreground = Muted, TextWrapping = TextWrapping.Wrap });
-        stack.Children.Add(new TextBlock { Text = "全部由程序生成；删掉后重启会重新生成。深度学习/OCR 案例需要把模型放到其中的 models 文件夹。", Foreground = Muted, TextWrapping = TextWrapping.Wrap });
+        stack.Children.Add(new TextBlock { Text = "全部由程序生成（含 OCR/深度学习案例用的小模型，在 2d\\deep 下），删掉后重启会重新生成。换成自己的模型：在编辑器里打开案例，把节点里的模型路径（深度学习节点的“模型文件”，OCR 在“算法实现”设置里）指向自己的 .onnx。", Foreground = Muted, TextWrapping = TextWrapping.Wrap });
         stack.Children.Add(Tool("打开数据文件夹", () =>
         {
             Directory.CreateDirectory(_environment.DataRoot);
@@ -378,13 +398,13 @@ internal sealed class CaseBenchPanel : Grid
         var text = new StringBuilder();
         text.AppendLine("# 视觉验证报告").AppendLine();
         text.AppendLine($"时间：{DateTime.Now:yyyy-MM-dd HH:mm:ss}；算法：{string.Join("，", _environment.Algorithms.Implementations.GroupBy(i => i.Engine).Select(g => $"{g.Key} {g.Count()}"))}").AppendLine();
-        text.AppendLine("| 案例 | 结论 | 用时 | 说明 |").AppendLine("|---|---|---|---|");
-        foreach (var row in done) text.AppendLine($"| {row.Case.Id} {row.Case.Title} | {Verdict(row.Result!.Verdict)} | {Ms(row.Result.Elapsed)} | {row.Result.Message.Replace("|", "/")} |");
+        text.AppendLine("| 案例 | 验证方式 | 结论 | 用时 | 说明 |").AppendLine("|---|---|---|---|---|");
+        foreach (var row in done) text.AppendLine($"| {row.Case.Id} {row.Case.Title} | {VisionCaseModes.Name(row.Mode)} | {Verdict(row.Result!.Verdict)} | {Ms(row.Result.Elapsed)} | {row.Result.Message.Replace("|", "/")} |");
         foreach (var row in done.Where(r => r.Result!.Checks.Count > 0))
         {
             text.AppendLine().AppendLine($"## {row.Case.Id} {row.Case.Title}").AppendLine();
             foreach (var check in row.Result!.Checks)
-                text.AppendLine($"- {(check.Passed ? "✓" : "✗")} {(row.Case.Runs > 1 ? $"[第 {check.Run + 1} 次] " : "")}{check.Description} → {check.Actual}");
+                text.AppendLine($"- {(check.Passed ? "✓" : "✗")} {(row.Case.Runs > 1 && row.Mode == EVisionCaseMode.Design ? $"[第 {check.Run + 1} 次] " : "")}{check.Description} → {check.Actual}");
         }
         File.WriteAllText(dialog.FileName, text.ToString(), new UTF8Encoding(true));
         return Task.CompletedTask;

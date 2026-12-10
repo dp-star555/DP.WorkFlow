@@ -33,7 +33,7 @@ public sealed class RecognizeVisionTextLineNodeModel : AnalyzeVisionFrameNodeMod
     {
         var errors = base.ValidateConfiguration().ToList();
         if (!FullImage) errors.Add("文字识别只使用图像页绘制的矩形文字框。");
-        try { _ = TextBox(); } catch (InvalidOperationException error) { errors.Add(error.Message); }
+        try { _ = TextBox(); } catch (Exception error) when (error is InvalidOperationException or ArgumentException) { errors.Add(error.Message); }
         return errors;
     }
 

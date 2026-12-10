@@ -34,6 +34,11 @@
   <ItemGroup>
     <Compile Include="..\..\..\samples\VisionData\WorkflowImageDemo.cs" Link="WorkflowImageDemo.cs" />
     <Compile Include="..\..\..\samples\Recovery\WorkflowRecoveryDemo.cs" Link="WorkflowRecoveryDemo.cs" />
+    <!-- 视觉验证平台：案例库、生成数据和选择性验证面板，做 UI 联合测试。 -->
+    <Compile Include="..\..\..\samples\VisionData\WorkflowVision3DDemo.cs" Link="Cases\WorkflowVision3DDemo.cs" />
+    <Compile Include="..\..\..\samples\VisionData\Cases\*.cs" LinkBase="Cases" />
+    <Compile Include="..\..\..\samples\DP.WorkFlow.Vision.TestBench\CaseBenchPanel.cs" Link="Cases\CaseBenchPanel.cs" />
+    <Compile Include="..\..\..\samples\DP.WorkFlow.Vision.TestBench\TestBenchDemos.cs" Link="Cases\TestBenchDemos.cs" />
     <Content Include="..\..\..\samples\VisionData\demo.pgm" Link="VisionData\demo.pgm" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <Import Project="..\..\..\samples\VisionData\AlgorithmPlugins.targets" />

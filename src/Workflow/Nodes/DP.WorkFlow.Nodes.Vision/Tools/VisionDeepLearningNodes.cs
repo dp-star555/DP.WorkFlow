@@ -88,7 +88,15 @@ public abstract class DeepVisionNodeModel : AnalyzeVisionFrameNodeModel, IWorkfl
     {
         var input = DeepVision.Prepare(frame, bounds, Preprocessing(), out map, token);
         var outputs = WorkflowVisionAlgorithmInvocation.Invoke(context, "network", Network, "onnx.dl-network",
-            (IDeepNetwork network) => network.Run(input, token), token);
+            (IDeepNetwork network) =>
+            {
+                try { return network.Run(input, token); }
+                catch (Exception error) when (error is not OperationCanceledException and not InvalidOperationException)
+                {
+                    // 推理引擎的原文多是英文张量维度信息：先说清楚通常的原因，再附原文。
+                    throw new InvalidOperationException($"模型推理失败：输入为 {string.Join("×", input.Shape)}（批×通道×高×宽），请检查“输入宽/高”“通道”是否与模型一致。原因：{error.Message}", error);
+                }
+            }, token);
         if (outputs is null || outputs.Count == 0) throw new InvalidOperationException("网络没有输出。");
         return outputs[0];
     }

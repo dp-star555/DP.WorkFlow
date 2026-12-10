@@ -187,11 +187,11 @@ public sealed class ClusterVisionPointCloudNodeModel : WorkflowNodeModel, IWorkf
     [WorkflowProperty("判定数量", "开启后类数不在下限~上限判 NG。", Category = "判定")]
     public bool JudgeCount { get; set; }
     /// <summary>数量下限。</summary>
-    [WorkflowProperty("数量下限", "", Category = "判定")]
+    [WorkflowProperty("数量下限", "类数少于它判 NG。", Category = "判定")]
     [WorkflowPropertyVisibleWhen(nameof(JudgeCount), "True")]
     public int MinCount { get; set; } = 1;
     /// <summary>数量上限。</summary>
-    [WorkflowProperty("数量上限", "", Category = "判定")]
+    [WorkflowProperty("数量上限", "类数多于它判 NG。", Category = "判定")]
     [WorkflowPropertyVisibleWhen(nameof(JudgeCount), "True")]
     public int MaxCount { get; set; } = 1;
 
@@ -320,11 +320,11 @@ public sealed class FitVisionPrimitiveNodeModel : WorkflowNodeModel, IWorkflowNo
     [WorkflowPropertyVisibleWhen(nameof(Kind), nameof(EPrimitiveKind.Sphere), nameof(EPrimitiveKind.Cylinder))]
     public bool JudgeRadius { get; set; }
     /// <summary>半径下限。</summary>
-    [WorkflowProperty("半径下限", "", Category = "判定")]
+    [WorkflowProperty("半径下限", "拟合半径小于它判 NG（世界单位）。", Category = "判定")]
     [WorkflowPropertyVisibleWhen(nameof(JudgeRadius), "True")]
     public double RadiusLower { get; set; }
     /// <summary>半径上限。</summary>
-    [WorkflowProperty("半径上限", "", Category = "判定")]
+    [WorkflowProperty("半径上限", "拟合半径大于它判 NG（世界单位）。", Category = "判定")]
     [WorkflowPropertyVisibleWhen(nameof(JudgeRadius), "True")]
     public double RadiusUpper { get; set; } = 10;
     /// <summary>内点比例下限。</summary>
@@ -464,7 +464,7 @@ public sealed class RegisterVisionPointCloudNodeModel : WorkflowNodeModel, IWork
     [WorkflowProperty("对应距离上限", "超过它的最近点不参与（世界单位）；取初值偏差的 2~3 倍。", Category = "配准")]
     public double MaxCorrespondenceDistance { get; set; } = 2;
     /// <summary>最多迭代。</summary>
-    [WorkflowProperty("最多迭代次数", "", Category = "配准", Advanced = true)]
+    [WorkflowProperty("最多迭代次数", "ICP 最多迭代这么多次；位姿变化足够小时提前结束。", Category = "配准", Advanced = true)]
     public int MaxIterations { get; set; } = 50;
     /// <summary>法向夹角上限。</summary>
     [WorkflowProperty("法向夹角上限(°)", "源带法向时，法向夹角超过它的对应不参与；0 表示不检查。", Category = "配准", Advanced = true)]

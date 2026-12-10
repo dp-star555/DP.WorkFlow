@@ -222,7 +222,7 @@ public sealed class FindVisionLineNodeModel : FindVisionShapeNodeModel
     public override IReadOnlyList<string> ValidateConfiguration()
     {
         var errors = base.ValidateConfiguration().ToList();
-        try { _ = SearchBox(); } catch (InvalidOperationException error) { errors.Add(error.Message); }
+        try { _ = SearchBox(); } catch (Exception error) when (error is InvalidOperationException or ArgumentException) { errors.Add(error.Message); }
         return errors;
     }
 
@@ -297,7 +297,7 @@ public sealed class FindVisionCircleNodeModel : FindVisionShapeNodeModel
             var circle = ExpectedCircle();
             if (circle.RadiusX - SearchLength / 2 < 0) errors.Add("搜索长度的一半不能超过期望圆半径。");
         }
-        catch (InvalidOperationException error) { errors.Add(error.Message); }
+        catch (Exception error) when (error is InvalidOperationException or ArgumentException) { errors.Add(error.Message); }
         return errors;
     }
 
@@ -366,7 +366,7 @@ public sealed class FindVisionRectangleNodeModel : FindVisionShapeNodeModel
                 var box = ExpectedRectangle();
                 if (SearchLength >= Math.Min(box.Width, box.Height)) errors.Add("搜索长度必须小于期望矩形的短边，否则对边的卡尺会互相越过。");
             }
-            catch (InvalidOperationException error) { errors.Add(error.Message); }
+            catch (Exception error) when (error is InvalidOperationException or ArgumentException) { errors.Add(error.Message); }
         }
         return errors;
     }
