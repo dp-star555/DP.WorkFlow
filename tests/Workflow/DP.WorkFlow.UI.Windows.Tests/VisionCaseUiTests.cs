@@ -240,6 +240,8 @@ public sealed class VisionCaseUiTests(VisionCaseUiTests.Host host, ITestOutputHe
         {
             try
             {
+                // 与真实程序一样，按钮事件在界面线程的同步上下文里运行，await 之后回到界面线程。
+                SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
                 var problems = new List<string>();
                 var panel = new DP.WorkFlow.Samples.TestBench.CaseBenchPanel(host.Environment, VisionCaseLibrary.All, problems);
                 var window = new System.Windows.Window
