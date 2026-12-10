@@ -21,5 +21,15 @@
     <ProjectReference Include="..\..\..\src\Workflow\Nodes\DP.WorkFlow.Nodes.Vision\DP.WorkFlow.Nodes.Vision.csproj" />
     <ProjectReference Include="..\..\..\src\Workflow\Studio\DP.WorkFlow.Vision.UI\DP.WorkFlow.Vision.UI.csproj" />
     <ProjectReference Include="..\..\..\..\DP.Vision\src\DP.Vision.Algorithms.Managed\DP.Vision.Algorithms.Managed.csproj" />
+    <!-- 视觉验证案例库：几何/条码/OCR 节点包与 OpenCV 算法，与测试台加载的插件一致。 -->
+    <ProjectReference Include="..\..\..\src\Workflow\Nodes\DP.WorkFlow.Nodes.Vision.Geometry\DP.WorkFlow.Nodes.Vision.Geometry.csproj" />
+    <ProjectReference Include="..\..\..\src\Workflow\Nodes\DP.WorkFlow.Nodes.Vision.Barcode\DP.WorkFlow.Nodes.Vision.Barcode.csproj" />
+    <ProjectReference Include="..\..\..\src\Workflow\Nodes\DP.WorkFlow.Nodes.Vision.Ocr\DP.WorkFlow.Nodes.Vision.Ocr.csproj" />
+    <ProjectReference Include="..\..\..\..\DP.Vision\src\DP.Vision.OpenCv\DP.Vision.OpenCv.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- 视觉验证平台的案例库与生成数据：保证节点改动后案例仍按设计结果跑通。 -->
+    <Compile Include="..\..\..\samples\VisionData\WorkflowVision3DDemo.cs" Link="WorkflowVision3DDemo.cs" />
+    <Compile Include="..\..\..\samples\VisionData\Cases\*.cs" LinkBase="Cases" />
   </ItemGroup>
 </Project>
