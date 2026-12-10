@@ -1,0 +1,36 @@
+{
+  "solution": {
+    "path": "DP.WorkFlow.sln",
+    "projects": [
+      "..\\DP.Vision\\src\\DP.Plugins.Runtime\\DP.Plugins.Runtime.csproj",
+      "..\\DP.Vision\\src\\DP.Vision.Acquisition.Abstractions\\DP.Vision.Acquisition.Abstractions.csproj",
+      "..\\DP.Vision\\src\\DP.Vision.Algorithms.Managed\\DP.Vision.Algorithms.Managed.csproj",
+      "..\\DP.Vision\\src\\DP.Vision.Algorithms.Runtime\\DP.Vision.Algorithms.Runtime.csproj",
+      "..\\DP.Vision\\src\\DP.Vision.Algorithms\\DP.Vision.Algorithms.csproj",
+      "..\\DP.Vision\\src\\DP.Vision.Halcon.Algorithms\\DP.Vision.Halcon.Algorithms.csproj",
+      "..\\DP.Vision\\src\\DP.Vision.OpenCv\\DP.Vision.OpenCv.csproj",
+      "..\\DP.Vision\\src\\DP.Vision.PPOcr.Onnx\\DP.Vision.PPOcr.Onnx.csproj",
+      "..\\DP.Vision\\src\\DP.Vision.Tools\\DP.Vision.Tools.csproj",
+      "..\\DP.Vision\\src\\DP.Vision.UI\\DP.Vision.UI.csproj",
+      "..\\DP.Vision\\src\\DP.Vision.WPF\\DP.Vision.WPF.csproj",
+      "..\\DP.Vision\\src\\DP.Vision\\DP.Vision.csproj",
+      "samples\\DP.WorkFlow.Vision.TestBench\\DP.WorkFlow.Vision.TestBench.csproj",
+      "src\\Platform\\Scripting\\ScriptEngine.Wpf\\ScriptEngine.Wpf.csproj",
+      "src\\Platform\\Scripting\\ScriptEngine\\ScriptEngine.csproj",
+      "src\\Workflow\\Kernel\\DP.WorkFlow.Abstractions\\DP.WorkFlow.Abstractions.csproj",
+      "src\\Workflow\\Kernel\\DP.WorkFlow.Core\\DP.WorkFlow.Core.csproj",
+      "src\\Workflow\\Kernel\\DP.WorkFlow.Runtime\\DP.WorkFlow.Runtime.csproj",
+      "src\\Workflow\\Nodes\\DP.WorkFlow.Nodes.Composite\\DP.WorkFlow.Nodes.Composite.csproj",
+      "src\\Workflow\\Nodes\\DP.WorkFlow.Nodes.Standard\\DP.WorkFlow.Nodes.Standard.csproj",
+      "src\\Workflow\\Nodes\\DP.WorkFlow.Nodes.Vision.Barcode\\DP.WorkFlow.Nodes.Vision.Barcode.csproj",
+      "src\\Workflow\\Nodes\\DP.WorkFlow.Nodes.Vision.Geometry\\DP.WorkFlow.Nodes.Vision.Geometry.csproj",
+      "src\\Workflow\\Nodes\\DP.WorkFlow.Nodes.Vision.Ocr\\DP.WorkFlow.Nodes.Vision.Ocr.csproj",
+      "src\\Workflow\\Nodes\\DP.WorkFlow.Nodes.Vision\\DP.WorkFlow.Nodes.Vision.csproj",
+      "src\\Workflow\\Persistence\\DP.WorkFlow.Persistence.Json\\DP.WorkFlow.Persistence.Json.csproj",
+      "src\\Workflow\\Studio\\DP.WorkFlow.UI.Shared\\DP.WorkFlow.UI.Shared.csproj",
+      "src\\Workflow\\Studio\\DP.WorkFlow.UI.Wpf\\DP.WorkFlow.UI.Wpf.csproj",
+      "src\\Workflow\\Studio\\DP.WorkFlow.Vision.UI.Wpf\\DP.WorkFlow.Vision.UI.Wpf.csproj",
+      "src\\Workflow\\Studio\\DP.WorkFlow.Vision.UI\\DP.WorkFlow.Vision.UI.csproj"
+    ]
+  }
+}

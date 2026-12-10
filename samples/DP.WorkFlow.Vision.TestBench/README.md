@@ -4,9 +4,17 @@ WPF 程序：左边是案例清单，右边是完整的流程编辑器。可以�
 
 ## 启动
 
+准备：
+- 安装 .NET SDK 9.0.3xx（仓库的 `global.json` 要求 9.0.308 或更新的补丁版本）。
+- 把 DP.Vision 克隆到 DP.WorkFlow 旁边，即同一个父目录下的 `DP.Vision` 和 `DP.WorkFlow`。测试台不需要 DP.LabelInspection。
+
+命令行启动：
+
 ```
 dotnet run --project samples/DP.WorkFlow.Vision.TestBench -c Release
 ```
+
+在 Visual Studio 里调试：打开仓库根目录的 `DP.WorkFlow.Vision.TestBench.slnf`，把 `DP.WorkFlow.Vision.TestBench` 设为启动项目。这个解决方案筛选器只加载测试台用到的项目，包括它引用的 DP.Vision 项目。如果直接打开完整的 `DP.WorkFlow.sln`，还需要同级的 DP.LabelInspection 仓库，否则会报一串“找不到项目”。
 
 首次启动会把案例数据生成到程序旁边的 `TestBenchData`。如果这个目录不可写，就生成到 `%LOCALAPPDATA%\DP.WorkFlow\VisionTestBench`。删掉数据目录后重启会重新生成。
 
