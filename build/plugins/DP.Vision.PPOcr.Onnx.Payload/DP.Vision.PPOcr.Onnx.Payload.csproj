@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    插件投放用：把 DP.Vision.PPOcr.Onnx 及其全部依赖（含原生库）收集到本工程的输出目录，宿主构建后再从这里复制到 plugins/。
+    按包或按源码引用由 UseLocalDPVision 决定（build/DP.Dependencies.targets）。本工程没有代码；
+    deps.json 以引擎程序集命名，.NET 8 插件加载器据此解析原生库。
+  -->
+  <PropertyGroup>
+    <TargetFrameworks>net48;net8.0</TargetFrameworks>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <ProjectDepsFileName>DP.Vision.PPOcr.Onnx.deps.json</ProjectDepsFileName>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <IsPackable>false</IsPackable>
+    <!-- 本工程自身的空程序集不进输出目录，避免混进插件包。 -->
+    <CopyBuildOutputToOutputDirectory>false</CopyBuildOutputToOutputDirectory>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <DPVisionReference Include="DP.Vision.PPOcr.Onnx" />
+  </ItemGroup>
+</Project>

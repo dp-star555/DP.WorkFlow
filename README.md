@@ -2,6 +2,15 @@
 
 DP.WorkFlow 是从旧 `WorkFlow.Rebuild` 独立出来的 .NET 8 重构主线。程序集、项目路径和公共命名空间统一使用 `DP.WorkFlow`；旧目录只作为对照基线，不再承接新设计。
 
+## 构建与依赖
+
+DP.Vision、DP.LabelInspection 按 NuGet 包引用，只克隆本仓库即可还原、编译、运行，不再需要同级目录：
+
+- 包源：自建私有包源 `https://nuget.diphub.top/v3/index.json`（`NuGet.Config` 里的 `dp`）。Visual Studio 第一次还原时弹窗输入账号密码；命令行每台电脑执行一次 `dotnet nuget add source https://nuget.diphub.top/v3/index.json --name dp --username <用户名> --password <密码>`。
+- 版本：`Directory.Build.props` 的 `DPVisionVersion`、`DPLabelInspectionVersion`，升级只改这两行（DP.Vision / DP.LabelInspection 合并到 main 后 CI 自动发包，版本号见包源网页）。
+- 算法与相机插件（OpenCV、ONNX、托管、HALCON、Basler）由 `build/plugins/*.Payload` 从包里收集全部依赖，宿主构建后投放到 `plugins/`。
+- 需要同时修改 DP.Vision / DP.LabelInspection 源码时改回源码引用：`dotnet build -p:UseLocalDPVision=true -p:UseLocalLabelInspection=true`（默认取 `../DP.Vision`、`../DP.LabelInspection`，可用 `DPVisionSourceRoot`、`DPLabelInspectionSourceRoot` 指定）。
+
 - [渐进重构路线](docs/refactoring-roadmap.md)
 - [整体使用指南](docs/USAGE_GUIDE.md)
 - [UI 使用说明](docs/ui/overview.md)
@@ -28,7 +37,7 @@ DP.WorkFlow 是从旧 `WorkFlow.Rebuild` 独立出来的 .NET 8 重构主线。�
 - [模板定位坐标系、ROI随动与双坐标结果](docs/nodes/vision-coordinate-systems.md)
 - [视觉节点盘点、带来源几何与测量复核](docs/nodes/vision-geometry-measurement.md)（26种注册类型，全部在工具箱中显示，`--geometry-demo` / `--coordinate-demo`）
 
-WinForms/WPF 示例使用20种内置视觉节点和12种目录发现的独立节点（条码1、水平单行OCR1、几何及坐标10）及原生图像页。图像获取统一选择文件、文件夹、面阵或线扫，四种已发布取图类型保留配方兼容并从工具箱隐藏。启动即有可运行的图像获取（文件）→预处理→Region→形态学→Blob→筛选→掩码颜色流程。`--geometry-demo` 启动模板定位→局部点→生成直线→距离示例。构建需保留同级 `../DP.Vision/` 源码。更早的旧视觉节点、MachineVision 工程、兼容 Adapter、旧页面及 Paddle 工作流/工具已删除；不会静默转换未知旧文档。相机采集由独立 `DP.Vision.Halcon` 以插件形式提供：示例按 Driver Module 接口扫描 `plugins/` 中的 DLL，编译期不引用任何 HALCON 类型，工作流文档只保存逻辑SourceId。详见[清理决定](docs/decisions/0014-vision-clean-break.md)和[已落地算子及用法](docs/nodes/vision-operators.md)。
+WinForms/WPF 示例使用20种内置视觉节点和12种目录发现的独立节点（条码1、水平单行OCR1、几何及坐标10）及原生图像页。图像获取统一选择文件、文件夹、面阵或线扫，四种已发布取图类型保留配方兼容并从工具箱隐藏。启动即有可运行的图像获取（文件）→预处理→Region→形态学→Blob→筛选→掩码颜色流程。`--geometry-demo` 启动模板定位→局部点→生成直线→距离示例。DP.Vision 按 NuGet 包引用（见下方“构建与依赖”）。更早的旧视觉节点、MachineVision 工程、兼容 Adapter、旧页面及 Paddle 工作流/工具已删除；不会静默转换未知旧文档。相机采集由独立 `DP.Vision.Halcon` 以插件形式提供：示例按 Driver Module 接口扫描 `plugins/` 中的 DLL，编译期不引用任何 HALCON 类型，工作流文档只保存逻辑SourceId。详见[清理决定](docs/decisions/0014-vision-clean-break.md)和[已落地算子及用法](docs/nodes/vision-operators.md)。
 
 ## 构建
 

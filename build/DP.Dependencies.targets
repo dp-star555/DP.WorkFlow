@@ -1,0 +1,30 @@
+<Project>
+  <!--
+    同级仓库依赖：工程里写
+      <DPVisionReference Include="DP.Vision.Algorithms" />
+      <DPLabelInspectionReference Include="DP.LabelInspection.Runtime" />
+    默认按 NuGet 包引用（版本在 Directory.Build.props，包源见 NuGet.Config）；
+    需要同时修改对方源码时用 -p:UseLocalDPVision=true / -p:UseLocalLabelInspection=true 改按 ../DP.Vision、../DP.LabelInspection 源码引用。
+    根目录、src/Workflow、tests/Workflow 的 Directory.Build.targets 都导入本文件，只生效一次。
+  -->
+  <PropertyGroup>
+    <_DPDependenciesImported>true</_DPDependenciesImported>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(TargetFramework)' == 'netstandard2.0'">
+    <!-- netstandard2.0 的契约工程引用 DP.Vision（net48;net8.0）时 NuGet 回退到 net48 资产并报 NU1701；
+         按源码引用时是同样的回退，属已知状态。 -->
+    <NoWarn>$(NoWarn);NU1701</NoWarn>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(UseLocalDPVision)' == 'true'">
+    <ProjectReference Include="@(DPVisionReference->'$(DPVisionSourceRoot)src\%(Identity)\%(Identity).csproj')" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(UseLocalDPVision)' != 'true'">
+    <PackageReference Include="@(DPVisionReference)" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(UseLocalLabelInspection)' == 'true'">
+    <ProjectReference Include="@(DPLabelInspectionReference->'$(DPLabelInspectionSourceRoot)src\%(Identity)\%(Identity).csproj')" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(UseLocalLabelInspection)' != 'true'">
+    <PackageReference Include="@(DPLabelInspectionReference)" />
+  </ItemGroup>
+</Project>

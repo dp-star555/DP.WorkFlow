@@ -3,6 +3,6 @@
   <ItemGroup>
     <ProjectReference Include="../DP.WorkFlow.UI.Shared/DP.WorkFlow.UI.Shared.csproj" />
     <ProjectReference Include="../../Nodes/DP.WorkFlow.Nodes.LabelInspection/DP.WorkFlow.Nodes.LabelInspection.csproj" />
-    <ProjectReference Include="../../../../../DP.LabelInspection/src/DP.LabelInspection.Storage/DP.LabelInspection.Storage.csproj" />
+    <DPLabelInspectionReference Include="DP.LabelInspection.Storage" />
   </ItemGroup>
 </Project>

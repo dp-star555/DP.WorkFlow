@@ -1,6 +1,0 @@
-# DP.WorkFlow 以源码方式引用同级仓库（../DP.Vision、../DP.LabelInspection）。
-# 这里锁定 CI 和发布时使用的提交，是跨仓库的版本边界：同级仓库改了接口，
-# 要在这里显式升级提交并让 CI 通过，而不是悄悄跟随对方的 main。
-# 格式：仓库名 提交（完整 SHA；临时也可写分支名）
-DP.Vision 1e1ffc52bc06d2f68e9a4acc42576232cd3e10e6
-DP.LabelInspection 2710fa67ff5345a593356c8343c9e309a5565480

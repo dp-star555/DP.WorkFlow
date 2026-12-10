@@ -13,7 +13,7 @@
     <UseWPF>true</UseWPF>
     <RootNamespace>DP.WorkFlow.Samples.TestBench</RootNamespace>
     <AssemblyName>DP.WorkFlow.Vision.TestBench</AssemblyName>
-    <HalconAlgorithmRoot>$(MSBuildThisFileDirectory)..\..\..\DP.Vision\src\DP.Vision.Halcon.Algorithms\</HalconAlgorithmRoot>
+    <HalconAlgorithmRoot>$(DPVisionPluginPayloadRoot)DP.Vision.Halcon.Algorithms.Payload\</HalconAlgorithmRoot>
     <HalconDotNetPath Condition="'$(HalconDotNetPath)' == '' and '$(HALCONROOT)' != ''">$(HALCONROOT)\bin\dotnet35\halcondotnet.dll</HalconDotNetPath>
   </PropertyGroup>
 
@@ -30,7 +30,7 @@
     <ProjectReference Include="..\..\src\Workflow\Studio\DP.WorkFlow.Vision.UI\DP.WorkFlow.Vision.UI.csproj" />
     <ProjectReference Include="..\..\src\Workflow\Studio\DP.WorkFlow.Vision.UI.Wpf\DP.WorkFlow.Vision.UI.Wpf.csproj" />
     <!-- 算法（OpenCV、托管含三维/手眼、OCR）和条码/几何/OCR 节点都从 plugins 目录加载，宿主不编译引用具体实现。 -->
-    <ProjectReference Include="..\..\..\DP.Vision\src\DP.Vision.OpenCv\DP.Vision.OpenCv.csproj" ReferenceOutputAssembly="false" Private="false" SkipGetTargetFrameworkProperties="true" UndefineProperties="TargetFramework;RuntimeIdentifier" SetConfiguration="Configuration=$(Configuration)" />
+    <ProjectReference Include="..\..\build\plugins\DP.Vision.OpenCv.Payload\DP.Vision.OpenCv.Payload.csproj" ReferenceOutputAssembly="false" Private="false" SkipGetTargetFrameworkProperties="true" UndefineProperties="TargetFramework;RuntimeIdentifier" SetConfiguration="Configuration=$(Configuration)" />
   </ItemGroup>
 
   <ItemGroup>
@@ -41,7 +41,7 @@
 
   <!-- 可选：装了 HALCON 时构建并投放 HALCON 算子插件（halcondotnet 随包，契约程序集不进包）。 -->
   <ItemGroup Condition="Exists('$(HalconDotNetPath)')">
-    <ProjectReference Include="$(HalconAlgorithmRoot)DP.Vision.Halcon.Algorithms.csproj" ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="$(HalconAlgorithmRoot)DP.Vision.Halcon.Algorithms.Payload.csproj" ReferenceOutputAssembly="false" Private="false" />
   </ItemGroup>
   <Target Name="StageHalconAlgorithmPlugin" AfterTargets="Build" Condition="Exists('$(HalconDotNetPath)')">
     <ItemGroup>

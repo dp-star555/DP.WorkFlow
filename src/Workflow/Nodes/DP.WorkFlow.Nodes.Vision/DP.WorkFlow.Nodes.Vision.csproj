@@ -1,9 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
-    <ProjectReference Include="../../../../../DP.Vision/src/DP.Vision.Algorithms.Runtime/DP.Vision.Algorithms.Runtime.csproj" />
-    <ProjectReference Include="..\..\..\..\..\DP.Vision\src\DP.Vision.Algorithms\DP.Vision.Algorithms.csproj" />
-    <ProjectReference Include="..\..\..\..\..\DP.Vision\src\DP.Vision.Tools\DP.Vision.Tools.csproj" />
-    <ProjectReference Include="..\..\..\..\..\DP.Vision\src\DP.Vision.Acquisition.Abstractions\DP.Vision.Acquisition.Abstractions.csproj" />
+    <DPVisionReference Include="DP.Vision.Algorithms.Runtime" />
+    <DPVisionReference Include="DP.Vision.Algorithms" />
+    <DPVisionReference Include="DP.Vision.Tools" />
+    <DPVisionReference Include="DP.Vision.Acquisition.Abstractions" />
     <ProjectReference Include="..\..\Kernel\DP.WorkFlow.Abstractions\DP.WorkFlow.Abstractions.csproj" />
   </ItemGroup>
   <PropertyGroup>
