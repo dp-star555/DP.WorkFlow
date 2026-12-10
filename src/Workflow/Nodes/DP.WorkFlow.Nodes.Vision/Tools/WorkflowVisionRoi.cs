@@ -52,14 +52,24 @@ public sealed class WorkflowVisionRoi
 
     /// <summary>从配置建立不可变几何；不自动裁剪越界，不将开放曲线填充。</summary>
     /// <returns>独立形状快照。</returns>
-    public Geometry ToGeometry() => Shape switch
+    public Geometry ToGeometry()
     {
-        EWorkflowVisionRoiShape.Rectangle => new RectangleGeometry(new PointD(CenterX, CenterY), Width, Height, Angle),
-        EWorkflowVisionRoiShape.Ellipse => new EllipseGeometry(new PointD(CenterX, CenterY), Width / 2, Height / 2, Angle),
-        EWorkflowVisionRoiShape.Polygon when Points is { Count: >= 3 and <= 4096 } && Points.All(p => p is not null) =>
-            new ContourGeometry(Points.Select(p => new PointD(p.X, p.Y)), true, true),
-        _ => throw new ArgumentException("无效ROI形状或顶点数量。")
-    };
+        if (Shape is EWorkflowVisionRoiShape.Rectangle or EWorkflowVisionRoiShape.Ellipse)
+        {
+            if (!IsFinite(CenterX) || !IsFinite(CenterY) || !IsFinite(Angle)) throw new ArgumentException($"ROI“{Id}”的位置或角度不是有限数值。");
+            if (!IsFinite(Width) || !IsFinite(Height) || Width <= 0 || Height <= 0) throw new ArgumentException($"ROI“{Id}”的宽和高必须大于 0。");
+        }
+        return Shape switch
+        {
+            EWorkflowVisionRoiShape.Rectangle => new RectangleGeometry(new PointD(CenterX, CenterY), Width, Height, Angle),
+            EWorkflowVisionRoiShape.Ellipse => new EllipseGeometry(new PointD(CenterX, CenterY), Width / 2, Height / 2, Angle),
+            EWorkflowVisionRoiShape.Polygon when Points is { Count: >= 3 and <= 4096 } && Points.All(p => p is not null) =>
+                new ContourGeometry(Points.Select(p => new PointD(p.X, p.Y)), true, true),
+            _ => throw new ArgumentException("无效ROI形状或顶点数量。")
+        };
+    }
+
+    private static bool IsFinite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
 
     internal static RegionGeometry Compose(IReadOnlyList<WorkflowVisionRoi> rois, IImageSource image, CancellationToken token)
     {

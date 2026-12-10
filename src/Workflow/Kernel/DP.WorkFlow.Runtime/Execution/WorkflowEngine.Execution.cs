@@ -288,7 +288,7 @@ public sealed partial class WorkflowEngine
             var interrupted = exception is OperationCanceledException && nodeCancellation.IsCancellationRequested;
             var message = interrupted
                 ? $"节点被中断：{Volatile.Read(ref Root._stopMessage) ?? "外部中断"}"
-                : exception.Message;
+                : WorkflowErrorText.Clean(exception.Message, node);
             var pathException = exception as WorkflowPathException
                 ?? new WorkflowPathException(node.Id, message, exception, identity, WorkflowFaultDisposition.ReportFault);
             pathException.IsNodeFault = true;

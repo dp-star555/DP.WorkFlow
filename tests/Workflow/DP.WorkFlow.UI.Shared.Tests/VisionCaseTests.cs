@@ -1,15 +1,18 @@
 using DP.Vision.Algorithms;
 using DP.Vision.OpenCv;
+using DP.Vision.PPOcr.Onnx;
 using DP.WorkFlow.Persistence.Json;
 using DP.WorkFlow.Samples;
 using DP.WorkFlow.Samples.Cases;
+using DP.WorkFlow.UI;
 using Xunit.Abstractions;
 
 namespace DP.WorkFlow.Tests;
 
 /// <summary>
-/// 视觉验证平台的案例库：每个案例按设计结果跑通（缺模型的深度学习/OCR 案例跳过），全部视觉节点都有案例覆盖，
-/// 案例流程经 JSON 保存再打开不丢节点。算法用托管 + OpenCV，与测试台加载的插件一致。
+/// 视觉验证平台的案例库：每个案例按设计结果跑通，全部视觉节点都有案例覆盖，案例流程经 JSON 保存再打开不丢节点；
+/// 每个案例换成另一个引擎的实现（托管 ↔ OpenCV ↔ ONNX）也跑通；每个节点的参数改成边界值/异常值后，
+/// 要么正常完成、要么给出可读的中文错误，不允许内部异常、超时或崩溃（深度测试）。算法与测试台加载的插件一致（HALCON 除外）。
 /// </summary>
 public sealed class VisionCaseTests(VisionCaseTests.Bench bench, ITestOutputHelper output) : IClassFixture<VisionCaseTests.Bench>
 {
@@ -23,7 +26,7 @@ public sealed class VisionCaseTests(VisionCaseTests.Bench bench, ITestOutputHelp
                 .Register(new WorkflowStandardRuntimePluginModule()).Register(new WorkflowImageRuntimePluginModule())
                 .Register(new WorkflowVisionGeometryModule()).Register(new WorkflowVisionBarcodeModule()).Register(new WorkflowVisionTextLineModule())
                 .Freeze();
-            var algorithms = VisionAlgorithmCatalog.Compose(new IVisionAlgorithmModule[] { new ManagedVisionAlgorithmModule(), new OpenCvVisionAlgorithmModule() });
+            var algorithms = VisionAlgorithmCatalog.Compose(new IVisionAlgorithmModule[] { new ManagedVisionAlgorithmModule(), new OpenCvVisionAlgorithmModule(), new PPOcrVisionAlgorithmModule() });
             Runtime = new VisionAlgorithmRuntime(algorithms);
             VisionCaseData.Ensure(Root);
             Environment = VisionCaseHosting.Create(Nodes, Handlers, algorithms, Runtime, Root);
@@ -57,14 +60,66 @@ public sealed class VisionCaseTests(VisionCaseTests.Bench bench, ITestOutputHelp
         var result = await VisionCaseRunner.RunAsync(item, bench.Environment);
         output.WriteLine($"{item.Id} {item.Title}: {result.Verdict} {result.Elapsed.TotalMilliseconds:F0} ms {result.Message}");
         foreach (var check in result.Checks) output.WriteLine($"  {(check.Passed ? "✓" : "✗")} #{check.Run} {check.Description} → {check.Actual}");
-        if (result.Verdict == EVisionCaseVerdict.Skipped)
-        {
-            // 只有声明了“缺少模型/实现”的案例可以跳过。
-            Assert.NotNull(item.Unavailable?.Invoke(bench.Environment));
-            return;
-        }
+        // 案例库自带全部数据和合成模型，云端和 CI 上都不允许跳过。
         Assert.True(result.Verdict == EVisionCaseVerdict.Passed,
             result.Message + "\n" + string.Join("\n", result.Checks.Where(c => !c.Passed).Select(c => $"#{c.Run} {c.Description} → {c.Actual}")));
+    }
+
+    public static TheoryData<string, string> Variants()
+    {
+        using var bench = new Bench();
+        var data = new TheoryData<string, string>();
+        foreach (var item in VisionCaseLibrary.All)
+            foreach (var variant in VisionCaseVariant.For(item, bench.Environment)) data.Add(item.Id, variant.Engine);
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(Variants))]
+    public async Task Case_PassesWithOtherEngine(string id, string engine)
+    {
+        var item = VisionCaseLibrary.All.Single(c => c.Id == id);
+        var variant = VisionCaseVariant.For(item, bench.Environment).Single(v => v.Engine == engine);
+        foreach (var change in variant.Changes) output.WriteLine(change);
+        var result = await VisionCaseRunner.RunAsync(item, bench.Environment, default, variant);
+        output.WriteLine($"{result.Verdict} {result.Message}");
+        // Linux 精简版 OpenCV 原生库不带 DNN 模块；Windows 上的 OpenCV 运行库带，CI 在 Windows 上验证。
+        if (!OperatingSystem.IsWindows() && result.Message.Contains("entry point", StringComparison.OrdinalIgnoreCase)) return;
+        Assert.True(result.Verdict == EVisionCaseVerdict.Passed,
+            result.Message + "\n" + string.Join("\n", result.Checks.Where(c => !c.Passed).Select(c => $"#{c.Run} {c.Description} → {c.Actual}")));
+    }
+
+    [Theory]
+    [MemberData(nameof(CaseIds))]
+    public async Task Case_SurvivesAbnormalParameters(string id)
+    {
+        var item = VisionCaseLibrary.All.Single(c => c.Id == id);
+        if (item.Prepare is { } prepare) await prepare(bench.Environment, default);
+        var problems = new List<string>();
+        int completed = 0, rejected = 0;
+        foreach (var mutation in VisionCaseProbe.Mutations(item, bench.Environment))
+        {
+            var result = await VisionCaseProbe.RunAsync(item, mutation, bench.Environment);
+            if (result.Outcome == EVisionProbeOutcome.Completed) completed++;
+            else if (result.Outcome == EVisionProbeOutcome.Rejected) rejected++;
+            else problems.Add($"[{result.Outcome}] {mutation}：{result.Detail}");
+        }
+        output.WriteLine($"{item.Id}：完成 {completed}，明确拒绝 {rejected}，问题 {problems.Count}");
+        Assert.True(problems.Count == 0, string.Join("\n", problems));
+    }
+
+    [Fact]
+    public void PropertyPanels_OpenForEveryNodeTypeAndEveryCaseNode()
+    {
+        foreach (var descriptor in bench.Nodes.Snapshot().Values)
+        {
+            var node = descriptor.Factory();
+            var error = Record.Exception(() => WorkflowPropertyInspectorModel.CreateEntries(node));
+            Assert.True(error is null, $"{descriptor.NodeType} 的参数面板打不开：{error}");
+        }
+        foreach (var item in VisionCaseLibrary.All)
+            foreach (var node in VisionCaseRunner.Build(item, bench.Nodes, bench.Root).Document.Nodes.Select(n => n.Node))
+                _ = WorkflowPropertyInspectorModel.CreateEntries(node);
     }
 
     [Fact]

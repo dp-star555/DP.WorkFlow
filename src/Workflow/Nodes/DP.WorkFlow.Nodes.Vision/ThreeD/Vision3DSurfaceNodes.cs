@@ -328,22 +328,22 @@ public sealed class MeasureVisionGapFlushNodeModel : AnalyzeVisionHeightMapNodeM
     [WorkflowProperty("判定间隙", "开启后间隙超出下限~上限判 NG。", Category = "判定")]
     public bool JudgeGap { get; set; }
     /// <summary>间隙下限。</summary>
-    [WorkflowProperty("间隙下限", "", Category = "判定")]
+    [WorkflowProperty("间隙下限", "间隙小于它判 NG（世界单位）。", Category = "判定")]
     [WorkflowPropertyVisibleWhen(nameof(JudgeGap), "True")]
     public double GapLower { get; set; }
     /// <summary>间隙上限。</summary>
-    [WorkflowProperty("间隙上限", "", Category = "判定")]
+    [WorkflowProperty("间隙上限", "间隙大于它判 NG（世界单位）。", Category = "判定")]
     [WorkflowPropertyVisibleWhen(nameof(JudgeGap), "True")]
     public double GapUpper { get; set; } = 1;
     /// <summary>判定面差。</summary>
     [WorkflowProperty("判定面差", "开启后面差超出下限~上限判 NG。", Category = "判定")]
     public bool JudgeFlush { get; set; }
     /// <summary>面差下限。</summary>
-    [WorkflowProperty("面差下限", "", Category = "判定")]
+    [WorkflowProperty("面差下限", "面差小于它判 NG（世界单位，可为负）。", Category = "判定")]
     [WorkflowPropertyVisibleWhen(nameof(JudgeFlush), "True")]
     public double FlushLower { get; set; } = -.5;
     /// <summary>面差上限。</summary>
-    [WorkflowProperty("面差上限", "", Category = "判定")]
+    [WorkflowProperty("面差上限", "面差大于它判 NG（世界单位）。", Category = "判定")]
     [WorkflowPropertyVisibleWhen(nameof(JudgeFlush), "True")]
     public double FlushUpper { get; set; } = .5;
 

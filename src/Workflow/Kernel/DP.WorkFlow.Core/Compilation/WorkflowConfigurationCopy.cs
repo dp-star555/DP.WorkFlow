@@ -109,6 +109,8 @@ public static class WorkflowConfigurationCopy
             }
             catch (Exception exception) when (exception is JsonException or NotSupportedException or InvalidOperationException or ArgumentException)
             {
+                if (NonFinite(node) is { } names)
+                    throw new InvalidOperationException($"节点 {node.Id}（{node.NodeType}）的参数 {names} 不是有限数值（NaN 或无穷大），请改为具体数值。", exception);
                 throw new InvalidOperationException(
                     $"节点 {node.Id}（{node.NodeType}）的配置不能按保存格式复制：{exception.Message} 配置里只允许能保存的内容。",
                     exception);
@@ -119,6 +121,26 @@ public static class WorkflowConfigurationCopy
         if (node is IWorkflowSubDocumentNode composite && copy is IWorkflowSubDocumentNode target)
             target.SubDocument = CopyDocument(composite.SubDocument, ancestors);
         return copy;
+    }
+
+    /// <summary>值为 NaN 或无穷大的数值参数（中文名，逗号分隔）；没有时为空。</summary>
+    private static string? NonFinite(IWorkflowNodeModel node)
+    {
+        var names = new List<string>();
+        foreach (var property in node.GetType().GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance))
+        {
+            if (!property.CanRead || property.GetIndexParameters().Length != 0) continue;
+            object? value;
+            try { value = property.GetValue(node); }
+            catch (System.Reflection.TargetInvocationException) { continue; }
+            bool bad = value switch { double d => double.IsNaN(d) || double.IsInfinity(d), float f => float.IsNaN(f) || float.IsInfinity(f), _ => false };
+            if (!bad) continue;
+            string name;
+            try { name = (Attribute.GetCustomAttribute(property, typeof(WorkflowPropertyAttribute)) as WorkflowPropertyAttribute)?.DisplayName ?? property.Name; }
+            catch (ArgumentException) { name = property.Name; }
+            names.Add("“" + name + "”");
+        }
+        return names.Count == 0 ? null : string.Join("、", names);
     }
 
     private static JsonSerializerOptions CreateOptions()

@@ -339,7 +339,9 @@ public static class VisionCaseRunner
     }
 
     /// <summary>运行一个案例。</summary>
-    public static async Task<VisionCaseResult> RunAsync(VisionCase item, VisionCaseEnvironment environment, CancellationToken token = default)
+    /// <param name="item">案例。</param><param name="environment">运行环境。</param><param name="token">取消。</param>
+    /// <param name="variant">换实现变体；为空时按案例原样运行。</param>
+    public static async Task<VisionCaseResult> RunAsync(VisionCase item, VisionCaseEnvironment environment, CancellationToken token = default, VisionCaseVariant? variant = null)
     {
         var watch = Stopwatch.StartNew();
         if (item.Unavailable?.Invoke(environment) is { } reason)
@@ -350,6 +352,7 @@ public static class VisionCaseRunner
         {
             if (item.Prepare is { } prepare) await prepare(environment, token).ConfigureAwait(false);
             var (document, keys) = Build(item, environment.Nodes, environment.DataRoot);
+            variant?.Apply(document);
             var (services, lifetime) = environment.CreateServices();
             using (lifetime)
             using (var host = new WorkflowRuntimeHost(environment.Nodes, environment.Handlers))

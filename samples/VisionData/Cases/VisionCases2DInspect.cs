@@ -10,7 +10,7 @@ namespace DP.WorkFlow.Samples.Cases;
 public static partial class VisionCaseLibrary
 {
     private const string GroupInspect = "2D 缺陷与识别";
-    private const string GroupDeep = "2D 深度学习（需模型）";
+    private const string GroupDeep = "2D 文字识别与深度学习";
 
     private static IEnumerable<VisionCase> InspectCases()
     {
@@ -120,98 +120,143 @@ public static partial class VisionCaseLibrary
             new[] { Equal("classify", "Label", "正面", "第 1 张", run: 0), Equal("classify", "Label", "反面", "第 2 张", run: 1) },
             runs: 2, prepare: PrepareClassifyTemplates);
 
-        yield return new VisionCase("2D-25", GroupInspect, "文本行识别（OCR，需模型）",
-            "用 PP-OCR 识别模型读一行字符；模型不随程序提供，放到数据目录 models\\ocr-rec.onnx 后即可运行。",
-            """
-            【场景】内容未知的字符读取：序列号、批号、铭牌。
-
-            【流程】读图 → 文本行识别（PP-OCR 识别模型，ONNX Runtime 推理，OpenCV 做行预处理）。
-
-            【原理】识别模型（CRNN/SVTR 类）把一行文字图像缩放到固定高度，输出每个位置的字符概率，按 CTC 解码成文本并给出置信度。只做“行识别”：输入应当是一行文字的区域（用 ROI 框住，或先定位）。
-
-            【怎么运行】把带内嵌字典的 PP-OCR 识别 ONNX 模型放到数据目录 models\ocr-rec.onnx（或在节点“算法”属性里选模型文件），再运行本案例。
-
-            【看什么】识别出的文本、每个字符的置信度；置信度低的字符可以接“字符验证”复核。
-            """,
-            b =>
-            {
-                b.Image("img", b.Data("2d", "ocv", "text", "1_ok.bmp"), "读字符图");
-                var ocr = b.Analyze("Vision.RecognizeTextLine", "ocr", "文本行识别", "img");
-                var model = b.Data("models", "ocr-rec.onnx");
-                if (File.Exists(model) && ocr.GetType().GetProperty("Algorithm")?.GetValue(ocr) is VisionAlgorithmSelection selection) selection.Settings["modelPath"] = model;
-            },
-            new[] { Produced("ocr", "识别结果") },
-            unavailable: e => !e.Has("ppocr.recognize") ? "没有加载 PP-OCR 插件（plugins\\dp.vision.ppocr）。"
-                : File.Exists(Path.Combine(e.DataRoot, "models", "ocr-rec.onnx")) ? null : "缺少识别模型：放到 " + Path.Combine(e.DataRoot, "models", "ocr-rec.onnx") + " 后再运行。");
-
         foreach (var deep in DeepCases()) yield return deep;
     }
 
+    private const string SyntheticNote = """
+
+        【关于模型】案例用的是程序生成的“合成模型”（数据目录 2d\deep 下的 .onnx）：几层标准 ONNX 算子加上人为设定的权重，行为可以精确预期，
+        用来验证节点的完整链路（读模型、预处理、推理、解码、坐标换算），不代表真实模型的精度。换成自己的模型时，在节点里选模型文件，
+        并按训练时的设置填写输入尺寸、缩放方式、通道顺序和归一化（缩放/均值/方差），类别名按模型输出顺序填写。
+        """;
+
     private static IEnumerable<VisionCase> DeepCases()
     {
-        string? Missing(VisionCaseEnvironment e, string file) => !e.Has("onnx.dl-network") ? "没有加载 ONNX Runtime 推理插件（plugins\\dp.vision.ppocr）。"
-            : File.Exists(Path.Combine(e.DataRoot, "models", file)) ? null : "缺少模型：放到 " + Path.Combine(e.DataRoot, "models", file) + "（类别名放同名 .txt，每行一个）后再运行。";
-        void Model(VisionCaseBuilder b, AnalyzeVisionFrameNodeModel node, string file)
+        static string? Missing(VisionCaseEnvironment e) => e.Has("onnx.dl-network") ? null : "没有加载 ONNX Runtime 推理插件（plugins\\dp.vision.ppocr）。";
+        static void Model(VisionCaseBuilder b, AnalyzeVisionFrameNodeModel node, string file)
         {
-            var path = b.Data("models", file);
-            if (!File.Exists(path)) return;
+            var path = b.Data("2d", "deep", file);
             Set(node, "ModelPath", path);
             var labels = Path.ChangeExtension(path, ".txt");
             if (File.Exists(labels)) Set(node, "Labels", string.Join(";", File.ReadAllLines(labels).Select(l => l.Trim()).Where(l => l.Length > 0)));
         }
-        const string common = """
 
-            【怎么运行】模型不随程序提供：把自己的 ONNX 模型放到数据目录 models 下对应文件名（类别名放同名 .txt，每行一个），或打开案例在节点里选择模型文件，并按模型设置输入尺寸、通道顺序、归一化（缩放/均值/方差）。
+        yield return new VisionCase("2D-25", GroupDeep, "文本行识别（OCR）",
+            "逐张读两张字符图，在文字框里识别一行字符：第 1 张读出 A1B2，第 2 张读出 A1B8。",
+            """
+            【场景】内容未知的字符读取：序列号、批号、铭牌。与“字符验证”不同，识别不需要事先知道应该是什么字。
 
-            【注意】输入预处理必须与训练时一致（尺寸、缩放方式、RGB/BGR、归一化），否则结果会完全不对；可以先用训练集里的一张图验证。推理在 CPU 上运行，首次准备时读入模型。
-            """;
+            【流程】逐张读图 → 识别单行文字（PP-OCR 识别模型格式，ONNX Runtime 推理，OpenCV 做行预处理）。文字框是图像页上画的一个矩形（可以带角度，也可以跟随坐标系）。
+
+            【原理】文字框内的图像先按框的角度校正成水平的一行，缩放到高 48，再送入识别模型；模型对每一列输出各字符的概率，按 CTC 规则解码：
+            相邻重复的字符合并，空白分隔，得到文本和每个字符的置信度。模型的字典内嵌在 ONNX 文件里。
+
+            【看什么】第 1 张 → A1B2，第 2 张 → A1B8；置信度接近 100%。文字框画大了没关系，画小了切掉字符会漏读。
+            """ + SyntheticNote + """
+
+            本例的识别模型用字体模板做归一化互相关（相关系数高于 0.9 的列判为该字符），所以只认得样图字体里的 A、B、1、2、8。
+            """,
+            b =>
+            {
+                b.Folder("img", b.Data("2d", "ocv", "text"), "逐张读字符图");
+                var ocr = b.Analyze("Vision.RecognizeTextLine", "ocr", "识别单行文字", "img");
+                ocr.Regions = new() { Rect("文字框", VisionCaseData.TextBoxX, VisionCaseData.TextBoxY, VisionCaseData.TextBoxWidth, VisionCaseData.TextBoxHeight) };
+                if (ocr.GetType().GetProperty("Algorithm")?.GetValue(ocr) is VisionAlgorithmSelection selection)
+                    selection.Settings["modelPath"] = b.Data("2d", "deep", "ocr-rec.onnx");
+            },
+            new[]
+            {
+                Equal("ocr", "Recognition.Text", "A1B2", "第 1 张文本", run: 0), Range("ocr", "Recognition.Confidence", .95, 1, "第 1 张置信度", run: 0),
+                Equal("ocr", "Recognition.Text", "A1B8", "第 2 张文本", run: 1),
+            },
+            runs: 2,
+            unavailable: e => !e.Has("ppocr.recognize") ? "没有加载 PP-OCR 插件（plugins\\dp.vision.ppocr）。"
+                : !e.Has("opencv.text-preprocess") ? "没有 OpenCV 文字行预处理实现。" : null);
+
         yield return new VisionCase("2D-26", GroupDeep, "深度学习分类",
-            "整图（或 ROI）分类：输出类别和置信度；需要自己的分类模型 models\\classify.onnx。",
+            "逐张读一亮一暗两张图，分类模型输出“亮”和“暗”，置信度接近 100%。",
             """
             【场景】外观好坏、型号、朝向等难以用规则描述的分类。
 
-            【流程】读图 → 深度学习分类（softmax，最低置信度 0.5）。
+            【流程】逐张读图 → 深度学习分类（输入 224×224 拉伸，像素比例 1/255，softmax，最低置信度 0.5）。
 
-            【原理】图像缩放到模型输入尺寸（默认 224×224），归一化后送入网络，输出每个类别的分数；softmax 转成概率，取最大者，低于最低置信度判 NG。
-            """ + common,
+            【原理】图像缩放到模型输入尺寸，归一化后送入网络，输出每个类别的分数；softmax 转成概率，取最大者，低于最低置信度判 NG。
+            """ + SyntheticNote + """
+
+            本例的分类模型 = 全局平均池化 + 一个全连接层：平均亮度高于一半判“亮”，否则判“暗”。
+            """,
             b =>
             {
-                b.Image("img", b.Data("2d", "diff", "test.pgm"), "读图");
+                b.Folder("img", b.Data("2d", "deep", "classify"), "逐张读图");
                 Model(b, b.Analyze("Vision.DeepClassify", "deep", "分类", "img"), "classify.onnx");
             },
-            new[] { Produced("deep", "分类结果") }, unavailable: e => Missing(e, "classify.onnx"));
+            new[]
+            {
+                Equal("deep", "Label", "亮", "第 1 张", run: 0), Range("deep", "Score", .99, 1, "第 1 张置信度", run: 0),
+                Equal("deep", "Label", "暗", "第 2 张", run: 1), Range("deep", "Score", .99, 1, "第 2 张置信度", run: 1),
+            },
+            runs: 2, unavailable: Missing);
 
         yield return new VisionCase("2D-27", GroupDeep, "深度学习检测",
-            "目标检测：输出每个目标的框、类别、置信度；需要自己的检测模型（YOLO 类）models\\detect.onnx。",
+            "800×600 图上 3 个暗方块和 1 个小暗点：检测模型（YOLOv8 输出格式）只检出 3 个方块，框的中心和大小换算回原图坐标后与真值一致。",
             """
             【场景】位置不固定、外观多变的目标计数和定位（异物、元件、缺陷）。
 
-            【流程】读图 → 深度学习检测（置信度 0.25，NMS IoU 0.45，最多 100 个）。
+            【流程】读图 → 深度学习检测（输入 640×640，等比补边，置信度 0.25，NMS IoU 0.45，最多 100 个）。
 
-            【原理】图像按 letterbox 缩放到 640×640（保持比例、补边），网络输出候选框和类别分数，按置信度过滤后做非极大值抑制（NMS）去重，框换算回原图坐标。
-            """ + common,
+            【原理】图像按 letterbox 缩放到 640×640（保持比例，上下补灰边），网络输出候选框和类别分数（[1, 4+类别数, N]，也支持 [1, N, 4+类别数]），
+            按置信度过滤后做非极大值抑制（NMS）去重，框再从网络坐标换算回原图坐标（减去补边、除以缩放比例）。
+
+            【看什么】3 个目标，中心与真值相差 < 2 像素，框宽约 80 像素；小暗点没有被检出。如果框整体偏移，多半是缩放方式（拉伸/等比补边）与模型训练时不一致。
+            """ + SyntheticNote + """
+
+            本例的检测模型在 64×64 窗口（步长 32）上取平均灰度，够暗就给高分；框固定为窗口大小。
+            """,
             b =>
             {
-                b.Image("img", b.Data("2d", "blob", "parts.pgm"), "读图");
-                Model(b, b.Analyze("Vision.DeepDetect", "deep", "检测", "img"), "detect.onnx");
+                b.Image("img", b.Data("2d", "deep", "objects.pgm"), "读图");
+                var detect = b.Analyze("Vision.DeepDetect", "deep", "检测", "img");
+                Model(b, detect, "detect.onnx");
+                Set(detect, "InputWidth", 640); Set(detect, "InputHeight", 640); Set(detect, "Resize", "Letterbox");
             },
-            new[] { Produced("deep", "检测结果") }, unavailable: e => Missing(e, "detect.onnx"));
+            new[]
+            {
+                Equal("deep", "Count", 3, "目标数"),
+                Near("中心最大偏差（像素）", r => VisionCaseData.DetectObjects.Max(o => Enumerable.Range(0, (int)r.Number("deep", "Count"))
+                    .Min(i => Math.Sqrt(Math.Pow(r.Number("deep", $"Detections[{i}].Center.X") - (o.X + 40), 2) + Math.Pow(r.Number("deep", $"Detections[{i}].Center.Y") - (o.Y + 40), 2)))), 0, 2),
+                Range("deep", "Detections[0].Width", 78, 82, "框宽"),
+            },
+            unavailable: Missing);
 
         yield return new VisionCase("2D-28", GroupDeep, "深度学习分割",
-            "逐像素分割：输出每个类别的区域；需要自己的分割模型 models\\segment.onnx。",
+            "逐像素分割出图上的亮点缺陷，面积和位置与真值一致；分割区域可以直接接区域运算、连通域分析、缺陷判定。",
             """
             【场景】缺陷形状不规则、需要精确面积的检测（脏污、划伤、涂胶区域）。
 
-            【流程】读图 → 深度学习分割。
+            【流程】读图 → 深度学习分割（输入 640×480 拉伸，即原图分辨率）。
 
-            【原理】网络输出每个像素属于各类别的分数，取最大类别得到标签图，再按类别转成区域（可接区域运算、连通域分析、缺陷判定）。
-            """ + common,
+            【原理】网络输出每个像素属于各类别的分数（[1, 类别数, h, w]，第 0 类为背景），取最大类别得到标签图，再按类别转成区域；
+            输出图比原图小时按比例换算回原图。
+
+            【看什么】一个“亮点”区域，面积约 113 像素（半径 6 的圆），外接框中心在 (470, 330)。
+            """ + SyntheticNote + """
+
+            本例的分割模型逐像素比较灰度：高于 0.95（约 242）的算“亮点”。
+            """,
             b =>
             {
                 b.Image("img", b.Data("2d", "variation", "test", "2_defect.pgm"), "读图");
-                Model(b, b.Analyze("Vision.DeepSegment", "deep", "分割", "img"), "segment.onnx");
+                var segment = b.Analyze("Vision.DeepSegment", "deep", "分割", "img");
+                Model(b, segment, "segment.onnx");
+                Set(segment, "InputWidth", 640); Set(segment, "InputHeight", 480);
             },
-            new[] { Produced("deep", "分割结果") }, unavailable: e => Missing(e, "segment.onnx"));
+            new[]
+            {
+                Range("deep", "Area", 70, 160, "亮点面积"),
+                Near("中心 X", r => r.Number("deep", "Segments[0].Region.Bounds.X") + r.Number("deep", "Segments[0].Region.Bounds.Width") / 2, 470, 2),
+                Near("中心 Y", r => r.Number("deep", "Segments[0].Region.Bounds.Y") + r.Number("deep", "Segments[0].Region.Bounds.Height") / 2, 330, 2),
+            },
+            unavailable: Missing);
     }
 
     /// <summary>用正面、反面样图各制作一个形状模板，发布到数据目录，并记下清单路径。</summary>

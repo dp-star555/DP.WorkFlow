@@ -14,11 +14,11 @@ internal static class WorkflowNodeConfigurationValidator
         foreach (var node in scope)
         {
             if (node is IWorkflowNodeDocumentConfigurationValidator documentValidator)
-                foreach (var message in documentValidator.ValidateDocumentConfiguration(scope).Where(message => !string.IsNullOrWhiteSpace(message)))
+                foreach (var message in Messages(() => documentValidator.ValidateDocumentConfiguration(scope)))
                     diagnostics.Add(Error(node, node.GetType().Name, message));
             if (node is IWorkflowNodeConfigurationValidator custom)
             {
-                foreach (var message in custom.ValidateConfiguration().Where(message => !string.IsNullOrWhiteSpace(message)))
+                foreach (var message in Messages(custom.ValidateConfiguration))
                     diagnostics.Add(Error(node, node.GetType().Name, message));
             }
             ValidateObjectGraph(
@@ -88,8 +88,20 @@ internal static class WorkflowNodeConfigurationValidator
         }
     }
 
+    /// <summary>节点自己的校验：校验本身抛出参数类异常（例如 ROI 宽高为 0 时构造几何）也记成配置错误，而不是让整个编译失败。</summary>
+    private static IEnumerable<string> Messages(Func<IEnumerable<string>> validate)
+    {
+        IReadOnlyList<string> messages;
+        try { messages = validate().Where(message => !string.IsNullOrWhiteSpace(message)).ToArray(); }
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or FormatException or NotSupportedException)
+        {
+            messages = new[] { exception.Message };
+        }
+        return messages;
+    }
+
     private static WorkflowValidationError Error(IWorkflowNodeModel node, string path, string message) => new(
         "WF030",
-        $"节点 {node.Id} 的配置 {path} 无效：{message}",
+        $"节点 {node.Id} 的配置 {path} 无效：{WorkflowErrorText.Clean(message, node)}",
         node.Id);
 }
