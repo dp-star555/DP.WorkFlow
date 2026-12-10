@@ -8,17 +8,17 @@
     <UseWPF>true</UseWPF>
     <!-- 采集Provider插件包目录；目标框架必须与各厂商工程的对应输出一致。 -->
     <VisionAcquisitionPluginTfm>net8.0-windows</VisionAcquisitionPluginTfm>
-    <HalconPluginRoot>$(MSBuildThisFileDirectory)..\..\..\..\DP.Vision\src\DP.Vision.Halcon\</HalconPluginRoot>
-    <BaslerPluginRoot>$(MSBuildThisFileDirectory)..\..\..\..\DP.Vision\src\DP.Vision.Basler\</BaslerPluginRoot>
+    <HalconPluginRoot>$(DPVisionPluginPayloadRoot)DP.Vision.Halcon.Payload\</HalconPluginRoot>
+    <BaslerPluginRoot>$(DPVisionPluginPayloadRoot)DP.Vision.Basler.Payload\</BaslerPluginRoot>
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\..\..\DP.Vision\src\DP.Vision.Acquisition.Runtime\DP.Vision.Acquisition.Runtime.csproj" />
+    <DPVisionReference Include="DP.Vision.Acquisition.Runtime" />
     <!-- 只保证两个厂商插件被构建并投放到插件目录；不加编译期引用，
          宿主因此无法在编译期选择具体Provider（阶段D/E的验收项）。 -->
-    <ProjectReference Include="..\..\..\..\DP.Vision\src\DP.Vision.Halcon\DP.Vision.Halcon.csproj" ReferenceOutputAssembly="false" Private="false" />
-    <ProjectReference Include="..\..\..\..\DP.Vision\src\DP.Vision.Basler\DP.Vision.Basler.csproj" ReferenceOutputAssembly="false" Private="false" />
-    <ProjectReference Include="..\..\..\..\DP.Vision\src\DP.Vision.OpenCv\DP.Vision.OpenCv.csproj" ReferenceOutputAssembly="false" Private="false" SkipGetTargetFrameworkProperties="true" UndefineProperties="TargetFramework;RuntimeIdentifier" SetConfiguration="Configuration=$(Configuration)" />
+    <ProjectReference Include="..\..\..\build\plugins\DP.Vision.Halcon.Payload\DP.Vision.Halcon.Payload.csproj" ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="..\..\..\build\plugins\DP.Vision.Basler.Payload\DP.Vision.Basler.Payload.csproj" ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="..\..\..\build\plugins\DP.Vision.OpenCv.Payload\DP.Vision.OpenCv.Payload.csproj" ReferenceOutputAssembly="false" Private="false" SkipGetTargetFrameworkProperties="true" UndefineProperties="TargetFramework;RuntimeIdentifier" SetConfiguration="Configuration=$(Configuration)" />
     <ProjectReference Include="..\..\..\src\Workflow\Kernel\DP.WorkFlow.Abstractions\DP.WorkFlow.Abstractions.csproj" />
     <ProjectReference Include="..\..\..\src\Workflow\Kernel\DP.WorkFlow.Core\DP.WorkFlow.Core.csproj" />
     <ProjectReference Include="..\..\..\src\Workflow\Nodes\DP.WorkFlow.Nodes.Composite\DP.WorkFlow.Nodes.Composite.csproj" />

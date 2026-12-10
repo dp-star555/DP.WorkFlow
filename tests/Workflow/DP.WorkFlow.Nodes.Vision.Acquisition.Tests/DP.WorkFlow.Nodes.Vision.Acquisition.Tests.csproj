@@ -19,6 +19,6 @@
     -->
     <ProjectReference Include="..\..\..\src\Workflow\Nodes\DP.WorkFlow.Nodes.Vision\DP.WorkFlow.Nodes.Vision.csproj" />
     <ProjectReference Include="..\..\..\src\Workflow\Kernel\DP.WorkFlow.Runtime\DP.WorkFlow.Runtime.csproj" />
-    <ProjectReference Include="..\..\..\..\DP.Vision\src\DP.Vision.Acquisition.Runtime\DP.Vision.Acquisition.Runtime.csproj" />
+    <DPVisionReference Include="DP.Vision.Acquisition.Runtime" />
   </ItemGroup>
 </Project>

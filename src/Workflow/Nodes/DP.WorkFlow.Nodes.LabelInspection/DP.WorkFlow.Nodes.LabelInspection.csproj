@@ -2,6 +2,6 @@
   <PropertyGroup><TargetFrameworks>$(WorkflowTargetFrameworks)</TargetFrameworks><GenerateDependencyFile>true</GenerateDependencyFile></PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../DP.WorkFlow.Nodes.Vision/DP.WorkFlow.Nodes.Vision.csproj" />
-    <ProjectReference Include="../../../../../DP.LabelInspection/src/DP.LabelInspection.Contracts/DP.LabelInspection.Contracts.csproj" />
+    <DPLabelInspectionReference Include="DP.LabelInspection.Contracts" />
   </ItemGroup>
 </Project>

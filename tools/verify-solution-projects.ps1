@@ -8,7 +8,8 @@ $searchRoots = @(
     'tests',
     'samples/ModernUI.WinForms.Sample',
     'samples/DP.WorkFlow.WinForms.Sample',
-    'samples/ScriptEngine.WinForms.Demo'
+    'samples/ScriptEngine.WinForms.Demo',
+    'build/plugins'
 ) |
     ForEach-Object { Join-Path $root $_ } | Where-Object { Test-Path $_ }
 $discovered = @($searchRoots | ForEach-Object { Get-ChildItem $_ -Recurse -Filter *.csproj } |

@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    插件投放用：把 DP.Vision.Basler 及其全部依赖（含原生库）收集到本工程的输出目录，宿主构建后再从这里复制到 plugins/。
+    按包或按源码引用由 UseLocalDPVision 决定（build/DP.Dependencies.targets）。本工程没有代码；
+    deps.json 以引擎程序集命名，.NET 8 插件加载器据此解析原生库。
+  -->
+  <PropertyGroup>
+    <TargetFrameworks>net48;net8.0-windows</TargetFrameworks>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <ProjectDepsFileName>DP.Vision.Basler.deps.json</ProjectDepsFileName>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <IsPackable>false</IsPackable>
+    <!-- 本工程自身的空程序集不进输出目录，避免混进插件包。 -->
+    <CopyBuildOutputToOutputDirectory>false</CopyBuildOutputToOutputDirectory>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <DPVisionReference Include="DP.Vision.Basler" />
+  </ItemGroup>
+  <!-- Basler.Pylon.NET.x64 只在 $(Platform)==x64 时才把 Basler.Pylon.dll 加为引用（DP.Vision.Basler 工程同样处理），这里直接按路径引用，保证投放进插件包。 -->
+  <ItemGroup Condition="'$(UseLocalDPVision)' != 'true'">
+    <PackageReference Include="Basler.Pylon.NET.x64" GeneratePathProperty="true" ExcludeAssets="build;buildTransitive" />
+    <Reference Include="Basler.Pylon" HintPath="$(PkgBasler_Pylon_NET_x64)\lib\native\Basler.Pylon.dll" Private="true" />
+  </ItemGroup>
+</Project>

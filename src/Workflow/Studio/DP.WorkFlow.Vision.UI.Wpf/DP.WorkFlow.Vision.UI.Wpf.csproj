@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
-    <ProjectReference Include="..\..\..\..\..\DP.Vision\src\DP.Vision.WPF\DP.Vision.WPF.csproj" />
+    <DPVisionReference Include="DP.Vision.WPF" />
     <ProjectReference Include="..\DP.WorkFlow.UI.Wpf\DP.WorkFlow.UI.Wpf.csproj" />
     <ProjectReference Include="..\DP.WorkFlow.Vision.UI\DP.WorkFlow.Vision.UI.csproj" />
   </ItemGroup>

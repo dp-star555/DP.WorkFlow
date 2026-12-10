@@ -12,39 +12,21 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-        with:
-          path: DP.WorkFlow
-
-      - name: Read pinned sibling repositories
-        id: siblings
-        shell: pwsh
-        run: |
-          foreach ($line in Get-Content DP.WorkFlow/sibling-repos.txt) {
-            if ($line -match '^\s*(#|$)') { continue }
-            $name, $ref = $line -split '\s+', 2
-            $key = ($name -replace '[^A-Za-z]', '').ToLowerInvariant()
-            "$key=$ref" >> $env:GITHUB_OUTPUT
-          }
-
-      - uses: actions/checkout@v4
-        with:
-          repository: dp-star555/DP.Vision
-          ref: ${{ steps.siblings.outputs.dpvision }}
-          path: DP.Vision
-
-      - uses: actions/checkout@v4
-        with:
-          repository: dp-star555/DP.LabelInspection
-          ref: ${{ steps.siblings.outputs.dplabelinspection }}
-          path: DP.LabelInspection
 
       - uses: actions/setup-dotnet@v4
         with:
-          global-json-file: DP.WorkFlow/global.json
+          global-json-file: global.json
           dotnet-version: 8.0.x
+
+      # DP.Vision / DP.LabelInspection 按 NuGet 包引用（版本见 Directory.Build.props），包在自建私有包源上，还原前登记账号密码。
+      - name: Feed credentials
+        shell: pwsh
+        env:
+          FEED_READ_USER: ${{ secrets.FEED_READ_USER }}
+          FEED_READ_PASSWORD: ${{ secrets.FEED_READ_PASSWORD }}
+        run: dotnet nuget update source dp --username "$env:FEED_READ_USER" --password "$env:FEED_READ_PASSWORD" --store-password-in-clear-text --configfile NuGet.Config
 
       - name: Build and test
         shell: pwsh
-        working-directory: DP.WorkFlow
-        # HALCON/Basler SDK 不在 CI 上：相关工程编译为无 SDK 版本，真实设备与 SDK 校验留到工作站验收。
+        # HALCON/Basler SDK 不在 CI 上：HALCON 包虽按真实 SDK 编译，但本机没有 HALCON 原生库，相关真实模型测试自动跳过。
         run: ./tools/Test-DPWorkFlow.ps1 -Configuration Release -Suite Core

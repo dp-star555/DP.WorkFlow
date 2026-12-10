@@ -22,4 +22,37 @@
     <PackageVersion Include="xunit.runner.visualstudio" Version="2.8.2" />
     <PackageVersion Include="coverlet.collector" Version="6.0.2" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- 与 DP.Vision.Basler 一致；build/plugins/DP.Vision.Basler.Payload 直接引用以投放 Basler.Pylon.dll。 -->
+    <PackageVersion Include="Basler.Pylon.NET.x64" Version="10.3.2.636" />
+  </ItemGroup>
+  <!-- DP.Vision / DP.LabelInspection 的包（私有包源 dp），版本统一取 Directory.Build.props。 -->
+  <ItemGroup>
+    <PackageVersion Include="DP.Plugins.Runtime" Version="$(DPVisionVersion)" />
+    <PackageVersion Include="DP.Vision" Version="$(DPVisionVersion)" />
+    <PackageVersion Include="DP.Vision.Acquisition.Abstractions" Version="$(DPVisionVersion)" />
+    <PackageVersion Include="DP.Vision.Acquisition.Drivers" Version="$(DPVisionVersion)" />
+    <PackageVersion Include="DP.Vision.Acquisition.Management" Version="$(DPVisionVersion)" />
+    <PackageVersion Include="DP.Vision.Acquisition.Runtime" Version="$(DPVisionVersion)" />
+    <PackageVersion Include="DP.Vision.Acquisition.WinForms" Version="$(DPVisionVersion)" />
+    <PackageVersion Include="DP.Vision.Algorithms" Version="$(DPVisionVersion)" />
+    <PackageVersion Include="DP.Vision.Algorithms.Managed" Version="$(DPVisionVersion)" />
+    <PackageVersion Include="DP.Vision.Algorithms.Runtime" Version="$(DPVisionVersion)" />
+    <PackageVersion Include="DP.Vision.Basler" Version="$(DPVisionVersion)" />
+    <PackageVersion Include="DP.Vision.Halcon" Version="$(DPVisionVersion)" />
+    <PackageVersion Include="DP.Vision.Halcon.Algorithms" Version="$(DPVisionVersion)" />
+    <PackageVersion Include="DP.Vision.OpenCv" Version="$(DPVisionVersion)" />
+    <PackageVersion Include="DP.Vision.PPOcr.Onnx" Version="$(DPVisionVersion)" />
+    <PackageVersion Include="DP.Vision.Tools" Version="$(DPVisionVersion)" />
+    <PackageVersion Include="DP.Vision.UI" Version="$(DPVisionVersion)" />
+    <PackageVersion Include="DP.Vision.WPF" Version="$(DPVisionVersion)" />
+    <PackageVersion Include="DP.Vision.Winform" Version="$(DPVisionVersion)" />
+    <PackageVersion Include="DP.LabelInspection" Version="$(DPLabelInspectionVersion)" />
+    <PackageVersion Include="DP.LabelInspection.Adapter.Vision" Version="$(DPLabelInspectionVersion)" />
+    <PackageVersion Include="DP.LabelInspection.Contracts" Version="$(DPLabelInspectionVersion)" />
+    <PackageVersion Include="DP.LabelInspection.Core" Version="$(DPLabelInspectionVersion)" />
+    <PackageVersion Include="DP.LabelInspection.Runtime" Version="$(DPLabelInspectionVersion)" />
+    <PackageVersion Include="DP.LabelInspection.Storage" Version="$(DPLabelInspectionVersion)" />
+    <PackageVersion Include="DP.LabelInspection.Wpf" Version="$(DPLabelInspectionVersion)" />
+  </ItemGroup>
 </Project>

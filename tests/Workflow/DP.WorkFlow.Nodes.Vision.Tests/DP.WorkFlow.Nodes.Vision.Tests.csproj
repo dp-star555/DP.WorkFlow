@@ -15,7 +15,7 @@
   <ItemGroup><Using Include="Xunit" /><Using Include="DP.Vision.Tools" /></ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../../src/Workflow/Nodes/DP.WorkFlow.Nodes.Vision/DP.WorkFlow.Nodes.Vision.csproj" />
-    <ProjectReference Include="../../../../DP.Vision/src/DP.Vision.Algorithms.Managed/DP.Vision.Algorithms.Managed.csproj" />
+    <DPVisionReference Include="DP.Vision.Algorithms.Managed" />
     <ProjectReference Include="../../../src/Workflow/Nodes/DP.WorkFlow.Nodes.Vision.Geometry/DP.WorkFlow.Nodes.Vision.Geometry.csproj" />
     <ProjectReference Include="../../../src/Workflow/Nodes/DP.WorkFlow.Nodes.Composite/DP.WorkFlow.Nodes.Composite.csproj" />
     <ProjectReference Include="../../../src/Workflow/Kernel/DP.WorkFlow.Runtime/DP.WorkFlow.Runtime.csproj" />

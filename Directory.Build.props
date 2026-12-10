@@ -20,4 +20,15 @@
     <Version>1.0.0-preview.24</Version>
     <Authors>DP</Authors>
   </PropertyGroup>
+  <!-- 同级仓库按包引用的版本与源码开关，见 build/DP.Dependencies.targets。升级 DP.Vision / DP.LabelInspection 只改这两个版本号。 -->
+  <PropertyGroup>
+    <DPVisionVersion>0.2.0-preview.94</DPVisionVersion>
+    <DPLabelInspectionVersion>0.2.0-preview.11</DPLabelInspectionVersion>
+    <UseLocalDPVision Condition="'$(UseLocalDPVision)' == ''">false</UseLocalDPVision>
+    <UseLocalLabelInspection Condition="'$(UseLocalLabelInspection)' == ''">false</UseLocalLabelInspection>
+    <DPVisionSourceRoot Condition="'$(DPVisionSourceRoot)' == ''">$(MSBuildThisFileDirectory)..\DP.Vision\</DPVisionSourceRoot>
+    <!-- 插件引擎（OpenCV、ONNX、托管、HALCON、Basler）的投放工程，输出目录即插件包内容。 -->
+    <DPVisionPluginPayloadRoot>$(MSBuildThisFileDirectory)build\plugins\</DPVisionPluginPayloadRoot>
+    <DPLabelInspectionSourceRoot Condition="'$(DPLabelInspectionSourceRoot)' == ''">$(MSBuildThisFileDirectory)..\DP.LabelInspection\</DPLabelInspectionSourceRoot>
+  </PropertyGroup>
 </Project>

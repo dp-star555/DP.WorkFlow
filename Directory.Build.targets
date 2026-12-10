@@ -1,0 +1,3 @@
+<Project>
+  <Import Project="build/DP.Dependencies.targets" Condition="'$(_DPDependenciesImported)' != 'true'" />
+</Project>

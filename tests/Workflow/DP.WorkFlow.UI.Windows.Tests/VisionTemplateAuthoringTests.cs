@@ -1576,8 +1576,12 @@ public sealed class VisionTemplateAuthoringTests
     {
         public HalconSdkTheoryAttribute()
         {
-            if (!typeof(DP.Vision.Halcon.HalconVisionAlgorithmModule).Assembly.GetReferencedAssemblies().Any(a => string.Equals(a.Name, "halcondotnet", StringComparison.OrdinalIgnoreCase)))
-                Skip = "HALCON引擎未装配SDK；真实模型自检需要SDK与许可。";
+            // 源码构建引用安装目录的 halcondotnet，NuGet 包构建引用 nuget.org 的 MVTec.HalconDotNet；两者都还需要本机装有 HALCON 原生库。
+            var interfaces = new[] { "halcondotnet", "MVTec.HalconDotNet" };
+            var compiledWithSdk = typeof(DP.Vision.Halcon.HalconVisionAlgorithmModule).Assembly.GetReferencedAssemblies()
+                .Any(a => interfaces.Contains(a.Name, StringComparer.OrdinalIgnoreCase));
+            if (!compiledWithSdk || !System.Runtime.InteropServices.NativeLibrary.TryLoad("halcon", out _))
+                Skip = "HALCON引擎未装配SDK或本机未安装HALCON；真实模型自检需要SDK与许可。";
         }
     }
 
