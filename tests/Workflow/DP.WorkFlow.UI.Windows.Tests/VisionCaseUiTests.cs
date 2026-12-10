@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Windows.Threading;
 using DP.Plugins;
 using DP.Vision.Algorithms;
+using DP.Vision.OpenCv;
 using DP.WorkFlow.Samples.Cases;
 using DP.WorkFlow.UI;
 using DP.WorkFlow.Vision.UI;
@@ -17,12 +18,23 @@ namespace DP.WorkFlow.Tests;
 /// </summary>
 public sealed class VisionCaseUiTests(VisionCaseUiTests.Host host, ITestOutputHelper output) : IClassFixture<VisionCaseUiTests.Host>
 {
-    /// <summary>与测试台相同的装配：插件目录里的节点包和算法（托管、OpenCV、ONNX）。</summary>
+    /// <summary>与测试台相同的装配：节点包和 ONNX 引擎按插件目录加载，托管和 OpenCV 引擎用本程序已引用的同一份程序集
+    /// （测试程序直接引用了这两个引擎，再从插件目录加载一份会被插件会话判为同身份程序集冲突）。</summary>
     public sealed class Host : IDisposable
     {
         public Host()
         {
-            var pluginDirectory = Path.Combine(AppContext.BaseDirectory, "plugins");
+            var pluginDirectory = Path.Combine(Root, "plugins");
+            foreach (var package in new[] { "workflow.vision.barcode", "workflow.vision.ocr-line", "workflow.vision.geometry", "dp.vision.ppocr" })
+            {
+                var source = Path.Combine(AppContext.BaseDirectory, "plugins", package);
+                foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
+                {
+                    var target = Path.Combine(pluginDirectory, package, Path.GetRelativePath(source, file));
+                    Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                    File.Copy(file, target);
+                }
+            }
             var loadSession = new PluginLoadSession();
             loadSession.RegisterSharedAssembly(typeof(IWorkflowVisionAlgorithmNode).Assembly);
             var algorithmLoader = new VisionAlgorithmModuleLoader(loadSession);
@@ -33,11 +45,12 @@ public sealed class VisionCaseUiTests(VisionCaseUiTests.Host host, ITestOutputHe
                 .Register(new WorkflowStandardRuntimePluginModule())
                 .Register(new WorkflowCompositeRuntimePluginModule())
                 .Register(new WorkflowImageRuntimePluginModule());
-            plugins.LoadPlugins(pluginDirectory, workflowLoader);
+            Assert.Equal(3, plugins.LoadPlugins(pluginDirectory, workflowLoader));
             Assert.Empty(workflowLoader.DiscoveryFailures);
             plugins.Freeze();
-            Algorithms = algorithmLoader.Load(pluginDirectory);
-            Assert.Empty(Algorithms.Diagnostics);
+            Algorithms = algorithmLoader.Load(pluginDirectory, new IVisionAlgorithmModule[] { new ManagedVisionAlgorithmModule(), new OpenCvVisionAlgorithmModule() });
+            Assert.True(Algorithms.Diagnostics.Count == 0, string.Join("\n", Algorithms.Diagnostics.Select(d => d.Source + "：" + d.Reason)));
+            Assert.Contains(Algorithms.Implementations, i => i.ImplementationId.StartsWith("ppocr.", StringComparison.Ordinal));
             Runtime = new VisionAlgorithmRuntime(Algorithms);
             VisionCaseData.Ensure(Root);
             Resources = WorkflowVisionAlgorithmEnvironment.Load(AppContext.BaseDirectory);
