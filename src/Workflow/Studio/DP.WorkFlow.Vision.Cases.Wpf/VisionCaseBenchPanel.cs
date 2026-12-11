@@ -216,9 +216,10 @@ public sealed class VisionCaseBenchPanel : Grid
         }
         else
         {
-            _body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star), MinHeight = 220 });
+            // 上面的清单卡片自带标题、工具栏和搜索框（约 190 像素），清单本身要留够几行：清单占 3 份、解析占 2 份。
+            _body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(3, GridUnitType.Star), MinHeight = 320 });
             _body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            _body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1.1, GridUnitType.Star), MinHeight = 180 });
+            _body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(2, GridUnitType.Star), MinHeight = 180 });
             _body.Children.Add(_listCard.At(0));
             _body.Children.Add(new GridSplitter { Height = 6, HorizontalAlignment = HorizontalAlignment.Stretch, Background = Brushes.Transparent }.At(1));
             _details.Margin = new Thickness(12, 0, 10, 12);

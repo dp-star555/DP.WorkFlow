@@ -5,7 +5,7 @@ namespace DP.WorkFlow.Samples.Cases;
 public static partial class VisionCaseData
 {
     /// <summary>数据版本。</summary>
-    public const string Version = "6";
+    public const string Version = "7";
 
     /// <summary>生成数据（已是当前版本则跳过）。</summary>
     public static void Ensure(string root)
@@ -16,6 +16,7 @@ public static partial class VisionCaseData
         Ensure2D(root);
         EnsureModels(root);
         WorkflowVision3DDemo.EnsureData(Path.Combine(root, "3d"));
+        Ensure3DApps(root);
         // 8 位灰度编码的深度图（灰度 × 0.01 mm）：底面 1.0 mm，凸台 1.5 mm。
         new VisionCaseCanvas(400, 300, 100).Rect(200, 150, 100, 100, 0, 150).Noise(.4, 200).Save(Path.Combine(root, "3d", "gray-height.pgm"));
         File.WriteAllText(stamp, Version);
