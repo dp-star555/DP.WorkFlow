@@ -21,6 +21,8 @@
       "src\\Workflow\\Persistence\\DP.WorkFlow.Persistence.Json\\DP.WorkFlow.Persistence.Json.csproj",
       "src\\Workflow\\Studio\\DP.WorkFlow.UI.Shared\\DP.WorkFlow.UI.Shared.csproj",
       "src\\Workflow\\Studio\\DP.WorkFlow.UI.Wpf\\DP.WorkFlow.UI.Wpf.csproj",
+      "src\\Workflow\\Studio\\DP.WorkFlow.Vision.Cases.Wpf\\DP.WorkFlow.Vision.Cases.Wpf.csproj",
+      "src\\Workflow\\Studio\\DP.WorkFlow.Vision.Cases\\DP.WorkFlow.Vision.Cases.csproj",
       "src\\Workflow\\Studio\\DP.WorkFlow.Vision.UI.Wpf\\DP.WorkFlow.Vision.UI.Wpf.csproj",
       "src\\Workflow\\Studio\\DP.WorkFlow.Vision.UI\\DP.WorkFlow.Vision.UI.csproj"
     ]

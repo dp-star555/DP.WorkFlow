@@ -56,6 +56,28 @@ public sealed class WorkflowDocumentWorkspace : IDisposable
         return _navigator!;
     }
 
+    /// <summary>
+    /// 创建文档并用 <paramref name="populate"/> 放好节点（示例、案例、模板）。放好的内容就是文档的初始状态：
+    /// 不标“已修改”（换别的文档时不用确认放弃），也不能撤销回空白。
+    /// </summary>
+    /// <param name="name">名称。</param>
+    /// <param name="populate">在新文档的根画布上放节点、连线。</param>
+    public WorkflowDesignerNavigator New(string name, Action<WorkflowDesignerSession> populate)
+    {
+        ThrowIfDisposed();
+        Guard.NotNull(populate);
+        var descriptor = _catalog.GetOrThrow("Start");
+        var start = descriptor.Factory();
+        start.Id = "Start";
+        start.Title = descriptor.DisplayName ?? "Start";
+        var document = new WorkflowDocument { Name = name, EntryNodeId = start.Id };
+        document.Nodes.Add(new WorkflowCanvasNode { Node = start, X = 80, Y = 80 });
+        populate(new WorkflowDesignerNavigator(document, _catalog).RootSession);
+        // 放节点的会话带着撤销记录，换一个新会话打开同一份文档。
+        SetDocument(new WorkflowDesignerNavigator(document, _catalog), null, false);
+        return _navigator!;
+    }
+
     /// <summary>打开 JSON 流程文档。</summary>
     /// <param name="filePath">工作流文档文件路径。</param>
     /// <param name="startNodeId">工作流开始节点标识。</param>

@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
 
 jobs:
@@ -30,3 +31,80 @@ jobs:
         shell: pwsh
         # HALCON/Basler SDK 不在 CI 上：HALCON 包虽按真实 SDK 编译，但本机没有 HALCON 原生库，相关真实模型测试自动跳过。
         run: ./tools/Test-DPWorkFlow.ps1 -Configuration Release -Suite Core
+
+      # 视觉验证平台截图：启动测试台，自动截主界面、运行案例后的界面、检查结果、节点窗口和宽屏案例面板，核对主题和布局。
+      # 图片在本次运行的 testbench-screenshots 里；PR 上同时以 base64 写进日志，方便没有 artifact 下载权限时查看。
+      - name: Test bench screenshots
+        shell: pwsh
+        run: |
+          $exe = Join-Path $PWD 'samples/DP.WorkFlow.Vision.TestBench/bin/Release/net8.0-windows/DP.WorkFlow.Vision.TestBench.exe'
+          $out = Join-Path $PWD 'artifacts/screenshots'
+          $process = Start-Process $exe -ArgumentList '--screenshot', "`"$out`"" -PassThru -Wait
+          if (Test-Path (Join-Path $out 'error.txt')) { Get-Content (Join-Path $out 'error.txt') }
+          Get-ChildItem $out | Format-Table Name, Length
+          if ('${{ github.event_name }}' -eq 'pull_request') {
+            foreach ($file in Get-ChildItem $out -Filter *.png) {
+              "SCREENSHOT_BEGIN $($file.Name)"
+              [Convert]::ToBase64String([IO.File]::ReadAllBytes($file.FullName), 'InsertLineBreaks')
+              "SCREENSHOT_END"
+            }
+          }
+          if ($process.ExitCode -ne 0) { throw "测试台截图失败，退出码 $($process.ExitCode)" }
+
+      - name: Upload test bench screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: testbench-screenshots
+          path: artifacts/screenshots
+          if-no-files-found: ignore
+
+  publish-packages:
+    # 测试全过才发包：合并到 main 发预览版 1.1.0-preview.<运行号>，打 v* 标签发正式版，推到自建包源。
+    # DP.Foundation 等宿主从包源引用（DP.WorkFlow.*；ModernUI.* 不在这里发）。
+    needs: build-and-test
+    if: github.event_name == 'push'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      NUGET_FEED_URL: ${{ vars.NUGET_FEED_URL || 'https://nuget.diphub.top/v3/index.json' }}
+      NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+      FEED_READ_USER: ${{ secrets.FEED_READ_USER }}
+      FEED_READ_PASSWORD: ${{ secrets.FEED_READ_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+          dotnet-version: 8.0.x
+
+      - name: Feed credentials
+        shell: pwsh
+        run: dotnet nuget update source dp --username "$env:FEED_READ_USER" --password "$env:FEED_READ_PASSWORD" --store-password-in-clear-text --configfile NuGet.Config
+
+      - name: Pack
+        shell: pwsh
+        run: |
+          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.TrimStart('v') } else { "1.1.0-preview.$env:GITHUB_RUN_NUMBER" }
+          ./tools/Pack-WorkFlow.ps1 -Configuration Release -Version $version
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: artifacts/packages
+
+      - name: Push to feed
+        if: env.NUGET_API_KEY != ''
+        shell: pwsh
+        run: |
+          # 包源整站要账号密码（连推包也要先读 v3/index.json），在临时配置里登记带凭据的源再推；--skip-duplicate 让重跑不报错。
+          $dir = Join-Path $env:RUNNER_TEMP 'nuget-push'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Set-Content (Join-Path $dir 'NuGet.Config') '<?xml version="1.0" encoding="utf-8"?><configuration><packageSources><clear /></packageSources></configuration>'
+          dotnet nuget add source "$env:NUGET_FEED_URL" --name dp-push --username "$env:FEED_READ_USER" --password "$env:FEED_READ_PASSWORD" --store-password-in-clear-text --configfile (Join-Path $dir 'NuGet.Config')
+          Push-Location $dir
+          dotnet nuget push (Join-Path $env:GITHUB_WORKSPACE 'artifacts/packages/*.nupkg') --source dp-push --api-key "$env:NUGET_API_KEY" --skip-duplicate
+          $code = $LASTEXITCODE
+          Pop-Location
+          if ($code -ne 0) { throw 'Push failed.' }

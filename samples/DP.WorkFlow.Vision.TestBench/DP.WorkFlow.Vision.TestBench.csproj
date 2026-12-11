@@ -29,13 +29,13 @@
     <ProjectReference Include="..\..\src\Workflow\Studio\DP.WorkFlow.UI.Wpf\DP.WorkFlow.UI.Wpf.csproj" />
     <ProjectReference Include="..\..\src\Workflow\Studio\DP.WorkFlow.Vision.UI\DP.WorkFlow.Vision.UI.csproj" />
     <ProjectReference Include="..\..\src\Workflow\Studio\DP.WorkFlow.Vision.UI.Wpf\DP.WorkFlow.Vision.UI.Wpf.csproj" />
+    <ProjectReference Include="..\..\src\Workflow\Studio\DP.WorkFlow.Vision.Cases\DP.WorkFlow.Vision.Cases.csproj" />
+    <ProjectReference Include="..\..\src\Workflow\Studio\DP.WorkFlow.Vision.Cases.Wpf\DP.WorkFlow.Vision.Cases.Wpf.csproj" />
     <!-- 算法（OpenCV、托管含三维/手眼、OCR）和条码/几何/OCR 节点都从 plugins 目录加载，宿主不编译引用具体实现。 -->
     <ProjectReference Include="..\..\build\plugins\DP.Vision.OpenCv.Payload\DP.Vision.OpenCv.Payload.csproj" ReferenceOutputAssembly="false" Private="false" SkipGetTargetFrameworkProperties="true" SetTargetFramework="TargetFramework=$(WorkflowPluginTfm)" UndefineProperties="RuntimeIdentifier" SetConfiguration="Configuration=$(Configuration)" />
   </ItemGroup>
 
   <ItemGroup>
-    <Compile Include="..\VisionData\WorkflowVision3DDemo.cs" Link="Demos\WorkflowVision3DDemo.cs" />
-    <Compile Include="..\VisionData\Cases\*.cs" Link="Cases\%(Filename)%(Extension)" />
     <Content Include="..\VisionData\demo.pgm" Link="VisionData\demo.pgm" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

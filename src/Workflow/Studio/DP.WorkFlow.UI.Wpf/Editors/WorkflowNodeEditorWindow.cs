@@ -58,6 +58,7 @@ public sealed class WorkflowNodeEditorWindow : ModernWindow
     /// <param name="owner">所属元素；可为空。</param>
     public WorkflowNodeEditorWindow(WorkflowNodeEditorModel model, IEnumerable<IWorkflowWpfNodeEditorPageRenderer>? renderers = null, DependencyObject? owner = null)
     {
+        WorkflowWpfTheme.EnsureResources();
         _model = model ?? throw new ArgumentNullException(nameof(model));
         _renderers = CreateRendererIndex(renderers);
         ValidatePageRenderers(model.Pages, _renderers);

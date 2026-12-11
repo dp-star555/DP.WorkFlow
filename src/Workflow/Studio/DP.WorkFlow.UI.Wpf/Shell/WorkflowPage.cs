@@ -17,6 +17,7 @@ public class WorkflowPage : UserControl
     /// <summary>创建页面。</summary>
     public WorkflowPage()
     {
+        WorkflowWpfTheme.EnsureResources();
         Padding = new Thickness(0);
         WorkflowRefreshClock.Subscribe(this, OnClock);
         IsVisibleChanged += (_, _) => { if (IsVisible && IsLoaded) RefreshPage(_canOperate, true); };

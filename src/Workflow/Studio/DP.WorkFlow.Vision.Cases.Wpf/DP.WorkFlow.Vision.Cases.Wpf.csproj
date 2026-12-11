@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- 视觉验证面板（WPF）：案例清单、勾选运行、解析、检查结果、节点覆盖。样式全部取 ModernUI.Wpf 资源，测试台和 DP.Foundation 操作台共用。 -->
+  <PropertyGroup>
+    <TargetFrameworks>$(WorkflowWindowsTargetFrameworks)</TargetFrameworks>
+    <UseWPF>true</UseWPF>
+    <Description>视觉验证面板（WPF）：勾选案例批量验证、解析、检查结果与节点覆盖。</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="ModernUI.Wpf" />
+    <ProjectReference Include="..\DP.WorkFlow.Vision.Cases\DP.WorkFlow.Vision.Cases.csproj" />
+  </ItemGroup>
+</Project>

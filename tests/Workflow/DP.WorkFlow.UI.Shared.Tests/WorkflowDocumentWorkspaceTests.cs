@@ -34,4 +34,21 @@ public sealed class WorkflowDocumentWorkspaceTests
             File.Delete(filePath);
         }
     }
+
+    [Fact]
+    public void NewWithContent_IsCleanAndCannotUndoBackToBlank()
+    {
+        var catalog = new WorkflowNodeCatalog().RegisterStandardNodes();
+        using var workspace = new WorkflowDocumentWorkspace(catalog);
+        var navigator = workspace.New("示例", session => session.Connect("Start", WorkflowPorts.Success, session.AddNode("End", 300, 80).Node.Id));
+
+        // 示例 / 案例放好的内容是初始状态：不标“已修改”，也不能撤销回空白。
+        Assert.False(workspace.IsDirty);
+        Assert.False(navigator.RootSession.CanUndo);
+        Assert.Equal(2, navigator.RootSession.Document.Nodes.Count);
+        Assert.Single(navigator.RootSession.Document.Connections);
+
+        navigator.RootSession.AddNode("Action", 180, 200);
+        Assert.True(workspace.IsDirty);
+    }
 }

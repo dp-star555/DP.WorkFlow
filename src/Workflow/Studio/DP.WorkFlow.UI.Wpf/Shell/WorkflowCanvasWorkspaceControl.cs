@@ -50,6 +50,7 @@ public sealed class WorkflowCanvasWorkspaceControl : Grid
     /// <summary>创建画布工作区。</summary>
     public WorkflowCanvasWorkspaceControl()
     {
+        WorkflowWpfTheme.EnsureResources();
         Designer = new WorkflowDesignerControl();
         Toolbox = new WorkflowToolboxControl();
         Diagnostics = new WorkflowCanvasDiagnostics();

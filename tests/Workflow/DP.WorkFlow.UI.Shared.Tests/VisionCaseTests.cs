@@ -65,6 +65,31 @@ public sealed class VisionCaseTests(VisionCaseTests.Bench bench, ITestOutputHelp
             result.Message + "\n" + string.Join("\n", result.Checks.Where(c => !c.Passed).Select(c => $"#{c.Run} {c.Description} → {c.Actual}")));
     }
 
+    /// <summary>案例打开时已按连线自上而下自动布局：节点不重叠，连线（循环回边除外）都从上一层指向下一层。</summary>
+    [Theory]
+    [MemberData(nameof(CaseIds))]
+    public void Case_OpensLaidOutTopToBottomWithoutOverlap(string id)
+    {
+        var item = VisionCaseLibrary.All.Single(c => c.Id == id);
+        var (document, _) = VisionCaseRunner.Build(item, bench.Nodes, bench.Root);
+        var nodes = document.Nodes.ToList();
+        for (var i = 0; i < nodes.Count; i++)
+            for (var j = i + 1; j < nodes.Count; j++)
+            {
+                var a = nodes[i]; var b = nodes[j];
+                var overlap = a.X < b.X + b.Width && b.X < a.X + a.Width && a.Y < b.Y + b.Height && b.Y < a.Y + a.Height;
+                Assert.False(overlap, $"{item.Id}：{a.Node.Title}（{a.X},{a.Y} {a.Width}×{a.Height}）与 {b.Node.Title}（{b.X},{b.Y}）重叠");
+            }
+        var byId = nodes.ToDictionary(n => n.Node.Id);
+        foreach (var connection in document.Connections)
+        {
+            var from = byId[connection.FromNodeId]; var to = byId[connection.ToNodeId];
+            // 循环体最后一个节点接回循环节点是回边，允许向上。
+            if (to.Y <= from.Y && to.Node.NodeType != "Loop")
+                Assert.Fail($"{item.Id}：{from.Node.Title} → {to.Node.Title} 不是自上而下（{from.Y} → {to.Y}）");
+        }
+    }
+
     public static TheoryData<string, string> Variants()
     {
         using var bench = new Bench();

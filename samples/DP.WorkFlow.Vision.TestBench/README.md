@@ -35,7 +35,7 @@ dotnet run --project samples/DP.WorkFlow.Vision.TestBench -c Release
 - **用自己的数据**：在“数据与算法”页可以选一张图片、一个图片文件夹、一张高度图或一个点云。程序会新建一个只含读取节点的流程，再从工具箱把算子拖进来。
 - **OCR 和深度学习案例**：用程序生成的“合成模型”（数据目录 `2d\deep` 下的 .onnx），不需要下载。合成模型的行为可以精确预期，用来验证节点链路，不代表真实模型的精度；换成自己的模型时在节点里选模型文件。
 
-案例定义、数据生成和检查都在 `samples/VisionData/Cases`。
+案例定义、数据生成和检查在 `src/Workflow/Studio/DP.WorkFlow.Vision.Cases`（打成 NuGet 包，DP.Foundation 的视觉功能包也用它）；左侧验证面板在 `src/Workflow/Studio/DP.WorkFlow.Vision.Cases.Wpf`。打开的案例已按连线自上而下自动布局，不标“已修改”。
 
 ## 自动化测试（CI 每次都跑，HALCON 除外）
 
