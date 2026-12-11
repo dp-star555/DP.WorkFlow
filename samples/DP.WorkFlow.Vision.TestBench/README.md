@@ -4,9 +4,12 @@ WPF 程序：左边是案例清单，右边是完整的流程编辑器。可以�
 
 ## 启动
 
-准备：
+准备（每台电脑一次）：
 - 安装 .NET SDK 9.0.3xx（仓库的 `global.json` 要求 9.0.308 或更新的补丁版本）。
-- 把 DP.Vision 克隆到 DP.WorkFlow 旁边，即同一个父目录下的 `DP.Vision` 和 `DP.WorkFlow`。测试台不需要 DP.LabelInspection。
+- DP.Vision 按 NuGet 包从私有包源 `dp` 引用，只需要 DP.WorkFlow 一个仓库。第一次还原要包源的账号密码：
+  Visual Studio 会弹窗（勾选记住），或在命令行执行一次
+  `dotnet nuget add source https://nuget.diphub.top/v3/index.json --name dp --username <用户名> --password <密码>`。
+  详见 DP.Vision 仓库的 `docs/PACKAGES.md`。
 
 命令行启动：
 
@@ -14,7 +17,8 @@ WPF 程序：左边是案例清单，右边是完整的流程编辑器。可以�
 dotnet run --project samples/DP.WorkFlow.Vision.TestBench -c Release
 ```
 
-在 Visual Studio 里调试：打开仓库根目录的 `DP.WorkFlow.Vision.TestBench.slnf`，把 `DP.WorkFlow.Vision.TestBench` 设为启动项目。这个解决方案筛选器只加载测试台用到的项目，包括它引用的 DP.Vision 项目。如果直接打开完整的 `DP.WorkFlow.sln`，还需要同级的 DP.LabelInspection 仓库，否则会报一串“找不到项目”。
+在 Visual Studio 里调试：打开仓库根目录的 `DP.WorkFlow.Vision.TestBench.slnf`（只加载测试台用到的项目）或完整的 `DP.WorkFlow.sln`，把 `DP.WorkFlow.Vision.TestBench` 设为启动项目。
+用到的 DP.Vision 版本是 `Directory.Build.props` 里的 `DPVisionVersion`；要同时改 DP.Vision 源码时，把它克隆到 DP.WorkFlow 旁边，构建加 `-p:UseLocalDPVision=true`。
 
 首次启动会把案例数据生成到程序旁边的 `TestBenchData`。如果这个目录不可写，就生成到 `%LOCALAPPDATA%\DP.WorkFlow\VisionTestBench`。删掉数据目录后重启会重新生成。
 
