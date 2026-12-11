@@ -219,8 +219,11 @@ public sealed class WorkflowHeightMeasurement : IWorkflowVisionFrameFact, IVisio
     }
     /// <inheritdoc/>
     [DisplayName("摘要")] public string Summary => string.Format(CultureInfo.InvariantCulture, "{0}{1} {2:G5}{3}{4}；",
-        Passed ? "OK：" : "NG：" + string.Join("；", Reasons) + "。", ReferenceValue.HasValue ? "段差" : StatisticText(Statistic), Value, Unit,
+        Passed ? "OK：" : "NG：" + string.Join("；", Reasons) + "。", ReferenceValue.HasValue ? "段差" : StatisticText(Statistic), Value, ValueUnit,
         ReferenceValue.HasValue ? string.Format(CultureInfo.InvariantCulture, "（参考{0} {1:G5}）", StatisticText(Statistic), ReferenceValue.Value) : "") + Result.Summary;
+
+    /// <summary>判定值的单位：体积为长度单位的立方（mm³）。</summary>
+    private string ValueUnit => Statistic is EHeightStatistic.VolumeAbove or EHeightStatistic.VolumeBelow && Unit.Length > 0 ? Unit + "³" : Unit;
 
     internal static string StatisticText(EHeightStatistic statistic) => statistic switch
     {

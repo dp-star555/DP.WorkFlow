@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Markup;
 using System.Windows.Media;
 using ModernUI.Wpf;
 
@@ -28,6 +29,8 @@ public sealed class WorkflowToolboxControl : DockPanel
         body.Children.Add(_tree);
         body.Children.Add(_empty);
         Children.Add(body);
+        _tree.Style = CompactTreeStyle.Value;
+        _tree.Resources[typeof(TreeViewItem)] = CompactItemStyle.Value;
         _tree.Background = Brushes.Transparent;
         _search.TextChanged += (_, _) => RebuildTree();
         _search.KeyDown += (_, e) =>
@@ -143,7 +146,10 @@ public sealed class WorkflowToolboxControl : DockPanel
             items = category.Items;
         }
         var icon = new Image { Width = 16, Height = 16, Source = IconImage(item.ResolveIcon()), Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
-        var row = Ui.Row(0, icon, Ui.Text(item.DisplayName));
+        // DockPanel 让名称占满剩余宽度，窄窗口里末尾显示省略号（完整名称和说明在提示里）。
+        var row = new DockPanel { LastChildFill = true };
+        row.Children.Add(icon.Dock(Dock.Left));
+        row.Children.Add(Ui.Text(item.DisplayName));
         items.Add(new TreeViewItem
         {
             Header = row,
@@ -151,6 +157,82 @@ public sealed class WorkflowToolboxControl : DockPanel
             ToolTip = string.IsNullOrWhiteSpace(item.Description) ? item.NodeType : item.Description + Environment.NewLine + item.NodeType
         });
     }
+
+    // 工具箱专用的紧凑树样式：每级只缩进 12 像素、没有横向滚动（名称用省略号），窄窗口里也能看全层级。
+    // 通用主题的树缩进较大，工具箱有三四级分类时叶子会被挤到右边。
+    private static Style Parse(string xaml) => (Style)XamlReader.Parse(xaml.Replace("XMLNS",
+        "xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'"));
+
+    private static readonly Lazy<Style> CompactTreeStyle = new(() => Parse("""
+        <Style TargetType="TreeView" XMLNS>
+          <Setter Property="BorderThickness" Value="0" />
+          <Setter Property="Background" Value="Transparent" />
+          <Setter Property="Foreground" Value="{DynamicResource Modern.Text}" />
+          <Setter Property="Template">
+            <Setter.Value>
+              <ControlTemplate TargetType="TreeView">
+                <ScrollViewer Focusable="False" CanContentScroll="False" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" Padding="0,0,4,0">
+                  <ItemsPresenter />
+                </ScrollViewer>
+              </ControlTemplate>
+            </Setter.Value>
+          </Setter>
+        </Style>
+        """));
+
+    private static readonly Lazy<Style> CompactItemStyle = new(() => Parse("""
+        <Style TargetType="TreeViewItem" XMLNS>
+          <Setter Property="IsExpanded" Value="True" />
+          <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+          <Setter Property="Foreground" Value="{DynamicResource Modern.Text}" />
+          <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+          <Setter Property="Template">
+            <Setter.Value>
+              <ControlTemplate TargetType="TreeViewItem">
+                <StackPanel>
+                  <Border x:Name="Row" Background="Transparent" CornerRadius="4" Padding="2,4">
+                    <DockPanel>
+                      <ToggleButton x:Name="Expander" DockPanel.Dock="Left" Width="14" Height="14" Focusable="False" Cursor="Hand"
+                                    IsChecked="{Binding IsExpanded, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+                        <ToggleButton.Template>
+                          <ControlTemplate TargetType="ToggleButton">
+                            <Border Background="Transparent">
+                              <Path x:Name="Chevron" Data="M 3,1 L 7,5 L 3,9" Width="10" Height="10" Stroke="{DynamicResource Modern.TextMuted}" StrokeThickness="1.4"
+                                    HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <ControlTemplate.Triggers>
+                              <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Chevron" Property="Data" Value="M 1,3 L 5,7 L 9,3" />
+                              </Trigger>
+                            </ControlTemplate.Triggers>
+                          </ControlTemplate>
+                        </ToggleButton.Template>
+                      </ToggleButton>
+                      <ContentPresenter x:Name="PART_Header" ContentSource="Header" VerticalAlignment="Center" Margin="4,0,2,0" />
+                    </DockPanel>
+                  </Border>
+                  <ItemsPresenter x:Name="ItemsHost" Margin="12,0,0,0" />
+                </StackPanel>
+                <ControlTemplate.Triggers>
+                  <Trigger Property="HasItems" Value="False">
+                    <Setter TargetName="Expander" Property="Visibility" Value="Collapsed" />
+                  </Trigger>
+                  <Trigger Property="IsExpanded" Value="False">
+                    <Setter TargetName="ItemsHost" Property="Visibility" Value="Collapsed" />
+                  </Trigger>
+                  <Trigger SourceName="Row" Property="IsMouseOver" Value="True">
+                    <Setter TargetName="Row" Property="Background" Value="{DynamicResource Modern.Hover}" />
+                  </Trigger>
+                  <Trigger Property="IsSelected" Value="True">
+                    <Setter TargetName="Row" Property="Background" Value="{DynamicResource Modern.AccentSoft}" />
+                    <Setter Property="Foreground" Value="{DynamicResource Modern.Accent}" />
+                  </Trigger>
+                </ControlTemplate.Triggers>
+              </ControlTemplate>
+            </Setter.Value>
+          </Setter>
+        </Style>
+        """));
 
     private static ImageSource IconImage(WorkflowNodeIcon icon)
     {

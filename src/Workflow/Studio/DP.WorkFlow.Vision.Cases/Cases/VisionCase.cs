@@ -293,8 +293,12 @@ public sealed record VisionCaseCheck(string Description, Func<VisionCaseRun, Vis
     public static VisionCaseCheck Produced(string key, string? label = null, int? run = null) =>
         new($"{label ?? key} 有输出", r => { var v = r.Output(key); return new(v is not null, v is null ? "无输出" : Summary(v)); }, run);
 
+    // 节点摘要自己多以“OK：”/“NG：”开头，检查结果前面已经写了判定，去掉重复的前缀。
     private static string Describe(VisionCaseRun run, string key) =>
-        run.Output(key) is { } value ? Summary(value) : "无输出";
+        run.Output(key) is { } value ? StripVerdict(Summary(value)) : "无输出";
+
+    private static string StripVerdict(string text) =>
+        text.StartsWith("OK：", StringComparison.Ordinal) || text.StartsWith("NG：", StringComparison.Ordinal) ? text.Substring(3) : text;
 
     internal static string Summary(object value)
     {

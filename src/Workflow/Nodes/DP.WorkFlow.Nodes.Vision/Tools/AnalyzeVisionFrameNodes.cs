@@ -168,7 +168,7 @@ public sealed class AnalyzeVisionBlobsNodeModel : AnalyzeVisionFrameNodeModel, I
     /// <inheritdoc/>
     public override EWorkflowVisionRange RangeCapability => EWorkflowVisionRange.Region;
     /// <summary>包含的灰度下界。</summary>
-    [WorkflowProperty("最小灰度", "包含的灰度下界，0至255。", Category = "连通域")]
+    [WorkflowProperty("最小灰度", "包含的灰度下界，0至255；彩色图按亮度判断。", Category = "连通域")]
     public int MinimumGray { get; set; }
     /// <summary>包含的灰度上界。</summary>
     [WorkflowProperty("最大灰度", "包含的灰度上界，0至255。", Category = "连通域")]
@@ -202,8 +202,11 @@ public sealed class AnalyzeVisionBlobsNodeHandler : WorkflowSideEffectFreeNodeHa
     {
         var frame = context.ResolveInput(node.Frame) ?? throw new InvalidOperationException("输入帧为空。");
         var range = node.ResolveRange(frame, context, cancellationToken); var coordinates = range.Coordinates;
+        // 彩色输入（例如高度图的伪彩显示图）先转 8 位灰度，灰度范围按亮度判断；以区域为掩码分块时灰度范围一般取 0~255。
+        using var gray = frame.Image.Info.Layout is EPixelLayout.Gray8 or EPixelLayout.Gray16 ? null : new ImageFrame(frame.FrameId, VisionImage.ToGray8(frame.Image, cancellationToken), frame.SourceId);
+        var input = gray ?? frame;
         var result = WorkflowVisionAlgorithmInvocation.Invoke(context, node.Algorithm, "opencv.blob",
-            (IBlobAnalyzer algorithm) => algorithm.Analyze(frame, range.Bounds,
+            (IBlobAnalyzer algorithm) => algorithm.Analyze(input, range.Bounds,
                 new BlobOptions(node.MinimumGray, node.MaximumGray, node.MinimumArea, node.EightConnected), cancellationToken, range.Region), cancellationToken);
         if (coordinates is not null) result = result.InCoordinates(coordinates);
         var projection = WorkflowVisionFrameScope.Stage(context, frame, result);
