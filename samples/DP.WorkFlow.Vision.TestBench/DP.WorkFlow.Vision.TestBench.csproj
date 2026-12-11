@@ -30,7 +30,7 @@
     <ProjectReference Include="..\..\src\Workflow\Studio\DP.WorkFlow.Vision.UI\DP.WorkFlow.Vision.UI.csproj" />
     <ProjectReference Include="..\..\src\Workflow\Studio\DP.WorkFlow.Vision.UI.Wpf\DP.WorkFlow.Vision.UI.Wpf.csproj" />
     <!-- 算法（OpenCV、托管含三维/手眼、OCR）和条码/几何/OCR 节点都从 plugins 目录加载，宿主不编译引用具体实现。 -->
-    <ProjectReference Include="..\..\build\plugins\DP.Vision.OpenCv.Payload\DP.Vision.OpenCv.Payload.csproj" ReferenceOutputAssembly="false" Private="false" SkipGetTargetFrameworkProperties="true" UndefineProperties="TargetFramework;RuntimeIdentifier" SetConfiguration="Configuration=$(Configuration)" />
+    <ProjectReference Include="..\..\build\plugins\DP.Vision.OpenCv.Payload\DP.Vision.OpenCv.Payload.csproj" ReferenceOutputAssembly="false" Private="false" SkipGetTargetFrameworkProperties="true" SetTargetFramework="TargetFramework=$(WorkflowPluginTfm)" UndefineProperties="RuntimeIdentifier" SetConfiguration="Configuration=$(Configuration)" />
   </ItemGroup>
 
   <ItemGroup>
