@@ -8,14 +8,16 @@
   <ItemGroup>
     <Content Include="$(MSBuildThisFileDirectory)barcode.pgm" Link="VisionData\barcode.pgm" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="$(MSBuildThisFileDirectory)geometry-scene.pgm;$(MSBuildThisFileDirectory)geometry-template.pgm" Link="VisionData\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <ProjectReference Include="$(MSBuildThisFileDirectory)..\..\src\Workflow\Nodes\DP.WorkFlow.Nodes.Vision.Barcode\DP.WorkFlow.Nodes.Vision.Barcode.csproj" ReferenceOutputAssembly="false" Private="false" SkipGetTargetFrameworkProperties="true" UndefineProperties="TargetFramework;RuntimeIdentifier" SetConfiguration="Configuration=$(Configuration)" />
-    <ProjectReference Include="$(MSBuildThisFileDirectory)..\..\src\Workflow\Nodes\DP.WorkFlow.Nodes.Vision.Ocr\DP.WorkFlow.Nodes.Vision.Ocr.csproj" ReferenceOutputAssembly="false" Private="false" SkipGetTargetFrameworkProperties="true" UndefineProperties="TargetFramework;RuntimeIdentifier" SetConfiguration="Configuration=$(Configuration)" />
-    <ProjectReference Include="$(MSBuildThisFileDirectory)..\..\src\Workflow\Nodes\DP.WorkFlow.Nodes.Vision.Geometry\DP.WorkFlow.Nodes.Vision.Geometry.csproj" ReferenceOutputAssembly="false" Private="false" SkipGetTargetFrameworkProperties="true" UndefineProperties="TargetFramework;RuntimeIdentifier" SetConfiguration="Configuration=$(Configuration)" />
-    <ProjectReference Include="$(DPVisionPluginPayloadRoot)DP.Vision.Algorithms.Managed.Payload\DP.Vision.Algorithms.Managed.Payload.csproj" ReferenceOutputAssembly="false" Private="false" SkipGetTargetFrameworkProperties="true" UndefineProperties="TargetFramework;RuntimeIdentifier" SetConfiguration="Configuration=$(Configuration)" />
-    <ProjectReference Include="$(DPVisionPluginPayloadRoot)DP.Vision.PPOcr.Onnx.Payload\DP.Vision.PPOcr.Onnx.Payload.csproj" ReferenceOutputAssembly="false" Private="false" SkipGetTargetFrameworkProperties="true" UndefineProperties="TargetFramework;RuntimeIdentifier" SetConfiguration="Configuration=$(Configuration)" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)..\..\src\Workflow\Nodes\DP.WorkFlow.Nodes.Vision.Barcode\DP.WorkFlow.Nodes.Vision.Barcode.csproj" ReferenceOutputAssembly="false" Private="false" SkipGetTargetFrameworkProperties="true" SetTargetFramework="TargetFramework=$(WorkflowPluginTfm)" UndefineProperties="RuntimeIdentifier" SetConfiguration="Configuration=$(Configuration)" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)..\..\src\Workflow\Nodes\DP.WorkFlow.Nodes.Vision.Ocr\DP.WorkFlow.Nodes.Vision.Ocr.csproj" ReferenceOutputAssembly="false" Private="false" SkipGetTargetFrameworkProperties="true" SetTargetFramework="TargetFramework=$(WorkflowPluginTfm)" UndefineProperties="RuntimeIdentifier" SetConfiguration="Configuration=$(Configuration)" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)..\..\src\Workflow\Nodes\DP.WorkFlow.Nodes.Vision.Geometry\DP.WorkFlow.Nodes.Vision.Geometry.csproj" ReferenceOutputAssembly="false" Private="false" SkipGetTargetFrameworkProperties="true" SetTargetFramework="TargetFramework=$(WorkflowPluginTfm)" UndefineProperties="RuntimeIdentifier" SetConfiguration="Configuration=$(Configuration)" />
+    <ProjectReference Include="$(DPVisionPluginPayloadRoot)DP.Vision.Algorithms.Managed.Payload\DP.Vision.Algorithms.Managed.Payload.csproj" ReferenceOutputAssembly="false" Private="false" SkipGetTargetFrameworkProperties="true" SetTargetFramework="TargetFramework=$(WorkflowPluginTfm)" UndefineProperties="RuntimeIdentifier" SetConfiguration="Configuration=$(Configuration)" />
+    <ProjectReference Include="$(DPVisionPluginPayloadRoot)DP.Vision.PPOcr.Onnx.Payload\DP.Vision.PPOcr.Onnx.Payload.csproj" ReferenceOutputAssembly="false" Private="false" SkipGetTargetFrameworkProperties="true" SetTargetFramework="TargetFramework=$(WorkflowPluginTfm)" UndefineProperties="RuntimeIdentifier" SetConfiguration="Configuration=$(Configuration)" />
   </ItemGroup>
   <!-- 引擎仅参与构建及插件包投放，示例宿主不引用具体算法实现。
-       引用不做目标框架协商、整体构建被引用工程的所有目标框架：4.8 宿主取 net48 版、.NET 8 宿主取 net8.0 版，两份都要先存在。 -->
+       引用不做目标框架协商，直接指定被引用工程的目标框架：4.8 宿主取 net48 版、.NET 8 宿主取 net8.0 版。
+       不能用 UndefineProperties="TargetFramework" 去构建多目标工程的外层：Visual Studio 构建时会对引用调用 GetTargetPath，
+       外层构建没有这个目标，报 MSB4057。 -->
   <!-- 多目标宿主的外层构建没有输出目录，只在具体目标框架的构建中投放。 -->
   <Target Name="StageVisionAlgorithmPlugins" AfterTargets="Build" Condition="'$(TargetFramework)' != ''">
     <ItemGroup>
