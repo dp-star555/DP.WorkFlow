@@ -192,7 +192,7 @@ public sealed class WorkflowToolboxControl : DockPanel
                 <StackPanel>
                   <Border x:Name="Row" Background="Transparent" CornerRadius="4" Padding="2,4">
                     <DockPanel>
-                      <ToggleButton x:Name="Expander" DockPanel.Dock="Left" Width="14" Height="14" Focusable="False" Cursor="Hand"
+                      <ToggleButton x:Name="Expander" Style="{x:Null}" DockPanel.Dock="Left" Width="14" Height="14" MinWidth="0" MinHeight="0" Margin="0" Padding="0" Focusable="False" Cursor="Hand"
                                     IsChecked="{Binding IsExpanded, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
                         <ToggleButton.Template>
                           <ControlTemplate TargetType="ToggleButton">
