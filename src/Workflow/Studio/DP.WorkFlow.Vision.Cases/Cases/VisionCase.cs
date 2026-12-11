@@ -20,7 +20,9 @@ public sealed class VisionCase
         IReadOnlyList<VisionCaseCheck> checks, int runs = 1, Func<VisionCaseEnvironment, string?>? unavailable = null,
         Func<VisionCaseEnvironment, CancellationToken, Task>? prepare = null)
     {
-        Id = id; Group = group; Title = title; Summary = summary; Analysis = analysis; Populate = populate; Checks = checks;
+        Id = id; Group = group; Title = title; Summary = summary; Analysis = analysis; Checks = checks;
+        // 放完节点按连线走向自动布局（节点端口在上下边，流程自上而下），打开到编辑器里不用再手动排。
+        Populate = builder => { populate(builder); builder.Session.AutoLayout(); };
         Runs = Math.Max(1, runs); Unavailable = unavailable; Prepare = prepare;
     }
 
@@ -34,7 +36,7 @@ public sealed class VisionCase
     public string Summary { get; }
     /// <summary>解析：原理、看哪里、调哪些参数、常见问题（纯文本，空行分段）。</summary>
     public string Analysis { get; }
-    /// <summary>放置节点。</summary>
+    /// <summary>放置节点并自动布局。</summary>
     public Action<VisionCaseBuilder> Populate { get; }
     /// <summary>自动检查。</summary>
     public IReadOnlyList<VisionCaseCheck> Checks { get; }
@@ -82,7 +84,7 @@ public sealed class VisionCaseEnvironment
     public bool Has(string implementationId) => Algorithms.Implementations.Any(i => i.ImplementationId == implementationId);
 }
 
-/// <summary>在新流程里放置案例节点：默认从左到右排开并依次连线。</summary>
+/// <summary>在新流程里放置案例节点：依次连线（位置是临时的，放完后由案例统一自动布局）。</summary>
 public sealed class VisionCaseBuilder
 {
     private readonly Dictionary<string, string> _keys = new(StringComparer.Ordinal);

@@ -1,16 +1,17 @@
-<Window x:Class="DP.WorkFlow.Samples.TestBench.MainWindow"
+<m:ModernWindow x:Class="DP.WorkFlow.Samples.TestBench.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:m="clr-namespace:ModernUI.Wpf;assembly=ModernUI.Wpf"
         xmlns:wpf="clr-namespace:DP.WorkFlow.UI.Wpf;assembly=DP.WorkFlow.UI.Wpf"
         Title="视觉验证平台" Width="1600" Height="940" WindowStartupLocation="CenterScreen">
     <Grid>
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="440" MinWidth="260"/>
+            <ColumnDefinition Width="460" MinWidth="320"/>
             <ColumnDefinition Width="Auto"/>
             <ColumnDefinition Width="*"/>
         </Grid.ColumnDefinitions>
-        <Border x:Name="Side" Grid.Column="0"/>
-        <GridSplitter Grid.Column="1" Width="4" HorizontalAlignment="Stretch" Background="#22000000"/>
-        <wpf:WorkflowStudioControl x:Name="Studio" Grid.Column="2"/>
+        <Border x:Name="Side" Grid.Column="0" BorderThickness="0,0,1,0" BorderBrush="{DynamicResource Modern.Line}"/>
+        <GridSplitter Grid.Column="1" Width="5" HorizontalAlignment="Stretch" Background="Transparent"/>
+        <wpf:WorkflowStudioControl x:Name="Studio" Grid.Column="2" Margin="12,12,12,12"/>
     </Grid>
-</Window>
+</m:ModernWindow>

@@ -44,6 +44,33 @@ public static class WorkflowWpfTheme
         ModernTheme.Apply(resources, ToModern(palette));
     }
 
+    /// <summary>ModernUI.Wpf 控件样式字典。</summary>
+    public static readonly Uri ModernStylesUri = new("pack://application:,,,/ModernUI.Wpf;component/Themes/Modern.xaml");
+
+    /// <summary>
+    /// 确保界面资源可用。操作台启动时会合并 <see cref="ModernStylesUri"/> 并套用主题；单独使用工作台控件的宿主（示例、测试、
+    /// 没有合并资源的程序）由工作台和节点窗口在创建时调用本方法：缺控件样式就把样式字典合并进 <c>Application.Current.Resources</c>，
+    /// 缺颜色就套用 ModernUI 当前主题（默认浅色专业蓝）。宿主已经配好时什么也不做，不会覆盖宿主的主题。
+    /// 没有这些资源时窗口背景是黑的、按钮和输入框是系统原生样式。
+    /// </summary>
+    /// <returns>补了资源时返回 true。</returns>
+    public static bool EnsureResources()
+    {
+        if (Application.Current is not { } application) return false;
+        var changed = false;
+        if (application.TryFindResource("Modern.ButtonBase") is null)
+        {
+            application.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = ModernStylesUri });
+            changed = true;
+        }
+        if (application.TryFindResource(ModernKeys.Background) is null)
+        {
+            ModernTheme.Apply(application.Resources, ModernTheme.Current);
+            changed = true;
+        }
+        return changed;
+    }
+
     /// <summary>调色板颜色转 WPF 颜色。</summary>
     /// <param name="color">调色板颜色。</param>
     public static Color ToColor(WorkflowColor color) => Color.FromArgb(color.A, color.R, color.G, color.B);

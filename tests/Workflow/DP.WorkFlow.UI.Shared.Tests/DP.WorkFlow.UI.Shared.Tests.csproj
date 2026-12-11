@@ -30,7 +30,6 @@
   </ItemGroup>
   <ItemGroup>
     <!-- 视觉验证平台的案例库与生成数据：保证节点改动后案例仍按设计结果跑通。 -->
-    <Compile Include="..\..\..\samples\VisionData\WorkflowVision3DDemo.cs" Link="WorkflowVision3DDemo.cs" />
-    <Compile Include="..\..\..\samples\VisionData\Cases\*.cs" LinkBase="Cases" />
+    <ProjectReference Include="..\..\..\src\Workflow\Studio\DP.WorkFlow.Vision.Cases\DP.WorkFlow.Vision.Cases.csproj" />
   </ItemGroup>
 </Project>

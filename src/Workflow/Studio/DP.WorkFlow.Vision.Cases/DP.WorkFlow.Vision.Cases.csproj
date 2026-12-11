@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    视觉验证案例库（与界面无关）：35 个案例流程（放节点、自动布局、检查、解析）、案例数据与小模型生成、三种验证方式（按设计 / 换实现 / 异常参数深度）、
+    “用自己的数据”入口。测试台、DP.Foundation 的视觉功能包和测试共用这一份。
+  -->
+  <PropertyGroup>
+    <TargetFrameworks>$(WorkflowTargetFrameworks)</TargetFrameworks>
+    <Description>视觉验证案例库：覆盖全部视觉节点的案例流程、生成数据、自动检查与解析。</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <DPVisionReference Include="DP.Vision.Algorithms" />
+    <ProjectReference Include="..\..\Kernel\DP.WorkFlow.Runtime\DP.WorkFlow.Runtime.csproj" />
+    <ProjectReference Include="..\..\Nodes\DP.WorkFlow.Nodes.Standard\DP.WorkFlow.Nodes.Standard.csproj" />
+    <ProjectReference Include="..\..\Nodes\DP.WorkFlow.Nodes.Composite\DP.WorkFlow.Nodes.Composite.csproj" />
+    <ProjectReference Include="..\..\Nodes\DP.WorkFlow.Nodes.Vision\DP.WorkFlow.Nodes.Vision.csproj" />
+    <ProjectReference Include="..\DP.WorkFlow.UI.Shared\DP.WorkFlow.UI.Shared.csproj" />
+    <ProjectReference Include="..\DP.WorkFlow.Vision.UI\DP.WorkFlow.Vision.UI.csproj" />
+  </ItemGroup>
+</Project>

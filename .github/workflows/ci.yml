@@ -30,3 +30,30 @@ jobs:
         shell: pwsh
         # HALCON/Basler SDK 不在 CI 上：HALCON 包虽按真实 SDK 编译，但本机没有 HALCON 原生库，相关真实模型测试自动跳过。
         run: ./tools/Test-DPWorkFlow.ps1 -Configuration Release -Suite Core
+
+      # 视觉验证平台截图：启动测试台，自动截主界面、运行案例后的界面、检查结果、节点窗口和宽屏案例面板，核对主题和布局。
+      # 图片在本次运行的 testbench-screenshots 里；PR 上同时以 base64 写进日志，方便没有 artifact 下载权限时查看。
+      - name: Test bench screenshots
+        shell: pwsh
+        run: |
+          $exe = Join-Path $PWD 'samples/DP.WorkFlow.Vision.TestBench/bin/Release/net8.0-windows/DP.WorkFlow.Vision.TestBench.exe'
+          $out = Join-Path $PWD 'artifacts/screenshots'
+          $process = Start-Process $exe -ArgumentList '--screenshot', "`"$out`"" -PassThru -Wait
+          if (Test-Path (Join-Path $out 'error.txt')) { Get-Content (Join-Path $out 'error.txt') }
+          Get-ChildItem $out | Format-Table Name, Length
+          if ('${{ github.event_name }}' -eq 'pull_request') {
+            foreach ($file in Get-ChildItem $out -Filter *.png) {
+              "SCREENSHOT_BEGIN $($file.Name)"
+              [Convert]::ToBase64String([IO.File]::ReadAllBytes($file.FullName), 'InsertLineBreaks')
+              "SCREENSHOT_END"
+            }
+          }
+          if ($process.ExitCode -ne 0) { throw "测试台截图失败，退出码 $($process.ExitCode)" }
+
+      - name: Upload test bench screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: testbench-screenshots
+          path: artifacts/screenshots
+          if-no-files-found: ignore

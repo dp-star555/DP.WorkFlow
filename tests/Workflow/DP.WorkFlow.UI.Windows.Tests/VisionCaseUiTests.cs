@@ -243,7 +243,7 @@ public sealed class VisionCaseUiTests(VisionCaseUiTests.Host host, ITestOutputHe
                 // 与真实程序一样，按钮事件在界面线程的同步上下文里运行，await 之后回到界面线程。
                 SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
                 var problems = new List<string>();
-                var panel = new DP.WorkFlow.Samples.TestBench.CaseBenchPanel(host.Environment, VisionCaseLibrary.All, problems);
+                var panel = new DP.WorkFlow.Samples.Cases.VisionCaseBenchPanel(host.Environment, VisionCaseLibrary.All, problems);
                 var window = new System.Windows.Window
                 {
                     Content = panel, Width = 520, Height = 900, Left = -10000, Top = -10000, ShowInTaskbar = false, ShowActivated = false
@@ -256,7 +256,7 @@ public sealed class VisionCaseUiTests(VisionCaseUiTests.Host host, ITestOutputHe
                     var filter = WpfDescendants(panel).OfType<System.Windows.Controls.TextBox>().First();
                     filter.Text = "2D-02";
                     Pump(TimeSpan.FromMilliseconds(100));
-                    var type = typeof(DP.WorkFlow.Samples.TestBench.CaseBenchPanel);
+                    var type = typeof(DP.WorkFlow.Samples.Cases.VisionCaseBenchPanel);
                     var mode = (System.Windows.Controls.ComboBox)type.GetField("_mode", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(panel)!;
                     var rows = (System.Collections.IEnumerable)type.GetField("_rows", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(panel)!;
                     for (int index = 0; index < mode.Items.Count; index++)

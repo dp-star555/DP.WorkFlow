@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows;
 using DP.Plugins;
 using DP.Vision.Algorithms;
+using ModernUI.Wpf;
 using DP.WorkFlow.Samples.Cases;
 using DP.WorkFlow.UI;
 using DP.WorkFlow.Vision.UI;
@@ -13,7 +14,7 @@ namespace DP.WorkFlow.Samples.TestBench;
 /// 视觉验证平台：与现场宿主同一套装配（插件目录、算法绑定、帧仓、节点窗口扩展），只是不接相机。
 /// 左侧是案例清单（勾选运行、解析、检查结果、节点覆盖）和“用自己的数据”入口，右侧是完整的流程编辑器。
 /// </summary>
-public partial class MainWindow : Window
+public partial class MainWindow : ModernWindow
 {
     private readonly WorkflowDocumentWorkspace _workspace;
     private readonly WorkflowRuntimeHost _runtimeHost;
@@ -22,6 +23,7 @@ public partial class MainWindow : Window
     private readonly VisionAlgorithmRuntime _algorithmRuntime;
     private readonly WorkflowVisionAlgorithmBindings _algorithmBindings;
     private readonly WorkflowVisionAlgorithmDiagnostics _algorithmDiagnostics;
+    private readonly VisionCaseBenchPanel _panel;
     private bool _closing;
     private bool _disposed;
 
@@ -58,10 +60,9 @@ public partial class MainWindow : Window
         _algorithmDiagnostics = new WorkflowVisionAlgorithmDiagnostics(algorithmCatalog, _algorithmRuntime, _algorithmBindings, Resources);
         _workspace.DocumentChanged += (_, _) => _algorithmDiagnostics.Invalidate();
 
-        var dataRoot = TestBenchData.Prepare(startupProblems);
+        var dataRoot = VisionCaseDataRoot.Prepare(startupProblems);
         var cases = VisionCaseLibrary.All;
-        _workspace.New(cases[0].FlowName);
-        cases[0].Populate(new VisionCaseBuilder(_workspace.Navigator!.RootSession, dataRoot));
+        _workspace.New(cases[0].FlowName, session => cases[0].Populate(new VisionCaseBuilder(session, dataRoot)));
 
         Studio.Workspace = _workspace;
         Studio.Diagnostics.Provider = _algorithmDiagnostics;
@@ -88,7 +89,7 @@ public partial class MainWindow : Window
             .Add<IWorkflowRunPreparationService>(_algorithmBindings)
             .Add<IWorkflowRunResourceOwner>(_frameScope);
         _runtimeHost = new WorkflowRuntimeHost(catalog, handlers);
-        _runtimeBinding = new WorkflowStudioRuntimeBinding(_runtimeHost, _workspace.Navigator)
+        _runtimeBinding = new WorkflowStudioRuntimeBinding(_runtimeHost, _workspace.Navigator!)
         { AutoConfigureBeforeRun = true, RunContext = new WorkflowContext(services) };
         Studio.RuntimeBinding = _runtimeBinding;
         _runtimeBinding.RunConfiguring += _algorithmDiagnostics.SetRunBasePath;
@@ -97,7 +98,8 @@ public partial class MainWindow : Window
 
         // 批量验证每次新建自己的帧仓和算法绑定，与编辑器里正在打开的流程互不影响；算法运行时共用（已加载的模型不重复加载）。
         var environment = VisionCaseHosting.Create(catalog, handlers, algorithmCatalog, _algorithmRuntime, dataRoot, Resources);
-        var panel = new CaseBenchPanel(environment, cases, startupProblems);
+        var panel = new VisionCaseBenchPanel(environment, cases, startupProblems);
+        _panel = panel;
         panel.OpenCaseRequested += async item =>
         {
             if (_workspace.IsDirty && !ConfirmDiscard()) return;
@@ -109,17 +111,17 @@ public partial class MainWindow : Window
             {
                 MessageBox.Show(this, "案例准备失败：" + ex.Message, "打开案例", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
-            _workspace.New(item.FlowName);
-            item.Populate(new VisionCaseBuilder(_workspace.Navigator!.RootSession, dataRoot));
+            _workspace.New(item.FlowName, session => item.Populate(new VisionCaseBuilder(session, dataRoot)));
         };
         panel.OpenDemoRequested += (_, demo) =>
         {
             if (_workspace.IsDirty && !ConfirmDiscard()) return;
-            _workspace.New(demo.Title);
-            demo.Populate(_workspace.Navigator!.RootSession);
+            _workspace.New(demo.Title, demo.Populate);
         };
         Side.Child = panel;
         Closing += OnClosing;
+        if (App.ScreenshotDirectory is { } screenshots) Loaded += async (_, _) => await TestBenchScreenshots.CaptureAsync(this, Studio, _panel,
+            () => new VisionCaseBenchPanel(environment, cases, startupProblems), screenshots);
     }
 
     private bool ConfirmDiscard() => MessageBox.Show(this, "当前流程尚未保存，是否放弃修改？", "确认",
