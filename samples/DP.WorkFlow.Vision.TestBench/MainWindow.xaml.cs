@@ -112,6 +112,12 @@ public partial class MainWindow : ModernWindow
                 MessageBox.Show(this, "案例准备失败：" + ex.Message, "打开案例", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
             _workspace.New(item.FlowName, session => item.Populate(new VisionCaseBuilder(session, dataRoot)));
+            // 打开后试运行一次：双击节点就能直接看到图像和结果，不用再去找运行按钮。
+            try { await _runtimeBinding.RunAsync(); }
+            catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException)
+            {
+                MessageBox.Show(this, "试运行没有完成：" + ex.Message, "打开案例", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
         };
         panel.OpenDemoRequested += (_, demo) =>
         {

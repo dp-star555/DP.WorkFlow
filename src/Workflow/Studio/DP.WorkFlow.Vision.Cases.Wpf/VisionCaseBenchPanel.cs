@@ -190,6 +190,9 @@ public sealed class VisionCaseBenchPanel : Grid
         _tabs.Items.Add(new TabItem { Header = "节点覆盖", Content = coverage });
         _tabs.Items.Add(new TabItem { Header = "数据与算法", Content = More(problems) });
         _details.Tools = _openCase;
+        // TabItem 选中时是半粗体，内容在逻辑树上挂在 TabItem 下会继承它，这里显式改回常规字重。
+        foreach (TabItem tab in _tabs.Items)
+            if (tab.Content is DependencyObject content) content.SetValue(TextElement.FontWeightProperty, FontWeights.Normal);
         _details.Content = _tabs;
         _details.Padding = new Thickness(14, 4, 14, 12);
     }
