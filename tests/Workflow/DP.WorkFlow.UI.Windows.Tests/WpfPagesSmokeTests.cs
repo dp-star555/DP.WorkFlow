@@ -21,11 +21,11 @@ public sealed class WpfPagesSmokeTests
                 var book = new WorkflowRunLogBook();
 
                 var run = new WorkflowRunPage(center, catalog);
+                var runWithLibrary = new WorkflowRunPage(center, catalog, library: new WorkflowFlowLibrary(directory));
                 var notices = new WorkflowNoticeCenterPage(center);
                 var log = new WorkflowRunLogPage(book);
-                var library = new WorkflowFlowLibraryPage(new WorkflowFlowLibrary(directory));
                 var tabs = new System.Windows.Controls.TabControl();
-                foreach (var page in new WorkflowPage[] { run, notices, log, library })
+                foreach (var page in new WorkflowPage[] { run, runWithLibrary, notices, log })
                     tabs.Items.Add(new System.Windows.Controls.TabItem { Header = page.GetType().Name, Content = page });
                 var window = new System.Windows.Window
                 {
@@ -46,14 +46,15 @@ public sealed class WpfPagesSmokeTests
                     Assert.Equal(0, notices.ShownCount);
                     Assert.Empty(log.Lines);
                     Assert.Null(log.HistoryEntry);
-                    Assert.Empty(library.ShownEntries);
-                    library.CanEdit = false;
-                    library.RefreshPage(canOperate: false, force: false);
+                    Assert.Null(runWithLibrary.FlowName);
+                    runWithLibrary.CanEdit = false;
+                    runWithLibrary.RefreshPage(canOperate: false, force: false);
                 }
                 finally
                 {
                     window.Close();
                     run.Dispose();
+                    runWithLibrary.Dispose();
                 }
             }
             catch (Exception exception)

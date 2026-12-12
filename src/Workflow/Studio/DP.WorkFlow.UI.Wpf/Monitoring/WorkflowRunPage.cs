@@ -2,19 +2,20 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
+using DP.WorkFlow.Persistence.Json;
 using ModernUI.Wpf;
 
 namespace DP.WorkFlow.UI.Wpf;
 
 /// <summary>
-/// 运行页：左边流程列表（状态、提示、单独启停），中间是所选流程的指标条和只读画布，
+/// 运行页：左边流程列表（状态、提示、单独启停；给了流程库时还列出没加载的流程并带库操作，见 WorkflowRunPage.Library.cs），中间是所选流程的指标条和只读画布，
 /// 右边“故障处理”只在有故障时出来；节点耗时是指标条上的小工具，点一下看当时的最新数据，不实时刷新。轨迹等明细看运行日志页。
 /// </summary>
 /// <remarks>
 /// 画布挂在流程自己的运行宿主上，按界面节拍拉快照（<see cref="WorkflowStudioRuntimeBinding"/>），不拖慢执行线程。
 /// 单独启动 / 停止和故障去向都经过 <see cref="Gate"/>（宿主的鉴权和审计）；整线启停由宿主的顶部按钮负责。
 /// </remarks>
-public sealed class WorkflowRunPage : WorkflowPage, IDisposable
+public sealed partial class WorkflowRunPage : WorkflowPage, IDisposable
 {
     private readonly WorkflowRunCenter _center;
     private readonly WorkflowRunCenterOverviewModel _overview;
@@ -27,7 +28,7 @@ public sealed class WorkflowRunPage : WorkflowPage, IDisposable
     private readonly ColumnDefinition _faultColumn = new() { Width = new GridLength(0) };
     private readonly Card _canvasCard;
     private readonly WorkflowStatusLine _status = new();
-    private readonly EmptyState _noCanvas = new() { Icon = "flow", Title = "取不到这个流程的文档，不显示画布。", Visibility = Visibility.Collapsed };
+    private readonly EmptyState _noCanvas = new() { Icon = "flow", Visibility = Visibility.Collapsed };
     private readonly WorkflowRunStatistics _statistics = new();
     private readonly WorkflowFaultWorkbenchModel? _ownedWorkbench;
     private WorkflowTimingWindow? _timingWindow;
@@ -44,9 +45,13 @@ public sealed class WorkflowRunPage : WorkflowPage, IDisposable
     /// <param name="catalog">节点目录（画布用）。</param>
     /// <param name="documentOf">取流程的文档；为空或返回空时不显示画布。</param>
     /// <param name="workbench">故障处理模型；为空时新建一个，页面释放时一起释放。</param>
+    /// <param name="library">流程库；给了时列表列出库里全部流程并带新建、导入、发布等库操作。</param>
     public WorkflowRunPage(WorkflowRunCenter center, WorkflowNodeCatalog catalog,
-        Func<WorkflowRunCenterFlow, WorkflowDocument?>? documentOf = null, WorkflowFaultWorkbenchModel? workbench = null)
+        Func<WorkflowRunCenterFlow, WorkflowDocument?>? documentOf = null, WorkflowFaultWorkbenchModel? workbench = null,
+        WorkflowFlowLibrary? library = null)
     {
+        _library = library;
+        if (library is not null) Publisher = new WorkflowDraftPublisher(library);
         _center = center ?? throw new ArgumentNullException(nameof(center));
         _overview = new WorkflowRunCenterOverviewModel(_center);
         _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
@@ -56,7 +61,12 @@ public sealed class WorkflowRunPage : WorkflowPage, IDisposable
         Workbench = new WorkflowFaultWorkbenchControl { Model = workbench };
 
         // 左：流程卡 | 中：指标条、画布卡 | 右：故障处理卡（有故障才出来）；最下状态行。卡片之间隔 10。
-        _flowsCard = Section("流程", null, _flows);
+        var flowsBody = new DockPanel();
+        _search.Margin = new Thickness(0, 0, 0, 8);
+        flowsBody.Children.Add(_search.Dock(Dock.Top));
+        flowsBody.Children.Add(_flows);
+        _flowsCard = Section("流程", null, flowsBody);
+        _search.TextChanged += (_, _) => RefreshFlows();
         _figures.AddTool(Ui.Link("节点耗时", "clock", ShowTimings).Tip("看当时各节点的耗时（不实时刷新）"));
         _figures.AddTool(Ui.Link("统计清零", "reset", () => { _statistics.Reset(); _observedSequence = -1; ShowFigures(); }));
         var canvasHost = new Grid();
@@ -65,6 +75,11 @@ public sealed class WorkflowRunPage : WorkflowPage, IDisposable
         _canvasCard = Section("流程画布", "只读", canvasHost);
         _canvasCard.Padding = new Thickness(0);
         var column = new DockPanel();
+        if (library is not null)
+        {
+            BuildLibraryParts();
+            column.Children.Add(_libraryBar.Dock(Dock.Top));
+        }
         column.Children.Add(_figures.Dock(Dock.Top));
         column.Children.Add(_canvasCard);
         _faultCard = Section("故障处理", null, Workbench);
@@ -83,14 +98,15 @@ public sealed class WorkflowRunPage : WorkflowPage, IDisposable
         root.Children.Add(middle);
         Content = root;
 
-        _flows.SelectionChanged += (_, _) => Bind(_flows.SelectedKey as string);
+        _flows.SelectionChanged += (_, _) => Select();
         _flows.ActionClicked += (_, item) => StartOrStop((string)item.Key);
         Workbench.ActionError += (_, message) => ShowMessage(message);
         Workbench.DecisionRequested += (_, _) => ShowFaultCard(true);
         // 统计和数字跟统一刷新时钟走：每帧看一眼画布会话上的最新快照，序号变了才计数。
         WorkflowRefreshClock.Subscribe(this, OnFrame);
         Canvas.SizeChanged += (_, e) => { if (e.PreviousSize.Width <= 0 && e.NewSize.Width > 0) BeginFit(); };
-        RefreshFlows();
+        if (library is not null) ReloadLibrary();
+        else RefreshFlows();
     }
 
     /// <summary>只读画布。</summary>
@@ -122,13 +138,13 @@ public sealed class WorkflowRunPage : WorkflowPage, IDisposable
     }
 
     /// <summary>切到指定流程。</summary>
-    /// <param name="name">流程名。</param>
+    /// <param name="name">运行中心里的流程名。</param>
     /// <returns>找到时返回 true。</returns>
     public bool ShowFlow(string name)
     {
         RefreshFlows();
-        if (_center.GetFlow(name) is null) return false;
-        _flows.SelectedKey = name;
+        if (_items.Values.FirstOrDefault(item => item.RunName == name) is not { } item) return false;
+        _flows.SelectedKey = item.Key;
         return true;
     }
 
@@ -154,32 +170,26 @@ public sealed class WorkflowRunPage : WorkflowPage, IDisposable
     {
         if (_disposed) return;
         Workbench.CanOperate = canOperate;
-        RefreshFlows();
+        // 切到本页（强制刷新）时重新列流程目录；每秒刷新只对运行状态。
+        if (force && _library is not null) ReloadLibrary();
+        else RefreshFlows();
         ShowFigures();
     }
 
     private void RefreshFlows()
     {
         var rows = _overview.GetRows();
-        _flows.Show(rows.Select(row =>
-        {
-            var active = row.State is E_WorkflowExecutionState.Running or E_WorkflowExecutionState.Paused;
-            var subtitle = row.StateText;
-            if (row.NoticeCount > 0) subtitle += $" · 提示 {row.NoticeCount}";
-            if (row.RecoveryRound > 0) subtitle += $" · 恢复 {row.RecoveryRound} 轮";
-            if (row.RecordingText.Length > 0) subtitle += " · " + row.RecordingText;
-            var tone = StateTone(row);
-            return new WorkflowListItem(row.Name, row.Name, subtitle, tone,
-                Badge: row.InFault ? "故障" : null, BadgeTone: WorkflowTone.Error,
-                // 没有操作权限的人不显示单独启停按钮（不是灰掉）。
-                Action: !CanOperate ? null : active ? "stop" : "play",
-                ActionText: active ? "停止这个流程" : "启动这个流程",
-                SubtitleTone: tone is WorkflowTone.Error or WorkflowTone.Warning ? tone : WorkflowTone.Neutral);
-        }));
+        var items = MergeFlows(rows);
+        _items = items.ToDictionary(item => item.Key, StringComparer.Ordinal);
+        _flows.Show(items.Select(ToListItem));
         var faults = rows.Count(row => row.InFault || row.State == E_WorkflowExecutionState.Faulted);
-        _flowsCard.Subtitle = rows.Count == 0 ? null : faults > 0 ? $"{rows.Count} 个 · {faults} 个故障" : $"{rows.Count} 个";
-        if (_flows.SelectedKey is null && rows.Count > 0)
-            _flows.SelectedKey = (rows.FirstOrDefault(row => row.InFault) ?? rows[0]).Name;
+        var count = items.Count;
+        _flowsCard.Subtitle = count == 0 ? null : faults > 0 ? $"{count} 个 · {faults} 个故障" : $"{count} 个";
+        if (_flows.SelectedKey is null && items.Count > 0)
+            _flows.SelectedKey = (items.FirstOrDefault(item => item.Row is { InFault: true })
+                ?? items.FirstOrDefault(item => item.Row is not null) ?? items[0]).Key;
+        // 列表重排后选中项还在时不触发选择变化：这里按最新的行对一次画布和库操作。
+        Select();
 
         // 出故障时右边出来故障处理，处理完收起，画布变宽。
         var hasFault = Workbench.HasCurrentFault;
@@ -239,8 +249,9 @@ public sealed class WorkflowRunPage : WorkflowPage, IDisposable
         : row.State == E_WorkflowExecutionState.Paused ? WorkflowTone.Warning
         : WorkflowTone.Neutral;
 
-    private async void StartOrStop(string name)
+    private async void StartOrStop(string key)
     {
+        if (!_items.TryGetValue(key, out var item) || item.RunName is not { } name) return;
         if (!CanOperate || _center.GetFlow(name) is not { } flow) return;
         var active = flow.State is E_WorkflowExecutionState.Running or E_WorkflowExecutionState.Paused;
         // 单独停止前确认，免得误点停掉正在跑的流程。
@@ -275,20 +286,37 @@ public sealed class WorkflowRunPage : WorkflowPage, IDisposable
         }
     }
 
+    private void Select()
+    {
+        var item = _flows.SelectedKey is string key && _items.TryGetValue(key, out var found) ? found : null;
+        Bind(item?.RunName);
+        UpdateLibraryCommands();
+    }
+
     private void Bind(string? name)
     {
         var flow = name is null ? null : _center.GetFlow(name);
-        if (ReferenceEquals(flow, _flow) && flow is not null) return;
+        if (flow is null)
+        {
+            // 没选流程，或选的是库里没加载到运行的流程：不画画布，说明原因。
+            if (_flow is not null) Unbind();
+            _statistics.Reset();
+            _statistics.LoopNodeIds = Array.Empty<string>();
+            _observedSequence = -1;
+            var entry = SelectedEntry;
+            _noCanvas.Title = entry is null ? null : entry.IsDeleted ? "流程已删除，可在“更多 → 历史版本”里恢复。" : "没有加载到运行，发布后加载。";
+            Canvas.Session = null;
+            Canvas.Visibility = Visibility.Collapsed;
+            _noCanvas.Visibility = entry is null ? Visibility.Collapsed : Visibility.Visible;
+            ShowFigures();
+            return;
+        }
+        if (ReferenceEquals(flow, _flow)) return;
         Unbind();
         _flow = flow;
         _statistics.Reset();
         _statistics.LoopNodeIds = Array.Empty<string>();
         _observedSequence = -1;
-        if (flow is null)
-        {
-            ShowFigures();
-            return;
-        }
         WorkflowDocument? document = null;
         try { document = _documentOf(flow); }
         catch (Exception exception) when (exception is System.IO.IOException or UnauthorizedAccessException or InvalidOperationException or System.Text.Json.JsonException)
@@ -309,6 +337,7 @@ public sealed class WorkflowRunPage : WorkflowPage, IDisposable
         {
             Canvas.Session = null;
             Canvas.Visibility = Visibility.Collapsed;
+            _noCanvas.Title = "取不到这个流程的文档，不显示画布。";
             _noCanvas.Visibility = Visibility.Visible;
         }
         ShowFigures();
@@ -345,7 +374,10 @@ public sealed class WorkflowRunPage : WorkflowPage, IDisposable
         var note = $"每 {interval} ms 刷新";
         if (_flow is null)
         {
-            _figures.Show(_center.Flows.Count == 0 ? "没有流程" : "未选择流程", "在左边选一个流程", Array.Empty<WorkflowMetric>(), note);
+            if (SelectedEntry is { } entry)
+                _figures.Show(entry.Name, entry.IsDeleted ? "已删除" : entry.IsPublished ? "未加载" : "未发布", Array.Empty<WorkflowMetric>(), note);
+            else
+                _figures.Show(_items.Count == 0 ? "没有流程" : "未选择流程", string.Empty, Array.Empty<WorkflowMetric>(), note);
             _status.Summary = string.Empty;
             return;
         }
