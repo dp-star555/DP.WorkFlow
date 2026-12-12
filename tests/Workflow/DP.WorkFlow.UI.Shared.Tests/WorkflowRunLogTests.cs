@@ -376,6 +376,44 @@ public sealed class WorkflowRunLogTests
     }
 
     [Fact]
+    public async Task PauseDuringCycle_StaysInThatCycle_AndSplitsTheMergedGroup()
+    {
+        var book = new WorkflowRunLogBook();
+        WorkflowRuntimeHost? host = null;
+        using var center = CreateCenter(failOnCycle: 0, onWork: call =>
+        {
+            if (call != 3) return;
+            host!.Pause();
+            host.Resume();
+        });
+        var flow = center.AddFlow(Document(iterations: 5));
+        host = flow.Host;
+        book.Attach(center);
+
+        Assert.True((await flow.RunAsync()).Success);
+        Assert.True(flow.Outlet.WaitIdle(TimeSpan.FromSeconds(5)));
+
+        book.Read("日志", 0, log =>
+        {
+            var loop = Assert.Single(log.Root.Children, row => row.NodeId == "Loop");
+            // 暂停 / 继续记在第 3 圈里面，不排到整个循环后面。
+            Assert.DoesNotContain(log.Root.Children, row => row.Kind == WorkflowRunLogRowKind.Lifecycle);
+            Assert.DoesNotContain(loop.Children, row => row.Kind == WorkflowRunLogRowKind.Lifecycle);
+            var third = Assert.Single(loop.Children, row => row.Kind == WorkflowRunLogRowKind.Cycle && row.Cycle == 3);
+            Assert.Contains(third.Children, row => row.Kind == WorkflowRunLogRowKind.Lifecycle && row.Title == "暂停");
+            Assert.Contains(third.Children, row => row.Kind == WorkflowRunLogRowKind.Lifecycle && row.Title == "继续");
+
+            var view = new WorkflowRunLogView();
+            var lines = view.Build(log, DateTimeOffset.UtcNow);
+            view.Toggle(Assert.Single(lines, line => line.NodeId == "Loop" && line.Kind == WorkflowRunLogRowKind.LoopBlock));
+            lines = view.Build(log, DateTimeOffset.UtcNow);
+            var cycles = lines.Where(line => line.Kind == WorkflowRunLogRowKind.Cycle).Select(line => line.Title).ToArray();
+            Assert.Equal(new[] { "第 1–2 圈", "第 3 圈", "第 4–5 圈" }, cycles);
+            return 0;
+        });
+    }
+
+    [Fact]
     public void Book_KeepsOnlyTheLatestRuns()
     {
         var book = new WorkflowRunLogBook(maxRuns: 2);
@@ -394,14 +432,16 @@ public sealed class WorkflowRunLogTests
     private static WorkflowRunEvent Event(Guid run, string type) =>
         new(run, 1, DateTimeOffset.UtcNow, WorkflowRunEventCategory.Lifecycle, type, WorkflowEventWriteMode.Buffered, "甲", null, null, null, null, null, 1, null);
 
-    private static WorkflowRunCenter CreateCenter(int failOnCycle)
+    private static WorkflowRunCenter CreateCenter(int failOnCycle, Action<int>? onWork = null)
     {
         var count = 0;
         var actions = new WorkflowActionRegistry()
             .Register("Init", (_, _) => ValueTask.FromResult<object?>(null))
             .Register("Work", (_, _) =>
             {
-                if (Interlocked.Increment(ref count) == failOnCycle)
+                var call = Interlocked.Increment(ref count);
+                onWork?.Invoke(call);
+                if (call == failOnCycle)
                     throw new InvalidOperationException($"第 {failOnCycle} 次扫描坏了");
                 return ValueTask.FromResult<object?>(null);
             })
@@ -416,7 +456,7 @@ public sealed class WorkflowRunLogTests
     }
 
     /// <summary>初始化 → 扫描循环（3 圈：开始 → 扫描）→ 并行（生产、分支B）→ 汇聚 → 结束。</summary>
-    private static WorkflowDocument Document()
+    private static WorkflowDocument Document(int iterations = 3)
     {
         var child = new WorkflowDocument { Name = "循环体", EntryNodeId = "ChildStart" };
         child.Nodes.Add(new WorkflowCanvasNode { Node = new StartNodeModel { Id = "ChildStart", Title = "开始" } });
@@ -427,7 +467,7 @@ public sealed class WorkflowRunLogTests
         IWorkflowNodeModel[] nodes =
         {
             new ActionNodeModel { Id = "Init", Title = "初始化", FunctionKey = "Init" },
-            new LoopBlockNodeModel { Id = "Loop", Title = "扫描循环", SubDocument = child, Iterations = 3 },
+            new LoopBlockNodeModel { Id = "Loop", Title = "扫描循环", SubDocument = child, Iterations = iterations },
             new ParallelAllNodeModel { Id = "Parallel", Title = "放料与扫码" },
             new ActionNodeModel { Id = "Producer", Title = "生产", FunctionKey = "Produce" },
             new ActionNodeModel { Id = "BranchB", Title = "分支B", FunctionKey = "BranchB" },

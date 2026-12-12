@@ -223,8 +223,17 @@ public sealed class WorkflowRunLogView
         return ExpandAll || auto;
     }
 
+    // 成功、没有故障、期间也没有暂停 / 继续等控制记录的圈才合并；有控制记录的圈单独列出，按时间排在相邻的圈之间。
     private static bool Quiet(WorkflowRunLogRow row) =>
-        row.Kind == WorkflowRunLogRowKind.Cycle && row.State == WorkflowRunLogState.Succeeded && !row.HasFailure;
+        row.Kind == WorkflowRunLogRowKind.Cycle && row.State == WorkflowRunLogState.Succeeded && !row.HasFailure && !HasLifecycle(row);
+
+    private static bool HasLifecycle(WorkflowRunLogRow row)
+    {
+        foreach (var child in row.Children)
+            if (child.Kind == WorkflowRunLogRowKind.Lifecycle || (child.IsContainer && HasLifecycle(child)))
+                return true;
+        return false;
+    }
 
     private bool AutoExpanded(WorkflowRunLogRow row) =>
         row.Kind == WorkflowRunLogRowKind.Run

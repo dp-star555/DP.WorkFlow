@@ -269,7 +269,9 @@ public sealed class WorkflowRunLog
             default:
             {
                 var canvas = Resolve(runEvent);
-                var owner = runEvent.EventType is "HoldAdded" or "HoldRemoved" && _stopContainer is not null ? _stopContainer : canvas.Container;
+                // 暂停、继续这类整条流程的控制事件挂在当时正在跑的那一层（例如循环正在跑的那一圈），
+                // 这样在树里按时间落在对应的位置，不会排到长时间运行的循环后面。
+                var owner = runEvent.EventType is "HoldAdded" or "HoldRemoved" && _stopContainer is not null ? _stopContainer : Running(canvas.Container);
                 var row = NewRow(owner, WorkflowRunLogRowKind.Lifecycle, LifecycleTitle(runEvent.EventType), runEvent.Timestamp);
                 if (row is null) return;
                 row.Detail = Message(runEvent);
@@ -524,6 +526,25 @@ public sealed class WorkflowRunLog
         }
         canvas.Tokens[identity.TokenId] = container;
         return container;
+    }
+
+    // 从容器往下找当前正在跑的那一层：只有一个子容器在跑时才往下走（并行的几个分支同时在跑就停在这一层）。
+    private static WorkflowRunLogRow Running(WorkflowRunLogRow container)
+    {
+        var row = container;
+        while (true)
+        {
+            WorkflowRunLogRow? next = null;
+            var count = 0;
+            foreach (var child in row.Children)
+            {
+                if (!child.IsContainer || child.State != WorkflowRunLogState.Running) continue;
+                next = child;
+                count++;
+            }
+            if (count != 1) return row;
+            row = next!;
+        }
     }
 
     private WorkflowRunLogRow? NewRow(WorkflowRunLogRow parent, WorkflowRunLogRowKind kind, string title, DateTimeOffset started)
