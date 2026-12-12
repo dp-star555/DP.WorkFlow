@@ -137,13 +137,16 @@ public sealed partial class WorkflowRunPage : WorkflowPage, IDisposable
         }
     }
 
+    /// <summary>选中流程在列表里的名字（库里的名字，或只在运行中心里的流程名）；没选时为空。宿主重建页面时用它恢复选中。</summary>
+    public string? SelectedName => _flows.SelectedKey is string key && _items.TryGetValue(key, out var item) ? item.Title : null;
+
     /// <summary>切到指定流程。</summary>
-    /// <param name="name">运行中心里的流程名。</param>
+    /// <param name="name">运行中心里的流程名，或流程库里的名字。</param>
     /// <returns>找到时返回 true。</returns>
     public bool ShowFlow(string name)
     {
         RefreshFlows();
-        if (_items.Values.FirstOrDefault(item => item.RunName == name) is not { } item) return false;
+        if ((_items.Values.FirstOrDefault(item => item.RunName == name) ?? _items.Values.FirstOrDefault(item => item.Title == name)) is not { } item) return false;
         _flows.SelectedKey = item.Key;
         return true;
     }
