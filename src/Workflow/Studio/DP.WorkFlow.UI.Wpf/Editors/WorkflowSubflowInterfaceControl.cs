@@ -125,13 +125,11 @@ internal sealed class WorkflowSubflowInterfaceControl : ScrollViewer
     {
         var heading = Ui.Bold(title);
         heading.VerticalAlignment = VerticalAlignment.Center;
+        // 说明放在标题的悬停提示里，不在界面上另加小字。
+        heading.ToolTip = hint;
         var row = Ui.Row(8, heading, Ui.Link(addText, "plus", add));
-        var note = Ui.Caption(hint, wrap: true);
-        note.Margin = new Thickness(0, 2, 0, 0);
-        var panel = new StackPanel { Margin = new Thickness(0, 8, 0, 4) };
-        panel.Children.Add(row);
-        panel.Children.Add(note);
-        return panel;
+        row.Margin = new Thickness(0, 8, 0, 4);
+        return row;
     }
 
     /// <summary>一项输入或输出：可展开收起的一行，项与项之间一条分隔线。</summary>

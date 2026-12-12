@@ -215,7 +215,7 @@ public sealed class WorkflowNoticeCenterPage : WorkflowPage
         var total = _all.Sum(entry => entry.Notice.Count);
         HeaderOf(_tableCard).Subtitle = $"{rows.Count} 条";
         _status.Summary = _all.Count == 0
-            ? "没有提示。提示在节点右上角累计计数，不中断运行，也不进报警；确认后清零。"
+            ? "没有提示。"
             : $"未确认提示 {_all.Count} 条（共 {total} 次） · 每个位置最多保留 {_center.Flows.FirstOrDefault()?.Host.Notices.MaxPerTarget ?? 50} 条";
         _acknowledgeAll.Enabled = _shown.Count > 0;
         ShowDetail();

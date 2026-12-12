@@ -92,7 +92,7 @@ public sealed class WorkflowCanvasWorkspaceControl : UserControl
         // 中间：工具箱卡 | 画布卡 | 检查器卡，卡片之间留 10。
         _toolboxCard.LogicalExtent = 220;
         _toolboxCard.Controls.Add(Toolbox);
-        _toolboxCard.Controls.Add(new WorkflowCardHeader("工具箱", "拖到画布"));
+        _toolboxCard.Controls.Add(new WorkflowCardHeader("工具箱"));
         _canvasCard.Controls.Add(Designer);
         _inspectorCard.LogicalExtent = 340;
         _inspectorHeader.AddAction(_pinButton);
