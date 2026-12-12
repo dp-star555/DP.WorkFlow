@@ -17,7 +17,7 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591</NoWarn>
     <!-- 给 DP.Foundation 打包用的版本（tools/Pack-ForFoundation.ps1）；工程自己写了 Version 的（如 ModernUI 源码）以工程为准。 -->
-    <Version>1.0.0-preview.24</Version>
+    <Version>1.0.0-preview.25</Version>
     <Authors>DP</Authors>
   </PropertyGroup>
   <!-- 同级仓库按包引用的版本与源码开关，见 build/DP.Dependencies.targets。升级 DP.Vision / DP.LabelInspection 只改这两个版本号。 -->

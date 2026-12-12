@@ -449,7 +449,7 @@ internal sealed class WorkflowSubflowInterfaceControl : UserControl
         Margin = new Padding(0, 4, 0, 8)
     };
 
-    // 标题行：粗体标题 + 文字按钮“添加…”；说明另起一行，灰字、随宽度换行。
+    // 标题行：粗体标题 + 文字按钮“添加…”；说明放在标题的悬停提示里，不在界面上另加小字。
     private Control Header(string title, string addText, string hint, Action add)
     {
         var panel = new TableLayoutPanel
@@ -458,7 +458,7 @@ internal sealed class WorkflowSubflowInterfaceControl : UserControl
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             ColumnCount = 2,
-            RowCount = 2,
+            RowCount = 1,
             Margin = new Padding(0, 6, 0, 4)
         };
         panel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -473,12 +473,9 @@ internal sealed class WorkflowSubflowInterfaceControl : UserControl
             Anchor = AnchorStyles.Left
         });
         button.Click += (_, _) => add();
-        var note = Hint(hint);
-        note.Margin = new Padding(0, 2, 0, 0);
+        _tips.SetToolTip(label, hint);
         panel.Controls.Add(label, 0, 0);
         panel.Controls.Add(button, 1, 0);
-        panel.Controls.Add(note, 0, 1);
-        panel.SetColumnSpan(note, 2);
         return panel;
     }
 }

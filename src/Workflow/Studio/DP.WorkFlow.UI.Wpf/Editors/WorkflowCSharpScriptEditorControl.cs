@@ -318,11 +318,12 @@ internal sealed class CSharpUsingManagerWindow : WorkflowDialogWindow
             Ui.Button("排序去重", "filter", () => Replace(Namespaces)),
             Ui.Button("加入常用", "plus", () => Replace(Namespaces.Concat(DefaultNamespaces))));
         tools.Margin = new Thickness(0, 8, 0, 0);
-        var hint = Ui.Caption("回车添加；选中后按 Delete 或双击删除。");
-        hint.Margin = new Thickness(0, 6, 0, 8);
+        // 操作说明放在悬停提示里，不在界面上另加小字。
+        _input.ToolTip = "回车添加";
+        _imports.ToolTip = "选中后按 Delete 或双击删除";
+        _imports.Margin = new Thickness(0, 8, 0, 8);
         body.Children.Add(inputRow.Dock(Dock.Top));
         body.Children.Add(_error.Dock(Dock.Top));
-        body.Children.Add(hint.Dock(Dock.Top));
         body.Children.Add(tools.Dock(Dock.Bottom));
         body.Children.Add(_imports);
         _input.KeyDown += (_, e) =>

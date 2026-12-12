@@ -93,7 +93,7 @@ public sealed class WorkflowCanvasWorkspaceControl : Grid
         commandBar.Children.Add(left);
         var commandCard = new Card { Content = commandBar, Padding = new Thickness(0) };
 
-        var toolboxCard = Ui.Card("工具箱", Toolbox, "拖到画布");
+        var toolboxCard = Ui.Card("工具箱", Toolbox);
         toolboxCard.Width = 228;
         var canvasCard = new Card { Content = Designer, Padding = new Thickness(0), ClipToBounds = true };
         _pinButton = Ui.Link("固定", "lock", () => InspectorPinned = !InspectorPinned);

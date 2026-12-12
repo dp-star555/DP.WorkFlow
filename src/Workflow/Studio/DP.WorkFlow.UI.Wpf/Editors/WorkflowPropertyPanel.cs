@@ -671,10 +671,8 @@ public sealed class WorkflowPropertyPanel : UserControl
             VerticalContentAlignment = VerticalAlignment.Top
         };
         editor.Styled("Modern.CodeBox");
-        var hint = Ui.Caption("JSON 格式；保存时校验，格式不对会提示错误位置。");
-        hint.Margin = new Thickness(0, 0, 0, 6);
+        editor.ToolTip = "JSON 格式；保存时校验，格式不对会提示错误位置";
         var body = new DockPanel();
-        body.Children.Add(hint.Dock(Dock.Top));
         body.Children.Add(editor);
         var dialog = new WorkflowDialogWindow(this, $"编辑 {entry.DisplayName}", body, 760, 560);
         dialog.Validate = () =>
@@ -711,10 +709,8 @@ public sealed class WorkflowPropertyPanel : UserControl
         {
             foreach (var item in grid.SelectedItems.OfType<DataRowView>().ToArray()) item.Row.Delete();
         });
-        var hint = Ui.Caption("在最后一行输入即可新增；选中行后按 Delete 或点“删除选中行”删除。");
-        hint.Margin = new Thickness(0, 0, 0, 6);
+        grid.ToolTip = "在最后一行输入即可新增；选中行后按 Delete 或点“删除选中行”删除";
         var body = new DockPanel();
-        body.Children.Add(hint.Dock(Dock.Top));
         body.Children.Add(grid);
         var dialog = new WorkflowDialogWindow(this, $"表格编辑 - {displayName}", body, 860, 580);
         dialog.AddFooterButton(remove);

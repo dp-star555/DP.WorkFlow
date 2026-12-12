@@ -38,7 +38,8 @@ public sealed class WorkflowPublicDataPage : DockPanel
         bar.Children.Add(Ui.Row(8, _add, _edit, _remove, _declareMissing).Dock(Dock.Right));
         bar.Children.Add(Ui.Row(12, _summary, _filter, _search));
         Children.Add(bar.Dock(Dock.Top));
-        _usesCard = Ui.Card("使用它的节点", _uses, "选中左边一项");
+        _usesCard = Ui.Card("使用它的节点", _uses);
+        _uses.ToolTip = "双击跳到节点";
         _usesCard.Width = 380;
         _usesCard.Margin = new Thickness(10, 0, 0, 0);
         Children.Add(_usesCard.Dock(Dock.Right));
@@ -127,7 +128,7 @@ public sealed class WorkflowPublicDataPage : DockPanel
     private void ShowUses()
     {
         var row = SelectedRow;
-        _usesCard.Subtitle = row is null ? "选中左边一项" : $"{row.Key} · {row.Uses.Count} 处 · 双击跳到节点";
+        _usesCard.Subtitle = row is null ? null : $"{row.Key} · {row.Uses.Count} 处";
         _uses.ItemsSource = (row?.Uses ?? Array.Empty<WorkflowPublicDataUse>()).Select(use =>
         {
             var parts = WorkflowNoticeLocation.Split(use.PlanPath);

@@ -17,7 +17,7 @@ public sealed class WorkflowPublicDataPage : UserControl
     private readonly ModernButton _edit = new() { Text = "修改" };
     private readonly ModernButton _remove = new() { Text = "删除" };
     private readonly ModernButton _declareMissing = new() { Text = "补齐未登记的", ButtonType = ModernButtonType.Primary };
-    private readonly WorkflowCardHeader _usesHeader = new("使用它的节点", "选中左边一项");
+    private readonly WorkflowCardHeader _usesHeader = new("使用它的节点");
     private WorkflowPublicDataManifestModel? _model;
 
     /// <summary>初始化页面。</summary>
@@ -122,7 +122,7 @@ public sealed class WorkflowPublicDataPage : UserControl
     private void ShowUses()
     {
         var row = SelectedRow;
-        _usesHeader.Subtitle = row is null ? "选中左边一项" : $"{row.Key} · {row.Uses.Count} 处";
+        _usesHeader.Subtitle = row is null ? null : $"{row.Key} · {row.Uses.Count} 处";
         _uses.Rows.Clear();
         foreach (var use in row?.Uses ?? Array.Empty<WorkflowPublicDataUse>())
         {
