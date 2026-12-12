@@ -12,6 +12,7 @@ namespace DP.WorkFlow.UI.Wpf;
 
 /// <summary>
 /// 节点参数面板：按分类和分组（可折叠）列出节点参数，每行“名称 | 编辑器”，底部显示选中参数的说明。
+/// 排版规则：所有行同高（编辑器统一取主题控件高度），名称列宽度对所有行一致（编辑器左缘对齐），分组只缩进名称，不压缩编辑器。
 /// 编辑器按参数种类生成：文本、数值（带范围和步进）、开关、枚举 / 候选下拉、文件 / 文件夹路径、
 /// 工作流输入（来源图标切换固定值 / 绑定，绑定打开树形选择）、脚本、集合 / 对象、领域操作按钮。
 /// 结构不变时只同步值（保留焦点和滚动位置），输入来源变化只重建那一行。
@@ -23,6 +24,8 @@ public sealed class WorkflowPropertyPanel : UserControl
     private readonly TextBlock _detailTitle = Ui.Bold();
     private readonly TextBlock _detailText = Ui.Caption(wrap: true);
     private readonly Border _details;
+    private readonly WrapPanel _filters;
+    private PropertyRow? _current;
     private readonly TextBox _search = Ui.Search("搜索参数", double.NaN);
     private readonly DispatcherTimer _searchTimer = new() { Interval = TimeSpan.FromMilliseconds(180) };
     private readonly HashSet<string> _collapsed = new(StringComparer.Ordinal);
@@ -45,7 +48,7 @@ public sealed class WorkflowPropertyPanel : UserControl
     public WorkflowPropertyPanel()
     {
         _scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = _content };
-        _search.Margin = new Thickness(0, 0, 0, 8);
+        _search.Margin = new Thickness(0, 0, 0, 6);
         var detailBody = new StackPanel();
         detailBody.Children.Add(_detailTitle);
         _detailText.Margin = new Thickness(0, 3, 0, 0);
@@ -55,16 +58,18 @@ public sealed class WorkflowPropertyPanel : UserControl
             Child = detailBody,
             Padding = new Thickness(10, 8, 10, 8),
             Margin = new Thickness(0, 8, 0, 0),
-            MinHeight = 58,
             BorderThickness = new Thickness(1)
         };
         _details.Back(ModernKeys.SurfaceAlt);
         _details.SetResourceReference(Border.BorderBrushProperty, ModernKeys.Line);
         _details.SetResourceReference(Border.CornerRadiusProperty, ModernKeys.Radius);
+        // 两个筛选勾选框并排一行，没有可筛的内容时整行收起。
+        _filters = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
+        _filters.Children.Add(_advanced);
+        _filters.Children.Add(_modifiedOnly);
         var layout = new DockPanel();
         layout.Children.Add(_search.Dock(Dock.Top));
-        layout.Children.Add(_advanced.Dock(Dock.Top));
-        layout.Children.Add(_modifiedOnly.Dock(Dock.Top));
+        layout.Children.Add(_filters.Dock(Dock.Top));
         _modifiedOnly.Click += (_, _) => Rebuild(force: true);
         _advanced.IsChecked = s_showAdvanced;
         _advanced.Click += (_, _) => { s_showAdvanced = _advanced.IsChecked == true; Rebuild(force: true); };
@@ -180,10 +185,10 @@ public sealed class WorkflowPropertyPanel : UserControl
 
     // 高级参数默认隐藏；勾选“显示高级参数”或搜索时出现。勾选状态在本次程序运行内对所有参数面板保持。
     private static bool s_showAdvanced;
-    private readonly CheckBox _advanced = new() { Content = "显示高级参数", Margin = new Thickness(2, 0, 0, 8), Visibility = Visibility.Collapsed };
+    private readonly CheckBox _advanced = new() { Content = "显示高级参数", Margin = new Thickness(2, 2, 16, 2), Visibility = Visibility.Collapsed };
 
     // “只看已修改”：只列出与新建节点取值不同的参数，便于对照调过哪些参数。
-    private readonly CheckBox _modifiedOnly = new() { Content = "只看已修改", Margin = new Thickness(2, 0, 0, 8), Visibility = Visibility.Collapsed };
+    private readonly CheckBox _modifiedOnly = new() { Content = "只看已修改", Margin = new Thickness(2, 2, 16, 2), Visibility = Visibility.Collapsed };
 
     private bool ShowsEntry(WorkflowPropertyEntry entry) => (!HideScriptProperty || entry.Name != nameof(IWorkflowScriptNode.Script))
         && (!entry.IsAdvanced || s_showAdvanced || _search.Text.Trim().Length > 0 || _modifiedOnly.IsChecked == true && entry.IsModified)
@@ -218,6 +223,8 @@ public sealed class WorkflowPropertyPanel : UserControl
                 _rows.Clear();
                 _groupAncestors.Clear();
                 _content.Children.Clear();
+                _current = null;
+                _filters.Visibility = Visibility.Collapsed;
                 _content.Children.Add(new EmptyState { Icon = "settings", Title = "选择节点以编辑参数", Margin = new Thickness(0, 24, 0, 0) });
                 ShowDetails(null);
                 return;
@@ -229,6 +236,7 @@ public sealed class WorkflowPropertyPanel : UserControl
             int modified = _model.Entries.Count(entry => entry.IsModified);
             _modifiedOnly.Visibility = modified > 0 || _modifiedOnly.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
             _modifiedOnly.Content = $"只看已修改（{modified}）";
+            _filters.Visibility = _advanced.Visibility == Visibility.Visible || _modifiedOnly.Visibility == Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
             var schema = SchemaKey();
             var inputs = InputStates();
             if (!force && schema == _schemaKey)
@@ -247,9 +255,11 @@ public sealed class WorkflowPropertyPanel : UserControl
             _schemaKey = schema;
             _inputStates = inputs;
             var offset = _scroll.VerticalOffset;
+            var current = _current?.Entry.Name;
             _content.Children.Clear();
             _rows.Clear();
             _groupAncestors.Clear();
+            _current = null;
             var visible = _model.Entries.Where(ShowsEntry).Where(MatchesSearch).ToArray();
             if (visible.Length == 0)
                 _content.Children.Add(new EmptyState { Icon = "search", Title = _search.Text.Trim().Length > 0 ? "没有匹配的参数" : "这个节点没有参数", Margin = new Thickness(0, 24, 0, 0) });
@@ -258,6 +268,8 @@ public sealed class WorkflowPropertyPanel : UserControl
                 _content.Children.Add(CreateCategory(category.Key));
                 AddGroupedRows(category.Key, category.ToArray());
             }
+            if (current is not null && _rows.TryGetValue(current, out var again)) Select(again);
+            else ShowDetails(null);
             _scroll.ScrollToVerticalOffset(offset);
         }
         finally
@@ -283,9 +295,8 @@ public sealed class WorkflowPropertyPanel : UserControl
     private FrameworkElement CreateCategory(string category)
     {
         var key = "category:" + category;
-        var button = GroupButton(category, key, depth: 0, bold: true);
+        var button = GroupButton(category, key, depth: 0);
         button.Tag = category;
-        button.Margin = new Thickness(0, _content.Children.Count == 0 ? 0 : 10, 0, 2);
         button.Click += (_, _) =>
         {
             if (Searching) return;
@@ -293,7 +304,16 @@ public sealed class WorkflowPropertyPanel : UserControl
             SetGroupHeader(button, key);
             foreach (var row in _groupAncestors.Keys.Where(row => Equals(row.Tag, category))) UpdateVisibility(row, category);
         };
-        return button;
+        // 分类标题下方一条细线，和上一分类之间留空，层级一眼可分。
+        var header = new Border
+        {
+            Child = button,
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Margin = new Thickness(0, _content.Children.Count == 0 ? 0 : 10, 0, 4),
+            Tag = category
+        };
+        header.SetResourceReference(Border.BorderBrushProperty, ModernKeys.Line);
+        return header;
     }
 
     private void AddGroupedRows(string category, IReadOnlyList<WorkflowPropertyEntry> entries)
@@ -313,7 +333,7 @@ public sealed class WorkflowPropertyPanel : UserControl
             foreach (var group in current.Where(entry => entry.GroupPath.Count > depth).GroupBy(entry => entry.GroupPath[depth], StringComparer.Ordinal))
             {
                 var key = ancestors[ancestors.Length - 1] + ":" + group.Key.Length + ":" + group.Key;
-                var button = GroupButton(group.Key, key, depth + 1, bold: false);
+                var button = GroupButton(group.Key, key, depth + 1);
                 button.Tag = category;
                 AutomationProperties.SetName(button, group.Key);
                 button.Click += (_, _) =>
@@ -334,22 +354,30 @@ public sealed class WorkflowPropertyPanel : UserControl
     private void UpdateVisibility(FrameworkElement row, string category) =>
         row.Visibility = !Searching && _groupAncestors[row].Any(_collapsed.Contains) ? Visibility.Collapsed : Visibility.Visible;
 
-    private Button GroupButton(string text, string key, int depth, bool bold)
+    /// <summary>名称列每级分组的缩进。</summary>
+    private const double IndentStep = 12;
+    /// <summary>折叠箭头占的宽度（箭头 12 + 间距 6）；行名称与同级分组标题的文字左缘对齐。</summary>
+    private const double ChevronWidth = 18;
+
+    // 分类标题（depth 0）：强调色粗体；子分组：普通字重，按层级缩进。高度都是一行参数的高度。
+    private Button GroupButton(string text, string key, int depth)
     {
         var chevron = new Icon { Width = 12, Height = 12, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
         chevron.SetResourceReference(Icon.ForegroundProperty, ModernKeys.TextMuted);
-        var label = bold ? Ui.Bold(text) : Ui.Text(text);
-        if (bold) label.Fore(ModernKeys.Accent);
+        var label = depth == 0 ? Ui.Bold(text) : Ui.Text(text);
+        if (depth == 0) label.Fore(ModernKeys.Accent);
+        else label.FontWeight = FontWeights.SemiBold;
         var button = new Button
         {
             Content = Ui.Row(0, chevron, label),
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Left,
-            Padding = new Thickness(depth * 14 + 2, 0, 4, 0),
-            MinHeight = 28,
-            MinWidth = 0
+            Padding = new Thickness(depth == 0 ? 0 : ChevronWidth + (depth - 1) * IndentStep, 0, 4, 0),
+            MinWidth = 0,
+            MinHeight = 0
         };
         button.Styled("Modern.TextButton");
+        button.SetResourceReference(HeightProperty, ModernKeys.ControlHeight);
         SetGroupHeader(button, key);
         return button;
     }
@@ -362,12 +390,9 @@ public sealed class WorkflowPropertyPanel : UserControl
 
     private void ShowDetails(WorkflowPropertyEntry? entry)
     {
-        if (entry is null)
-        {
-            _detailTitle.Text = "参数说明";
-            _detailText.Text = "选中一个参数查看说明。";
-            return;
-        }
+        // 没选参数时不占位置，也不放“请选择”之类的提示字。
+        _details.Visibility = entry is null ? Visibility.Collapsed : Visibility.Visible;
+        if (entry is null) return;
         _detailTitle.Text = entry.DisplayName;
         var range = entry.NumberMinimum.HasValue || entry.NumberMaximum.HasValue
             ? $"    范围：{entry.NumberMinimum?.ToString(CultureInfo.CurrentCulture) ?? "—"} ~ {entry.NumberMaximum?.ToString(CultureInfo.CurrentCulture) ?? "—"}" : string.Empty;
@@ -443,7 +468,10 @@ public sealed class WorkflowPropertyPanel : UserControl
             Decimals = integer ? 0 : 3,
             Increment = integer ? 1 : 0.1,
             AllowEmpty = Nullable.GetUnderlyingType(entry.ValueType) is not null,
-            Value = ToDouble(entry.Value)
+            Value = ToDouble(entry.Value),
+            // 参数表每行同高：不放上下箭头（ModernUI.Wpf 的箭头按图标按钮高度叠两层，会把行撑到两倍高）。
+            // 获得焦点后滚轮或 ↑↓ 键照样步进。
+            ShowSpinner = false
         };
         System.ComponentModel.DependencyPropertyDescriptor.FromProperty(NumberBox.ValueProperty, typeof(NumberBox)).AddValueChanged(box, (_, _) =>
         {
@@ -519,6 +547,7 @@ public sealed class WorkflowPropertyPanel : UserControl
         var file = string.Equals(entry.EditorKey, WorkflowPropertyEditorKeys.FilePath, StringComparison.Ordinal);
         var browse = Ui.IconButton(file ? "file" : "folderOpen", $"浏览{entry.DisplayName}");
         browse.Margin = new Thickness(4, 0, 0, 0);
+        browse.Height = double.NaN; // 随行高（主题控件高度），不按图标按钮固定 30 高。
         var shown = text.Text;
         void Commit()
         {
@@ -573,6 +602,7 @@ public sealed class WorkflowPropertyPanel : UserControl
         source.MinWidth = 32;
         source.Padding = new Thickness(6, 0, 6, 0);
         source.Margin = new Thickness(0, 0, 4, 0);
+        source.Height = double.NaN;
         AutomationProperties.SetName(source, bound ? "来源：绑定" : "来源：固定值");
         bool IsCurrent() => generation == _generation && ReferenceEquals(model, _model) && ReferenceEquals(node, model.SelectedNode);
 
@@ -755,29 +785,50 @@ public sealed class WorkflowPropertyPanel : UserControl
         else Dispatcher.BeginInvoke(new Action(() => Rebuild(force: !sameShape)));
     }
 
-    /// <summary>一行参数：名称（按分组缩进）+ 编辑器；点击或获得焦点时在底部显示说明。</summary>
-    private sealed class PropertyRow : Grid
+    /// <summary>把一行设为当前行：底色标出，底部显示它的说明。</summary>
+    private void Select(PropertyRow row)
     {
+        if (!ReferenceEquals(_current, row))
+        {
+            _current?.SetCurrent(false);
+            _current = row;
+            row.SetCurrent(true);
+        }
+        ShowDetails(row.Entry);
+    }
+
+    /// <summary>
+    /// 一行参数：名称（按分组缩进，单行省略，悬停看全名和说明）+ 编辑器。名称列在所有行等宽，编辑器统一取主题控件高度，
+    /// 所以每行同高、编辑器左缘对齐。点击或获得焦点时成为当前行，底部显示说明。
+    /// </summary>
+    private sealed class PropertyRow : Border
+    {
+        private readonly Grid _grid = new();
         private FrameworkElement _editor;
+        private bool _current;
 
         public PropertyRow(WorkflowPropertyPanel owner, WorkflowPropertyEntry entry, FrameworkElement editor)
         {
             Entry = entry;
             _editor = editor;
-            MinHeight = 34;
-            Margin = new Thickness(0, 1, 0, 1);
-            ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.4, GridUnitType.Star), MinWidth = 90 });
-            ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.6, GridUnitType.Star) });
+            Padding = new Thickness(0, 2, 4, 2);
+            Margin = new Thickness(0);
+            Background = Brushes.Transparent;
+            SetResourceReference(CornerRadiusProperty, ModernKeys.RadiusSmall);
+            // 名称列：占 2/5，但不窄于 84、不宽于 150；分组缩进只吃名称列。
+            _grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star), MinWidth = 84, MaxWidth = 150 });
+            _grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star) });
             var label = Ui.Text(entry.DisplayName);
             _label = label;
             MarkModified(entry);
-            label.Margin = new Thickness(entry.GroupPath.Count * 14 + 20, 0, 8, 0);
+            label.Margin = new Thickness(ChevronWidth + entry.GroupPath.Count * IndentStep, 0, 8, 0);
             label.ToolTip = string.IsNullOrWhiteSpace(entry.Description) ? entry.DisplayName : entry.DisplayName + Environment.NewLine + entry.Description;
-            Children.Add(label);
-            editor.VerticalAlignment = VerticalAlignment.Center;
-            Children.Add(editor.At(0, 1));
-            Background = Brushes.Transparent;
-            AddHandler(PreviewMouseDownEvent, new MouseButtonEventHandler((_, _) => owner.ShowDetails(Entry)), true);
+            _grid.Children.Add(label);
+            Place(editor);
+            Child = _grid;
+            MouseEnter += (_, _) => Paint();
+            MouseLeave += (_, _) => Paint();
+            AddHandler(PreviewMouseDownEvent, new MouseButtonEventHandler((_, _) => owner.Select(this)), true);
             // 右键“恢复默认值”：经同一提交路径写回新建节点时的取值，可撤销。
             if (entry.HasDefault && !entry.IsReadOnly)
             {
@@ -786,24 +837,49 @@ public sealed class WorkflowPropertyPanel : UserControl
                 ContextMenu = new ContextMenu { Items = { reset } };
                 ContextMenuOpening += (_, _) => { reset.Header = $"恢复默认值（{Entry.DefaultText}）"; reset.IsEnabled = Entry.IsModified; };
             }
-            AddHandler(Keyboard.GotKeyboardFocusEvent, new KeyboardFocusChangedEventHandler((_, _) => owner.ShowDetails(Entry)), true);
+            AddHandler(Keyboard.GotKeyboardFocusEvent, new KeyboardFocusChangedEventHandler((_, _) => owner.Select(this)), true);
+        }
+
+        // 编辑器统一高度、垂直居中；开关类保持自身大小靠左。
+        private void Place(FrameworkElement editor)
+        {
+            editor.VerticalAlignment = VerticalAlignment.Center;
+            if (editor is CheckBox) editor.HorizontalAlignment = HorizontalAlignment.Left;
+            else
+            {
+                editor.SetResourceReference(HeightProperty, ModernKeys.ControlHeight);
+                if (editor is Button) editor.HorizontalAlignment = HorizontalAlignment.Stretch;
+            }
+            _grid.Children.Add(editor.At(0, 1));
+        }
+
+        public void SetCurrent(bool current)
+        {
+            _current = current;
+            Paint();
+        }
+
+        private void Paint()
+        {
+            if (_current) this.Back(ModernKeys.AccentSoft);
+            else if (IsMouseOver) this.Back(ModernKeys.Hover);
+            else Background = Brushes.Transparent;
         }
 
         public WorkflowPropertyEntry Entry { get; private set; }
         private readonly TextBlock _label;
 
-        // 已修改的参数名用强调色，悬停说明默认值。
+        // 已修改的参数名用强调色。
         private void MarkModified(WorkflowPropertyEntry entry)
         {
-            if (entry.IsModified) _label.Fore(ModernKeys.Accent); else _label.Fore(ModernKeys.TextMuted);
+            if (entry.IsModified) _label.Fore(ModernKeys.Accent); else _label.Fore(ModernKeys.Text);
         }
 
         public void ReplaceEditor(FrameworkElement editor)
         {
-            Children.Remove(_editor);
+            _grid.Children.Remove(_editor);
             _editor = editor;
-            editor.VerticalAlignment = VerticalAlignment.Center;
-            Children.Add(editor.At(0, 1));
+            Place(editor);
         }
 
         /// <summary>同步值；正在编辑（有焦点）的编辑器不动。</summary>

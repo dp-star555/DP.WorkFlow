@@ -882,7 +882,7 @@ public sealed partial class WorkflowDesignerControl : Control
         using var detailFont = CanvasFont(WorkflowDesignerGeometry.DetailFontPixels * zoom);
         var layout = WorkflowDesignerGeometry.CalculateNodeHeaderLayout(
             rect, zoom, MeasureText(graphics, orderText, detailFont),
-            MeasureText(graphics, WorkflowDesignerInteraction.GetRuntimeDetailText(_session, item), detailFont), _session.RuntimeSnapshot is not null);
+            MeasureText(graphics, WorkflowDesignerInteraction.GetRuntimeDetailText(_session, item), detailFont));
         using (var indicator = new SolidBrush(ToColor(style.Indicator)))
             graphics.FillEllipse(indicator, ToRectangle(layout.IndicatorBounds));
         DrawIcon(graphics, _session.GetNodeIcon(item.Node), ToRectangle(layout.IconBounds), Colors.Icon);

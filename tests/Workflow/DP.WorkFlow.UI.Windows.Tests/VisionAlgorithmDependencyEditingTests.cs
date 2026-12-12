@@ -87,8 +87,13 @@ public sealed class VisionAlgorithmDependencyEditingTests
                     { AdditionalProperties = provider, Session = fixture.Session, EntryNodeId = fixture.Node.Id };
                 System.Windows.Controls.Button WpfParameters() => WpfDescendants(wpf).OfType<System.Windows.Controls.Button>()
                     .Single(button => System.Windows.Automation.AutomationProperties.GetName(button) == "初始化参数");
-                System.Windows.FrameworkElement WpfGainRow() => (System.Windows.FrameworkElement)WpfDescendants(wpf).OfType<System.Windows.Controls.TextBlock>()
-                    .Single(label => label.Text == "增益").Parent;
+                // 参数行是参数列表（StackPanel）的直接子元素；名称在行内的网格里。
+                System.Windows.FrameworkElement WpfGainRow()
+                {
+                    System.Windows.FrameworkElement row = WpfDescendants(wpf).OfType<System.Windows.Controls.TextBlock>().Single(label => label.Text == "增益");
+                    while (row.Parent is System.Windows.FrameworkElement parent and not System.Windows.Controls.StackPanel) row = parent;
+                    return row;
+                }
                 Assert.Equal(System.Windows.Visibility.Visible, WpfGainRow().Visibility);
                 WpfParameters().RaiseEvent(new(System.Windows.Controls.Button.ClickEvent));
                 Assert.Equal(System.Windows.Visibility.Collapsed, WpfGainRow().Visibility);

@@ -427,7 +427,7 @@ public sealed class WorkflowDesignerControl : FrameworkElement
         var verdictText = WorkflowDesignerInteraction.GetRuntimeVerdictText(session, item);
         var detailSize = Math.Max(3, WorkflowDesignerGeometry.DetailFontPixels * zoom);
         var layout = WorkflowDesignerGeometry.CalculateNodeHeaderLayout(
-            rect, zoom, MeasureWidth(orderText, detailSize), MeasureWidth(WorkflowDesignerInteraction.GetRuntimeDetailText(session, item), detailSize), session.RuntimeSnapshot is not null);
+            rect, zoom, MeasureWidth(orderText, detailSize), MeasureWidth(WorkflowDesignerInteraction.GetRuntimeDetailText(session, item), detailSize));
         var indicator = ToRect(layout.IndicatorBounds);
         context.DrawEllipse(Brush(style.Indicator), null, new Point(indicator.X + indicator.Width / 2, indicator.Y + indicator.Height / 2), indicator.Width / 2, indicator.Height / 2);
         DrawIcon(context, session.GetNodeIcon(item.Node), layout.IconBounds, Colors.Icon);
