@@ -126,55 +126,56 @@ public static class WorkflowDesignerGeometry
     /// <summary>标题行图标的设计边长。</summary>
     public const double HeaderIconSize = 16;
 
+    /// <summary>标题行左内边距、状态点、图标及其间距的设计宽度（标题文字从这里开始）。</summary>
+    public const double HeaderLeadingWidth = 10 + 7 + 8 + HeaderIconSize + 8;
+    /// <summary>标题行右内边距的设计宽度。</summary>
+    public const double HeaderTrailingWidth = 10;
+    /// <summary>标题与右侧运行信息之间的设计间距。</summary>
+    public const double HeaderRuntimeGap = 6;
     /// <summary>
-    /// 计算标题行布局：左起状态点、图标、标题，右起耗时、执行序号徽标。序号和耗时合计最多占可用宽度的一半，
+    /// 标题行右侧为运行信息（执行序号徽标、判定、耗时，如“#12 NG 9.7ms”）固定预留的设计宽度。
+    /// 节点宽度按“标题 + 预留区”计算，运行与否标题区都不变，标题不会跳动；只有运行信息超出预留区时标题才让出位置。
+    /// </summary>
+    public const double HeaderRuntimeReserve = 84;
+
+    /// <summary>
+    /// 计算标题行布局：始终单行。左起状态点、图标、标题；右起耗时（判定在耗时左侧）、执行序号徽标，全部在标题行内垂直居中。
+    /// 右侧固定预留 <see cref="HeaderRuntimeReserve"/>，运行信息出现或长短变化时标题位置不变；
     /// 长标题只在自己的区域内省略，不会覆盖序号（回环时靠序号找最后执行的节点）。
     /// </summary>
     /// <param name="nodeBounds">节点屏幕矩形。</param>
     /// <param name="zoom">当前缩放。</param>
     /// <param name="measuredOrderWidth">序号文字测量宽度；0 表示不显示序号。</param>
-    /// <param name="measuredDurationWidth">耗时文字测量宽度；0 表示不显示耗时。</param>
-    /// <param name="runtimeShown">画布在显示运行状态（有运行快照）：所有节点一律两行，标题在上半行、序号和耗时在下半行，
-    /// 节点之间对齐，耗时文字变长变短时标题也不跳动；还没执行的节点下半行留空。</param>
+    /// <param name="measuredDurationWidth">判定和耗时文字（见 <see cref="WorkflowDesignerInteraction.GetRuntimeDetailText"/>）测量宽度；0 表示不显示。</param>
     public static WorkflowNodeHeaderLayout CalculateNodeHeaderLayout(
         WorkflowDesignerRect nodeBounds,
         double zoom,
         double measuredOrderWidth,
-        double measuredDurationWidth = 0,
-        bool runtimeShown = false)
+        double measuredDurationWidth = 0)
     {
         zoom = Math.Max(0.05, zoom);
         var headerHeight = Math.Min(nodeBounds.Height, HeaderHeight * zoom);
         var indicator = 7 * zoom;
         var icon = HeaderIconSize * zoom;
         var left = nodeBounds.X + 10 * zoom;
-        var titleLeft = left + indicator + 8 * zoom + icon + 8 * zoom;
-        var right = nodeBounds.X + nodeBounds.Width - 10 * zoom;
+        var titleLeft = nodeBounds.X + HeaderLeadingWidth * zoom;
+        var right = nodeBounds.X + nodeBounds.Width - HeaderTrailingWidth * zoom;
         var available = Math.Max(0, right - titleLeft);
         var gap = 6 * zoom;
         var orderWidth = measuredOrderWidth > 0 ? measuredOrderWidth + 10 * zoom : 0;
         // 量出的宽度留 2 px 余量，避免取整后被省略成“53…”。
         var durationWidth = measuredDurationWidth > 0 ? measuredDurationWidth + 2 * zoom : 0;
+        if (orderWidth + durationWidth + gap > available && orderWidth > 0 && durationWidth > 0) orderWidth = 0; // 极窄时先让出序号。
         var runtimeWidth = orderWidth + durationWidth + (orderWidth > 0 && durationWidth > 0 ? gap : 0);
-        // 运行信息（序号、耗时）始终完整显示。显示运行状态时一律两行（标题占上半行全宽，序号和耗时靠右放在下半行），
-        // 不按文字宽度临时切换，否则各节点高低不齐、耗时一变标题就上下跳。
-        var stacked = runtimeShown || runtimeWidth > available * 0.5;
-        var half = headerHeight / 2;
-        var titleBounds = stacked
-            ? new WorkflowDesignerRect(titleLeft, nodeBounds.Y + 2 * zoom, available, half)
-            : new WorkflowDesignerRect(titleLeft, nodeBounds.Y, Math.Max(0, available - runtimeWidth - (runtimeWidth > 0 ? 8 * zoom : 0)), headerHeight);
-        // 状态点、图标和标题始终在同一行垂直居中（两行时就是上半行）。
-        double Center(double size) => titleBounds.Y + (titleBounds.Height - size) / 2;
+        var occupied = Math.Max(HeaderRuntimeReserve * zoom, runtimeWidth) + HeaderRuntimeGap * zoom;
+        var titleBounds = new WorkflowDesignerRect(titleLeft, nodeBounds.Y, Math.Max(0, available - occupied), headerHeight);
+        double Center(double size) => nodeBounds.Y + (headerHeight - size) / 2;
         var indicatorBounds = new WorkflowDesignerRect(left, Center(indicator), indicator, indicator);
         var iconBounds = new WorkflowDesignerRect(left + indicator + 8 * zoom, Center(icon), icon, icon);
-        var rowTop = stacked ? nodeBounds.Y + half - 1 * zoom : nodeBounds.Y;
-        var rowHeight = stacked ? half : headerHeight;
-        var badgeHeight = Math.Min(rowHeight, (stacked ? 16 : 18) * zoom);
-        if (runtimeWidth > available && orderWidth > 0 && durationWidth > 0) orderWidth = 0; // 极窄时先让出序号。
-        var durationBounds = new WorkflowDesignerRect(right - durationWidth, rowTop, durationWidth, rowHeight);
+        var badgeHeight = Math.Min(headerHeight, 18 * zoom);
+        var durationBounds = new WorkflowDesignerRect(right - durationWidth, nodeBounds.Y, durationWidth, headerHeight);
         var orderRight = durationWidth > 0 ? durationBounds.X - gap : right;
-        var orderBounds = new WorkflowDesignerRect(orderRight - orderWidth, rowTop + (rowHeight - badgeHeight) / 2,
-            orderWidth, orderWidth > 0 ? badgeHeight : 0);
+        var orderBounds = new WorkflowDesignerRect(orderRight - orderWidth, Center(badgeHeight), orderWidth, orderWidth > 0 ? badgeHeight : 0);
         return new WorkflowNodeHeaderLayout(
             indicatorBounds,
             iconBounds,

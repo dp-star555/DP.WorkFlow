@@ -1716,7 +1716,7 @@ public sealed partial class WorkflowDesignerSession
     /// <param name="node">目标画布节点或节点模型。</param>
     private void EnsureNodeDisplaySize(WorkflowCanvasNode node)
     {
-        static double TextWidth(string text) => Math.Max(12, text.Sum(character => character > 255 ? 14d : 8d));
+        static double TextWidth(string text) => Math.Max(12, text.Sum(character => character > 255 ? 13d : 7.5d));
         var ports = Catalog.GetOrThrow(node.Node.NodeType).GetPorts(node.Node)
             .Where(port => port.Direction != WorkflowPortDirection.Output || IsOutputPortShown(node, port))
             .ToArray();
@@ -1733,9 +1733,11 @@ public sealed partial class WorkflowDesignerSession
             .Select(port => TextWidth(WorkflowPorts.GetDisplayName(port.Key)))
             .DefaultIfEmpty(0)
             .Max();
-        // 标题行：左右内边距、状态点、图标与间距约 60，右侧执行序号徽标与耗时约 90。
+        // 标题行单行：左侧状态点和图标、标题、右侧为序号/判定/耗时固定预留的区域。
+        var headerWidth = WorkflowDesignerGeometry.HeaderLeadingWidth + titleWidth + WorkflowDesignerGeometry.HeaderRuntimeGap
+            + WorkflowDesignerGeometry.HeaderRuntimeReserve + WorkflowDesignerGeometry.HeaderTrailingWidth;
         var requiredWidth = Math.Max(Math.Max(WorkflowDesignerGeometry.DefaultNodeWidth, sideLabelWidth + 24),
-            Math.Max(titleWidth + 150, Math.Max(horizontalPortWidth + 20, titleWidth + sideLabelWidth * 2 + 72)));
+            Math.Max(headerWidth, Math.Max(horizontalPortWidth + 20, titleWidth + sideLabelWidth * 2 + 72)));
         var rows = WorkflowDesignerGeometry.GetNodeRows(ports.Select(port => (port, node.GetPortSide(port))));
         var requiredHeight = rows.NodeHeight;
         // 尺寸始终取整格（与是否吸附无关），切换吸附不会改变节点大小。

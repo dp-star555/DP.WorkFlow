@@ -131,30 +131,23 @@ public sealed class WorkflowDesignerSessionTests
         Assert.Equal(WorkflowDesignerGeometry.TitleFontPixels, layout.TitleFontSize);
         Assert.Equal(WorkflowDesignerGeometry.DetailFontPixels, layout.DetailFontSize);
 
-        // 并排会挤掉标题时改为两行：标题占上半行全宽，序号和耗时完整显示在下半行。
-        var crowded = WorkflowDesignerGeometry.CalculateNodeHeaderLayout(new WorkflowDesignerRect(0, 0, 144, 48), 1, 20, 40);
-        Assert.Equal(30, crowded.OrderBounds.Width);
-        Assert.Equal(42, crowded.DurationBounds.Width);
-        Assert.Equal(144 - 10, crowded.TitleBounds.X + crowded.TitleBounds.Width, 6);
-        Assert.True(crowded.TitleBounds.Y + crowded.TitleBounds.Height <= crowded.OrderBounds.Y + 1);
-        Assert.True(crowded.TitleBounds.Y + crowded.TitleBounds.Height <= crowded.DurationBounds.Y + 3);
-        // 两行时状态点、图标仍和标题在同一行垂直居中。
-        var titleCenter = crowded.TitleBounds.Y + crowded.TitleBounds.Height / 2;
-        Assert.Equal(titleCenter, crowded.IndicatorBounds.Y + crowded.IndicatorBounds.Height / 2, 6);
-        Assert.Equal(titleCenter, crowded.IconBounds.Y + crowded.IconBounds.Height / 2, 6);
-        Assert.Equal(144 - 10, crowded.DurationBounds.X + crowded.DurationBounds.Width, 6);
-
-        // 显示运行状态时宽节点也是两行，和窄节点、还没执行的节点（下半行空着）标题都在同一高度。
-        var wide = WorkflowDesignerGeometry.CalculateNodeHeaderLayout(new WorkflowDesignerRect(0, 0, 400, 48), 1, 20, 40, runtimeShown: true);
-        var notRun = WorkflowDesignerGeometry.CalculateNodeHeaderLayout(new WorkflowDesignerRect(0, 0, 144, 48), 1, 0, 0, runtimeShown: true);
-        Assert.Equal(crowded.TitleBounds.Y, wide.TitleBounds.Y, 6);
-        Assert.Equal(crowded.TitleBounds.Height, wide.TitleBounds.Height, 6);
-        Assert.Equal(crowded.TitleBounds.Y, notRun.TitleBounds.Y, 6);
-        Assert.Equal(crowded.DurationBounds.Y, wide.DurationBounds.Y, 6);
+        // 标题区不随运行信息变化：没运行、短耗时都一样宽（右侧固定预留），标题不会跳动。
+        var idleWide = WorkflowDesignerGeometry.CalculateNodeHeaderLayout(new WorkflowDesignerRect(0, 0, 240, 48), 1, 0, 0);
+        var running = WorkflowDesignerGeometry.CalculateNodeHeaderLayout(new WorkflowDesignerRect(0, 0, 240, 48), 1, 14, 50);
+        Assert.Equal(idleWide.TitleBounds, running.TitleBounds);
+        Assert.Equal(240 - WorkflowDesignerGeometry.HeaderTrailingWidth - WorkflowDesignerGeometry.HeaderRuntimeReserve - WorkflowDesignerGeometry.HeaderRuntimeGap,
+            running.TitleBounds.X + running.TitleBounds.Width, 6);
+        // 运行信息超出预留区时完整显示，标题让出位置，仍在同一行、互不重叠。
+        var crowded = WorkflowDesignerGeometry.CalculateNodeHeaderLayout(new WorkflowDesignerRect(0, 0, 240, 48), 1, 30, 80);
+        Assert.Equal(40, crowded.OrderBounds.Width);
+        Assert.Equal(82, crowded.DurationBounds.Width);
+        Assert.True(crowded.TitleBounds.X + crowded.TitleBounds.Width <= crowded.OrderBounds.X);
+        Assert.Equal(crowded.TitleBounds.Y, running.TitleBounds.Y, 6);
+        Assert.Equal(headerCenter - 50, crowded.OrderBounds.Y + crowded.OrderBounds.Height / 2, 6);
 
         var idle = WorkflowDesignerGeometry.CalculateNodeHeaderLayout(new WorkflowDesignerRect(0, 0, 144, 48), 1, 0, 0);
         Assert.Equal(0, idle.OrderBounds.Width);
-        Assert.Equal(144 - 10, idle.TitleBounds.X + idle.TitleBounds.Width, 6);
+        Assert.Equal(0, idle.DurationBounds.Width);
     }
 
     [Fact]
